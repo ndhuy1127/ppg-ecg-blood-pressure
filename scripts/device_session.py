@@ -1,7 +1,9 @@
-"""Ingest one logger recording and compute per-cuff features (device-session-v1).
+"""Ingest one logger recording and compute per-cuff features (device-session-v2).
 
 Reads a ``packet-logger-v3`` recording directory (verified against its manifest),
-the cuff log of the study session, and ``configs/data/device_session_v1.json``.
+the cuff log of the study session, and ``configs/data/device_session_v2.json``
+(default from 2026-11-27: ECG line, PPG segmented-10s time axis; the v1 config
+still runs and keeps the line on every channel).
 Writes, to a NEW directory outside ``data/raw/``:
 
 - ``session_summary.json``: duration, real rate per channel, packet loss, cuffs,
@@ -56,7 +58,7 @@ CODE = ("scripts/device_session.py", "software/__init__.py",
         "software/data_io/packet_receiver.py", "software/data_io/packet_wire.py",
         "software/data_io/command_wire.py", "software/data_io/output_files.py",
         "software/_provenance.py")
-CONFIG = "configs/data/device_session_v1.json"
+CONFIG = "configs/data/device_session_v2.json"
 
 
 def _git(*args):
@@ -96,8 +98,7 @@ def check_output(output, raw_root=None):
 def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=None):
     output = check_output(output, raw_root)
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    if config.get("version") != si.VERSION:
-        raise ValueError(f"Config version must be {si.VERSION}")
+    timebase_model = si.config_timebase_model(config)
     recording = si.load_recording(recording_dir)
     manifest = recording["manifest"]
     # Participant data need the repeat links of cuff-log-v2 (SAP section 2, decided
@@ -105,7 +106,7 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
     log_version = si.cuff_log_version(cuff_log)
     if log_version != "cuff-log-v2" and is_participant(recording["metadata"]):
         raise ValueError(f"{cuff_log}: participant data need cuff-log-v2, got {log_version}")
-    series, timebase, flags = si.session_series(recording, session_index)
+    series, timebase, flags = si.session_series(recording, session_index, timebase_model)
     events = si.session_events(recording, session_index)
     name = Path(recording_dir).resolve().name
     session = recording["decode"]["sessions"][session_index]
@@ -138,8 +139,13 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
     _csv(output / "timebase.csv", ("device_session_id", "channel", "chain_id", "n_anchors",
                                    "a_us", "b_us", "fs_hz", "residual_sd_us",
                                    "residual_block_max_us", "anchor_source",
-                                   "nominal_rate", "latency_l_us"),
-         timebase)
+                                   "nominal_rate", "latency_l_us", "model",
+                                   "segment_problem", "knots_k", "knot_t_us",
+                                   "merged_knots_k", "split_gaps_k"),
+         # Knots and their times (JSON lists) rebuild a segmented axis exactly.
+         [{**row, **{k: json.dumps(row[k])
+                     for k in ("knots_k", "knot_t_us", "merged_knots_k", "split_gaps_k")
+                     if row.get(k) is not None}} for row in timebase])
     _csv(output / "events.csv", ("device_session_id", "event_ordinal", "code", "name",
                                  "t_us"), events)
     _json(output / "cuffs.json", windows)
@@ -157,6 +163,7 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
     _json(output / "cuff_features.json", results)
     _json(output / "provenance.json", {
         "version": si.VERSION, "features_version": fe.VERSION,
+        "config_version": config["version"], "timebase_model": timebase_model,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "recording": str(Path(recording_dir)), "raw_sha256": manifest["raw"]["sha256"],
         "manifest_sha256": si.sha256_file(Path(recording_dir) / "session_manifest.json"),
@@ -179,7 +186,7 @@ def main():
     parser.add_argument("--recording", required=True, type=Path)
     parser.add_argument("--cuff-log", required=True, type=Path)
     parser.add_argument("--config", type=Path,
-                        default=REPO / "configs/data/device_session_v1.json")
+                        default=REPO / CONFIG)
     parser.add_argument("--output", required=True, type=Path, help="New directory")
     parser.add_argument("--session-index", type=int, default=0,
                         help="Position of the device session in decode.json")

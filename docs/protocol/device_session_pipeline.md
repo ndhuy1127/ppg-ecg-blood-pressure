@@ -8,7 +8,7 @@ Ba bước, mỗi bước dùng đầu ra của bước trước:
 
 | Bước | Code | Config | Đầu ra |
 | --- | --- | --- | --- |
-| Ingest phiên | `software/device/session_ingest.py` | `configs/data/device_session_v1.json` (`window`) | Thời gian mẫu, sự kiện, cửa sổ cuff, tóm tắt phiên ([quy ước dữ liệu](../data_convention.md) mục 4) |
+| Ingest phiên | `software/device/session_ingest.py` | `configs/data/device_session_v2.json` (`window`, `timebase_model`; từ 2026-11-27) | Thời gian mẫu, sự kiện, cửa sổ cuff, tóm tắt phiên ([quy ước dữ liệu](../data_convention.md) mục 4) |
 | Mốc, PAT, cờ SQI | `software/device/features.py` | cùng config (`signal`, `pat_validity`, `sqi_hardware`) | `cuff_features.csv`, `cuff_features.json` |
 | Phân tích RQ1 | `software/evaluation/rq1_analysis.py` | `configs/analysis/rq1_analysis_v1.json` | `report.json`, `summary.md` |
 | Dữ liệu thử | `software/device/synthetic_session.py` | tham số trong `SessionSpec` | Luồng byte V0.2 có dạng sóng, metadata, đáp án |
@@ -57,7 +57,8 @@ khác HEAD (SAP mục 12; sửa 2026-11-13, duyệt 2026-11-14). Report ghi `app
 
 Thêm và duyệt 2026-11-14: `LOCKED` gồm cả toàn bộ code của bước tính đặc trưng
 (`device_session.py` và mọi module nó import, danh sách `CODE`; test so danh sách với đồ thị
-import) và `configs/data/device_session_v1.json`. Mỗi `cuff_features.csv` phải có
+import) và config đặc trưng `device_session.CONFIG`. Từ 2026-11-27 config này là
+`configs/data/device_session_v2.json`, trước đó là v1. Mỗi `cuff_features.csv` phải có
 `provenance.json` do `device_session.py` ghi cạnh nó. Với dữ liệu thật: provenance phải ghi
 workspace sạch, có commit, hash code và config bằng hash của các file đang khóa. Với mọi bảng có
 provenance: `source_type` của dòng phải khớp provenance, nên bảng thiết bị bị gắn nhầm SYNTHETIC

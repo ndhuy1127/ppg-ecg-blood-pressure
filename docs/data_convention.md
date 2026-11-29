@@ -54,7 +54,8 @@ Giao diện giữa ingest, mốc/PAT và phân tích RQ1. Code:
 [session_ingest.py](../software/device/session_ingest.py),
 [features.py](../software/device/features.py), script
 [device_session.py](../scripts/device_session.py), config
-[device_session_v1.json](../configs/data/device_session_v1.json). Cách chạy và giới hạn ở
+[device_session_v2.json](../configs/data/device_session_v2.json) (từ 2026-11-27: v1 cộng mô hình
+trục thời gian ECG đường thẳng, PPG theo đoạn 10 s; v1 vẫn chạy với đường thẳng). Cách chạy và giới hạn ở
 [device_session_pipeline.md](protocol/device_session_pipeline.md).
 
 ### 4.1. Đầu vào và nơi ghi

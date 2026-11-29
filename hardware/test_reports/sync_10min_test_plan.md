@@ -237,7 +237,7 @@ Cách phát hiện cạnh (ngưỡng, nội suy giữa hai mẫu) phải chốt 
 kết quả và giữ nguyên cho mọi lần đo. Độ phân giải thời gian bị giới hạn bởi
 chu kỳ lấy mẫu; ghi rõ trong báo cáo.
 
-**Quy tắc cạnh (chốt 2026-11-21, trước mọi lần đo; chế độ mốc FIFO; qua phản biện độc lập).**
+**Quy tắc cạnh (chốt 2026-11-21, trước mọi lần đo; chế độ mốc FIFO).**
 Cài ở `software/device/sync_analysis.py` (`sync-analysis-v2`, hằng `EDGE`), chạy bằng
 `scripts/analyze_sync.py`. Thời điểm tính từ mốc sự kiện `T_e` (packet mã 3), trên trục `t'`
 (mô hình thời gian của loạt đo, mục 9: đường thẳng hoặc đường gấp khúc 60 s mỗi chuỗi; cộng
@@ -346,7 +346,7 @@ Cách đọc (với cấu hình không có `SAMP`, dùng tiêu chí và cách đ
   hình đó. Mô hình nào đạt thì đó là mô hình **bắt buộc** khi dựng thời gian cho dữ liệu buổi
   đo, kể cả buổi 120 phút.
 
-**Mô hình theo đoạn (chốt 2026-11-21, trước mọi lần đo; qua phản biện độc lập).** Cài ở
+**Mô hình theo đoạn (chốt 2026-11-21, trước mọi lần đo).** Cài ở
 `software/device/session_ingest.py` (`fit_timebase(..., model="segmented-60s")`,
 `segment_knots`, `timebase_at`, `timebase_index_at`).
 
@@ -367,6 +367,14 @@ Quy tắc chọn mô hình (một lần cho **cả loạt** kiểm định, khô
   được") thì phân tích lại **mọi** lượt của loạt bằng `segmented-60s`, và mọi tiêu chí phải đạt
   với cùng mô hình đó. Không chọn mô hình theo A4–A6 hay A11. A5 từ chối 10 lượt không cùng một
   mô hình.
+- **Đã cài 2026-11-27** cho cặp mô hình chốt 2026-11-26 (xem đoạn "Sửa đổi 2026-11-26" dưới):
+  - `configs/data/device_session_v2.json` ghi `timebase_model = ecg-line-ppg-segmented-10s`, là
+    config mặc định của `device_session.py`. Config v1 vẫn chạy và vẫn là đường thẳng.
+  - `timebase.csv` có thêm các cột `model`, `segment_problem`, `knots_k`, `knot_t_us`.
+  - Khóa RQ1 lấy config qua `device_session.CONFIG`, nên tự đổi sang v2.
+  - `scripts/analyze_sync.py` mặc định dùng cặp này.
+
+  Đoạn dưới giữ nguyên làm hồ sơ.
 - Mô hình đạt trở thành mô hình bắt buộc của dữ liệu buổi đo. Tới khi đó `device_session.py`
   dựng thời gian bằng đường thẳng (`configs/data/device_session_v1.json` hiểu là đường thẳng).
   Nếu loạt kiểm định chọn mô hình theo đoạn: thêm `device_session_v2.json` ghi rõ mô hình (thiếu
@@ -387,8 +395,8 @@ Quy tắc chọn mô hình (một lần cho **cả loạt** kiểm định, khô
 - Kết quả đạt chỉ đúng cho cấu hình đã đo. Đổi tốc độ, bộ lọc, độ rộng xung, cực tính `SAMP`
   hay firmware phần thời gian thì đo lại.
 
-**Sửa đổi 2026-11-26: trục thời gian PPG theo đoạn 10 s (chốt trước mọi lần đo xác nhận; qua
-phản biện độc lập; quy tắc chọn duyệt trước khi chạy phép đo dùng để chọn).** Quy tắc cũ ở trên
+**Sửa đổi 2026-11-26: trục thời gian PPG theo đoạn 10 s (chốt trước mọi lần đo xác nhận;
+quy tắc chọn duyệt trước khi chạy phép đo dùng để chọn).** Quy tắc cũ ở trên
 giữ nguyên để đối chiếu; với PPG, đoạn dưới đây thay nó.
 
 - **Lý do.** Bring-up (báo cáo 2026-11-20 mục 12.4 và 12.7): tốc độ lấy mẫu của MAX30101 so với
@@ -419,7 +427,67 @@ giữ nguyên để đối chiếu; với PPG, đoạn dưới đây thay nó.
   10 s, đường thẳng và đoạn 60 s. Vì nút dày hơn khối, A3 gần như luôn đạt và chỉ bắt lỗi thô (mất
   mẫu, mốc nhảy); độ đúng của trục thời gian PPG do phép đo có kích thích kiểm (A4–A6 và A11, gồm
   khớp lại theo từng khối tải); offset theo từng phút chỉ báo cáo. ECG giữ A3 theo khối 10 s như cũ.
-- **Còn phải kiểm trước loạt kiểm định (phản biện vòng 2):** một lượt độc lập ghi từng gói cả lúc
+- **Cài đặt (2026-11-27):** mô hình `ecg-line-ppg-segmented-10s` trong
+  `software/device/session_ingest.py`, test ở `tests/test_timebase_pair.py`.
+  - A3 của PPG lấy khối 30 s; báo kèm khối 10 s, đường thẳng và đoạn 60 s.
+  - ECG giữ đường thẳng và khối 10 s.
+- **Khoảng trống mốc trong trục PPG 10 s (chốt 2026-11-27, sửa cùng ngày):**
+  - **Vì sao cần:**
+    - Mỗi bản ghi bắt đầu bằng vài gói tồn từ trước lúc logger mở cổng, rồi một khoảng trống mốc,
+      rồi mới liên tục.
+    - Khoảng trống này dài đúng bằng thời gian MCU chạy trước khi logger mở cổng. Trên bàn đã gặp
+      1 976, 2 688, 3 016 và 89 832 mẫu (khoảng 10 s tới 7,5 phút).
+    - Với quy tắc cũ, đoạn 10 s đầu thưa nên **cả chuỗi** rơi về đường thẳng. Lượt dùng để chọn mô
+      hình bỏ 90 s đầu nên không gặp.
+  - **Quy tắc:** chỉ áp cho `segmented-10s`. Mô hình 60 s và đường thẳng giữ nguyên.
+    1. **Cắt:** khoảng trống giữa hai mốc liên tiếp dài hơn một đoạn danh định cộng hai gói
+       (2 000 + 16 mẫu) chia mốc thành các phần.
+       - Mỗi phần có nút riêng, tính từ mốc đầu của phần, và khớp riêng.
+       - Hai phần liền nhau nối bằng đoạn thẳng qua khoảng trống, trong đó không có mẫu nào, nên
+         trục vẫn là một hàm tăng.
+       - Phần có dưới 3 mốc làm cả chuỗi không hợp lệ.
+    2. **Gộp:** trong một phần, đoạn không đạt (dưới 3 mốc, hoặc trải chưa tới nửa đoạn) nhập vào
+       đoạn kề.
+       - Chỉ nhận cách gộp mà đoạn gộp có ít nhất 3 mốc, dài tối đa hai đoạn danh định (4 000 mẫu),
+         và không có khoảng trống mốc nào dài hơn 2 016 mẫu. Khoảng trống tính tới mốc gần nhất bên
+         ngoài đoạn, nên một khoảng trống bị nút cắt đôi vẫn là một khoảng trống.
+       - Trong các cách gộp được nhận, lấy cách cho đoạn ngắn hơn; bằng nhau thì lấy phía phải.
+       - Lặp lại tới khi mọi đoạn đạt. Không có cách gộp nào được nhận thì cả chuỗi về đường thẳng,
+         gắn cờ, ghi "no admissible merge".
+    3. **Một trục cho ba khe:** mốc của ba khe PPG trong cùng một chuỗi được gộp lại, mỗi lần đọc
+       FIFO một mốc.
+       - Lý do: đường truyền có thể bỏ gói của riêng một khe. Lượt 12.4 có 30 019, 29 995 và
+         29 992 gói PPG trong cùng một chuỗi.
+       - Chuỗi cùng số của các khe mà không chồng lên nhau về chỉ số mẫu thì không gộp, gắn cờ
+         `ppg_axis_not_shared`.
+       - `sync_analysis` khớp lại từng khối A11 theo cùng cách.
+    4. **Điều kiện độ dốc dương** giữ nguyên, áp cho cả đoạn nối qua khoảng trống.
+  - **Ghi lại:**
+    - bảng trục thời gian có `merged_knots_k` và `split_gaps_k`;
+    - cờ `segments_merged` và `timebase_split` chỉ để mô tả, không loại dữ liệu;
+    - số đối chiếu "đoạn 60 s" là mô hình 60 s đúng như đã chốt (không gộp, không cắt). Khi mô
+      hình đó không hợp lệ thì báo `None` kèm lý do (`segmented60_problem`).
+  - Các giới hạn 2 016 và 4 000 mẫu đặt trước mọi lượt kiểm định, để chặn đoạn không có mốc. Đây
+    không phải sai số đã đo.
+  - **Kết quả trên bản ghi có sẵn,** chỉ để kiểm code, không phải lượt kiểm định:
+
+    | Bản ghi | Mốc | Xử lý | A3 khối 30 s | Đường thẳng |
+    | --- | --- | --- | --- | --- |
+    | `2026-11-26_assembled_long20` (12.4) | đọc FIFO | gộp 1 đoạn | 68 µs | 36 730 µs |
+    | `2026-11-26_ppg_edge_long20` (12.7, giữ cả đoạn đầu) | theo cạnh | cắt 1 lần | 50 µs | 52 217 µs |
+    | `2026-11-27_vled_pw411`, chuỗi 1, 2, 3, 11 (LED `0x7F`, bo trên bàn) | đọc FIFO | không cần | 31, 3, 40, 36 µs | 2 039, 381, 30 993, 8 616 µs |
+    | `2026-11-26_assembled_finger` (60 s, MCU chạy 7,5 phút trước khi mở cổng) | đọc FIFO | cắt 1 lần | 234 µs | 5 992 µs |
+
+  - **Giới hạn:**
+    - Thời gian của các gói tồn ở đầu chuỗi chỉ dựa vào khoảng 16 mốc, kém chính xác hơn phần còn
+      lại.
+      - Thử với số liệu giả, biết trước đáp án, có khoảng trống khoảng 10 s được gộp: mép sau khoảng
+        trống lệch dưới 0,3 ms; mép gói tồn lệch tới cỡ 0,4–1,6 ms nếu mốc gói tồn bị trễ.
+      - Cửa sổ cuff và cửa sổ chấm A1–A11 không được nằm trong đoạn gói tồn. Buổi đo có nghỉ ổn
+        định ≥ 10 phút trước M0, phép đo đồng bộ bỏ 1 phút đầu.
+    - A11 khớp lại từng khối 2 phút từ mốc đầu của khối, nên cùng một khoảng trống có thể được xử
+      lý khác nhau ở từng khối. Báo cáo khối chưa ghi nút và phần cắt.
+- **Còn phải kiểm trước loạt kiểm định:** một lượt độc lập ghi từng gói cả lúc
   đọc FIFO và cạnh ngắt (bản chẩn đoán in dòng `PE` trên UART0), khớp mô hình trên **lúc đọc** như
   bản nghiên cứu rồi chấm theo cạnh ngắt, báo riêng phần lệch cố định và phần dao động. Nếu sai số
   khối 30 s vượt 0,2 ms thì xét lại lựa chọn này trước khi đo.
@@ -502,7 +570,7 @@ Phân tích dùng ΔPAT: trung vị PAT của một cửa sổ trừ trung vị 
 **Lý do.** Bring-up ngày 2026-11-20 và 2026-11-21 ([báo cáo](2026-11-20_v1_bringup.md) mục 9):
 breakout MAX30001 v2 `03/24` không đưa xung `SAMP` ra MCU ở chân ngắt nào, và `PLLINT` luôn bật
 khi ECG chạy, dù tốc độ lấy mẫu đúng 512 sps (+3 ppm). Chưa có schematic v2; không mua được bo
-thứ hai. Chốt sau hai vòng phản biện độc lập. Mục này thay các chỗ dùng `SAMP` ở mục 2, 3, 9 và 10
+thứ hai. Chốt 2026-11-21. Mục này thay các chỗ dùng `SAMP` ở mục 2, 3, 9 và 10
 cho cấu hình này; mọi phần khác của kế hoạch giữ nguyên.
 
 Sửa 2026-11-23: `SAMP` thực ra tới MCU khi chỉ một đầu ra ngắt của chip đẩy (báo cáo mục 9.6); cấu
@@ -651,7 +719,7 @@ kết luận về PAT dựa trên ΔPAT giữa các phiên trên chính bo này.
 
 ### 11.7. Tải của A11 (chốt 2026-11-21, trước mọi lần đo xác nhận)
 
-Đề xuất kỹ thuật, qua một vòng phản biện độc lập, duyệt ngày 2026-11-21. Mục đích: mốc đọc
+Đề xuất kỹ thuật, duyệt ngày 2026-11-21. Mục đích: mốc đọc
 FIFO gồm thời gian phục vụ ngắt, chuyển task và chờ USB; A11 kiểm phần này không đổi khi thiết bị
 và máy tính bận hơn.
 
@@ -680,7 +748,7 @@ và máy tính bận hơn.
   lệch quanh trục, không dời thời điểm mẫu; một phiên đo thật có trục riêng, theo trễ đọc trung
   bình của phiên đó. Vì vậy mỗi khối được xét như một phiên riêng: khớp lại trục thời gian (cùng
   mô hình của loạt, mục 9) **chỉ trên các mốc của khối**, rồi đo lại các xung của khối trên trục
-  đó (sửa 2026-11-21, trước mọi lần đo, sau phản biện độc lập). Cách gần đúng trước đó, offset
+  đó (sửa 2026-11-21, trước mọi lần đo). Cách gần đúng trước đó, offset
   trên trục của cả lượt cộng (phần dư mốc ECG trung bình − phần dư mốc PPG trung bình) của khối,
   chỉ dời hệ số chặn; nó vẫn được báo (`residual_corrected`), không phải tiêu chí. Khoảng khớp
   của khối cũng bỏ 10 s đầu (mốc trong lúc chuyển tải không thuộc loại tải nào, và một phiên đo
@@ -701,7 +769,7 @@ và máy tính bận hơn.
 ### 11.8. Mốc `SAMP` trên bàn và quy tắc đổi mốc (chốt 2026-11-23, trước mọi lần đo xác nhận)
 
 Sau khi thấy `SAMP` tới MCU khi chỉ một đầu ra ngắt đẩy ([báo cáo](2026-11-20_v1_bringup.md) mục
-9.6). Chốt sau hai vòng phản biện độc lập, trước mọi lần đo xác nhận và trước khi xem huyết áp
+9.6). Chốt 2026-11-23, trước mọi lần đo xác nhận và trước khi xem huyết áp
 hay sai số RQ1.
 
 - **Mốc chính giữ là mốc đọc FIFO.** Mục 11.1–11.7 giữ nguyên; bản nghiên cứu vẫn là
@@ -733,7 +801,7 @@ hay sai số RQ1.
      trong toàn bộ loạt.
   3. Cả hai không đạt: không tính PAT từ thiết bị (như mục 9).
   4. Mọi lượt có bản `SAMP` báo số packet mất ánh xạ theo tải và theo lần đo; không chọn đoạn.
-  5. **Số lần đo lại (thêm 2026-11-23, sau rà soát độc lập, trước mọi lần đo xác nhận):** A1 giữ quy
+  5. **Số lần đo lại (thêm 2026-11-23, trước mọi lần đo xác nhận):** A1 giữ quy
      tắc của mục 9 (quá 1 trong 5 lần phải đo lại thì không đạt). Mỗi lượt được đo lại tối đa hai lần
      vì A9 (tổng ba lần thử); hết ba lần mà A9 vẫn không đạt thì tiêu chí phụ thuộc A9 của bản đang
      thử là **không đánh giá được**: không tính là đạt, cũng không tính là trượt để sang nhánh 2.

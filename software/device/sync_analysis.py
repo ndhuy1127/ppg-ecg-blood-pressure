@@ -8,7 +8,10 @@ runs. The edge rule is fixed in section 5 of the plan ("Quy tắc cạnh", decid
 2026-11-21 before any measurement) and repeated in ``EDGE``. v2 (same day, before
 any measurement): a time-axis model per run (line or segmented-60s, plan section
 9), A11 on a time axis refitted to each block, offsets per minute (report only),
-A5 over runs of one model.
+A5 over runs of one model. 2026-11-27: the model may also be the pair decided on
+2026-11-26 (``session_ingest.PAIR_MODEL``: ECG line, PPG segmented-10s with A3 on
+30 s blocks); the version is unchanged because every run report names its model
+and runs of the earlier models give the same results as before.
 
 Inputs come from ``session_ingest.load_recording`` (a verified logger
 recording). Pure functions: no file access, no printing. SYNTHETIC tests only
@@ -206,8 +209,9 @@ def analyze_run(recording, session_index=0, stabilization_s=STABILIZATION_S,
                 timebase_model="line"):
     """One sync run of one device session; see the module docstring.
     ``timebase_model`` is chosen for the whole validation series (plan section
-    9): "line", or "segmented-60s" for every run once one run fails A3 with the
-    line; never from A4-A6 or A11."""
+    9), never from A4-A6 or A11: from 2026-11-26 the fixed pair
+    ``session_ingest.PAIR_MODEL`` (ECG line, PPG segmented-10s); "line" and
+    "segmented-60s" stay for reports made before."""
     decode = recording["decode"]
     session = decode["sessions"][session_index]
     sid = session["session_id"]
@@ -370,20 +374,36 @@ def _a2(timebase):
 
 
 def _a3(timebase, model="line"):
+    """A3 per chain on the statistic of its fit model: 10 s blocks, except the
+    PPG chains of the pair model (segmented-10s, 30 s blocks; plan section 9,
+    amended 2026-11-26). The pair also reports the PPG statistics the plan asks
+    for alongside: 10 s blocks, the line and 60 s segments."""
     rows = [r for r in timebase if r["channel"] in (ECG, *PPG_SLOTS)]
-    values = {f"{r['channel']}:chain{r['chain_id']}": r.get("residual_block_max_us")
-              for r in rows}
+
+    def name(r):
+        return f"{r['channel']}:chain{r['chain_id']}"
+
+    values = {name(r): r.get("residual_block_max_us") for r in rows}
     passed = _combine(None if v is None else v <= LIMITS["a3_us"] for v in values.values())
-    out = {"model": model, "block_max_us": values, "passed": passed, "note": None}
-    if model == "segmented-60s":
-        out["line_block_max_us"] = {f"{r['channel']}:chain{r['chain_id']}":
-                                    r.get("line_residual_block_max_us") for r in rows}
-        out["segment_problems"] = {f"{r['channel']}:chain{r['chain_id']}":
-                                   r.get("segment_problem") for r in rows
+    out = {"model": model, "block_max_us": values, "passed": passed, "note": None,
+           "fit_models": {name(r): r.get("model") for r in rows},
+           "block_s": {name(r): si.A3_BLOCK_US_BY_MODEL.get(r.get("model"), si.A3_BLOCK_US)
+                       / 1e6 for r in rows}}
+    if model != "line":
+        out["line_block_max_us"] = {name(r): r.get("line_residual_block_max_us")
+                                    for r in rows if r.get("model") != "line"}
+        out["segment_problems"] = {name(r): r.get("segment_problem") for r in rows
                                    if r.get("segment_problem")}
+    if model == si.PAIR_MODEL:
+        out["ppg_block10_max_us"] = {name(r): r.get("residual_block10_max_us")
+                                     for r in rows if r["channel"] in PPG_SLOTS}
+        out["ppg_segmented60_block_max_us"] = {
+            name(r): r.get("segmented60_residual_block_max_us")
+            for r in rows if r["channel"] in PPG_SLOTS}
     if passed is False and model == "line":
         out["note"] = ("A3 fails with one line: analyse every run of the validation "
-                       "series again with timebase_model segmented-60s (plan section 9)")
+                       f"series with timebase_model {si.PAIR_MODEL} (plan section 9, "
+                       "amended 2026-11-26; segmented-60s before)")
     elif passed is not True:
         out["note"] = "A4-A6 and A11 not evaluable"
     return out
@@ -465,9 +485,13 @@ def _block_refit(packets, series, values, clip, model):
                 s = series[key]
                 chain = int(s.chain[_nearest(s.t_us, r["t_event_us"])])
                 if (key, chain) not in axes:
-                    inside = [p for p in by_chain.get((key, chain), [])
-                              if lo <= p["t_anchor_us"] < hi]
-                    fit = si.fit_timebase(inside, s.fs_nominal_hz, model)
+                    fit_model = si.chain_model(model, key)
+                    pool = by_chain.get((key, chain), [])
+                    if fit_model == "segmented-10s":
+                        # One PPG axis for the slots, as in session_series.
+                        pool = si.shared_ppg_packets(by_chain, chain) or pool
+                    inside = [p for p in pool if lo <= p["t_anchor_us"] < hi]
+                    fit = si.fit_timebase(inside, s.fs_nominal_hz, fit_model)
                     if fit is None or fit["nominal_rate"] or fit.get("segment_problem"):
                         return None
                     mask = s.chain == chain
