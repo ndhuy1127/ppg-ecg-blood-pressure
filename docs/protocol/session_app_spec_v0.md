@@ -1,6 +1,6 @@
 # Đặc tả ứng dụng buổi đo (`session-app-v0`)
 
-> **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27 sau phản biện độc lập; các quyết định ở mục 10
+> **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10
 > chốt 2026-11-27. Chưa có code.** Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn
 > ghi cạnh). Ứng dụng không tự đặt quy tắc khoa học mới; chỗ nào protocol hay SAP chưa rõ thì ghi ở
 > mục 10, không tự chọn trong code.
@@ -391,7 +391,7 @@ thể là hai máy khác nhau.
 
 ## 10. Quyết định đã chốt (2026-11-27)
 
-Điểm 1–2 qua phản biện độc lập; điểm 1–3 ghi ở [SAP v1](sap_v1.md) mục 2, 3, 13 và protocol 6.4, 11.
+Điểm 1–3 ghi ở [SAP v1](sap_v1.md) mục 2, 3, 13 và protocol 6.4, 11.
 
 1. **Đo lại cuff:** chỉ ở M0; khi `no_result`, hoặc khi người vận hành thấy cử động và ghi **trước
    `t0`**. Mỗi vị trí trong lịch một nhãn: lượt `valid` đầu tiên. Hai phân tích độ nhạy (chỉ lượt

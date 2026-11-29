@@ -274,7 +274,7 @@ Kết luận (trên giấy, 2026-10-22; sửa 2026-10-29 khi bỏ M3, M4):
       (`outside_dc_range`).
    5. Khóa mã của từng màu và ghi vào metadata phiên.
 
-   **Dải ADC (chốt 2026-11-26, sau phản biện độc lập; báo cáo bring-up 2026-11-20 mục 12.6).**
+   **Dải ADC (chốt 2026-11-26; báo cáo bring-up 2026-11-20 mục 12.6).**
    `SPO2_ADC_RGE` là một hằng số cho cả nghiên cứu, đặt khi biên dịch firmware và đọc lại trong
    `0xD2`; không chỉnh theo người. Bring-up cho thấy ở mặt lưng cổ tay, với 16 384 nA, màu xanh
    chỉ khoảng 0,5 % thang ở mã mặc định và theo ước lượng tuyến tính không đạt 30 % dưới trần.

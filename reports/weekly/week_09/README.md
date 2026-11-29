@@ -113,8 +113,8 @@ Không đo trên người.
   độ trễ L từng kênh và offset ECG–PPG từ xung kích thích chung, chấm A1–A11 cho một lượt và A5
   trên 10 lượt; `sync-analysis-v2` thêm mô hình thời gian theo đoạn 60 s khi A3 trượt.
 - **Kế hoạch Tuần 10** (0d67079, 2026-11-22).
-- **Định nghĩa chân sóng PPG cho dữ liệu thiết bị** (làm bù ngày 2026-11-25, sau hai vòng phản biện độc
-  lập): số đếm MAX30101 giảm khi máu tăng nên chốt `ppg_polarity = −1`, bộ sinh SYNTHETIC lên v2; định
+- **Định nghĩa chân sóng PPG cho dữ liệu thiết bị** (làm bù ngày 2026-11-25): số
+  đếm MAX30101 giảm khi máu tăng nên chốt `ppg_polarity = −1`, bộ sinh SYNTHETIC lên v2; định
   nghĩa `device-foot-v1` (sườn lên đầu tiên sau R, mức đáy tại đầu sườn, tiếp tuyến giao cắt, mỗi R
   một trạng thái) có quy tắc cho đáy có gờ, đáy phẳng, sóng sau cao hơn, kèm hình ví dụ SYNTHETIC, và
   đã cài cho PAT (`device-features-v4`). Thử trên bản ghi bring-up ngón tay: chân sóng tới đỉnh 119 ms
@@ -169,7 +169,7 @@ mục tùy chọn chia sẻ dữ liệu.
 - Chip lấy mẫu đúng 512 sps (lệch khoảng +3 ppm so với `esp_timer`) dù `PLLINT` luôn bật.
 - Đếm cạnh ở hai chân header chỉ thấy nhịp đọc FIFO 32 Hz, không có xung `SAMP` 512/s, kể cả khi
   đổi vai INTB/INT2B. Mốc `SAMP` (bit 8) vì vậy không dùng được trên bo này.
-- Không mua được bo thứ hai. Sau hai vòng phản biện độc lập, nhóm chốt dùng mốc đọc FIFO
+- Không mua được bo thứ hai. Ngày 2026-11-21 nhóm chốt dùng mốc đọc FIFO
   (2026-11-21): chỉ kiểm ΔPAT giữa các phiên trên bo này; A10, A11 thay cho A8, A8 không đánh giá
   được. Hai lượt dài đạt A2, A3, A10 với biên rộng.
 - Phần `PLLINT` theo nhịp mẫu đi theo sườn INT2B; tắt INT2B ở chế độ mốc FIFO (2026-11-22). Phần

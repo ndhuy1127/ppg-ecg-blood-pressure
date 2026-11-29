@@ -30,7 +30,7 @@
 >   không dùng tín hiệu (trung bình theo pha, độ lệch hằng số) và endpoint phụ bắt buộc dᴾ (mục
 >   3, 4, 7, 11); thêm hai endpoint phụ (biến chỉ pha, trung vị theo pha; mục 3); mục 9 thêm kết
 >   quả 9 và 10; mục 13 cập nhật.
-> - **Sửa 2026-11-19 (chốt, báo thầy), sau mô phỏng v3 và phản biện độc lập:** mục 9 thêm kết
+> - **Sửa 2026-11-19 (chốt, báo thầy), sau mô phỏng v3:** mục 9 thêm kết
 >   quả 11 (nhiễu cuff 3–7 mmHg, M6, đo lặp cuff); mục 8 thêm trần δ; mục 13 thêm điểm 11–14
 >   (trần δ, điều kiện để M6 vào endpoint chính, đo lặp cuff, máy cuff).
 > - **Sửa 2026-11-21 (theo quyết định chốt 2026-11-19, báo thầy):** mỗi người đúng 2 phiên, phiên
@@ -38,7 +38,7 @@
 >   đổi "phiên 2–3"/"ít nhất một phiên sau" thành phiên 2; mục 9 bỏ việc chọn phân bổ phiên sau
 >   pilot (quy tắc chỉ còn chọn số người); mục 13 điểm 6 sửa theo. "Phiên ≥ 2" ở các mục khác
 >   giữ nguyên chữ, nay nghĩa là phiên 2.
-> - **Sửa 2026-11-27 (chốt, báo thầy; sau phản biện độc lập):** code phân tích từng nhận "phiên 1
+> - **Sửa 2026-11-27 (chốt, báo thầy):** code phân tích từng nhận "phiên 1
 >   đạt và có một phiên ≥ 2 bất kỳ đạt", nay đòi đúng phiên 2 đạt. Mục 2 thêm: một nhãn cho mỗi vị
 >   trí trong lịch đo và quy tắc đo lại; xét duyệt mã phiên và khoảng 7–28 ngày trước khi xem kết
 >   quả. Mục 3 thêm endpoint phụ 12–14. Mục 13 thêm điểm 15–17. Code cài cùng ngày (mục 13,
@@ -749,7 +749,7 @@ tương ứng):
 14. **Máy cuff:** ưu tiên model có validation và SD lặp lại nhỏ, vì nhiễu cuff làm giảm khả năng
     đạt kết luận chính nhiều hơn mọi lựa chọn thiết kế khác ngoài M6 (kết quả 11.2).
 
-Đã chốt 2026-11-27 (báo thầy; sau phản biện độc lập):
+Đã chốt 2026-11-27 (báo thầy):
 
 15. **Một nhãn cho mỗi vị trí, đo lại chỉ ở M0** (mục 2). Phương án đã cân nhắc: giữ mọi lượt
     hợp lệ (bỏ, vì một vị trí có thể đóng góp hai nhãn và lượt đo lại có thể được chọn sau khi

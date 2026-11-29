@@ -417,7 +417,7 @@ theo nhịp mẫu. Mốc FIFO vẫn là mốc chính; `SAMP` dùng qua env `esp3
 `drivers/samp_capture.c` thử tới bốn lần mỗi 100 ms: trên bàn, phần lớn lần thử đầu bị loại vì
 quá 2 µs (nhiều khả năng do cache miss), khiến không có cặp còn mới và ánh xạ báo thiếu cạnh. Một
 lần thử không nhận được soft catch thì dừng chu kỳ đó, để callback đến muộn không bị ghép với lần
-thử sau (sửa sau rà soát độc lập). Ở chế độ `SAMP` trên bàn, mỗi lần bắt đầu ánh xạ (`SYNCH`) đếm lại
+thử sau. Ở chế độ `SAMP` trên bàn, mỗi lần bắt đầu ánh xạ (`SYNCH`) đếm lại
 16 cạnh và bỏ lần đánh thức còn sót của epoch cũ; `#error` nếu build cùng `BOARD_SAMP_RISING_EDGE=1`
 (`SAMP` tích cực thấp, cạnh bật là cạnh xuống).
 
@@ -732,7 +732,7 @@ Packet Schema V0.2 mục 12–13.
   không có sự kiện, không tính là sự kiện mất. Gửi lại cùng byte nhận lại kết quả cũ,
   không phát sự kiện thứ hai. Độ trễ PC → thiết bị chưa đo; log UART0 in
   `MARK_EVENT code …`.
-- **Bộ nhớ yêu cầu theo thứ tự nhận (2026-10-29, sau review):** mỗi quyết định
+- **Bộ nhớ yêu cầu theo thứ tự nhận (2026-10-29):** mỗi quyết định
   của `cmd_exec_decide` lấy một vé (`ticket`) tăng dần; `cmd_exec_done` không thay yêu
   cầu đã nhớ bằng một yêu cầu nhận sớm hơn. Nhờ vậy một `SET_PPG_LED` xong muộn (PC đã
   ghi nó "không biết" và gửi `MARK_EVENT`) không đẩy `MARK_EVENT` ra khỏi bộ nhớ, và lần

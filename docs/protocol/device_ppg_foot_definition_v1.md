@@ -2,7 +2,7 @@
 
 > **Trạng thái (2026-11-25):** mục 2 (hướng tín hiệu) **chốt và đã cài**. Mục 3 **đã cài** cho PAT
 > của dữ liệu thiết bị (`fiducials.feet_after_r`, `rise-after-r-v1`, `device-features-v4`; config
-> `pat_foot` mang trạng thái `DRAFT_NOT_LOCKED`) sau hai vòng phản biện độc lập, nhưng các ngưỡng và
+> `pat_foot` mang trạng thái `DRAFT_NOT_LOCKED`), nhưng các ngưỡng và
 > cả định nghĩa vẫn là **bản nháp, chưa khóa**: chỉ khóa sau khi thử trên bản ghi cổ tay có cả ECG
 > thật và PPG thật (mục 6), theo [protocol](protocol_outline_v0.2.md) mục 8.1. Đặc trưng chỉ dùng
 > PPG vẫn dùng chân sóng `tangent` của `features-sqi-v2`. Không chọn hay chỉnh định nghĩa theo huyết

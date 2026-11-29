@@ -99,7 +99,7 @@ Bài không nêu hoặc khác dữ liệu ở các điểm dưới. Mỗi điể
 - **Đầu vào của mô hình:** dạng sóng của đoạn train (chế độ `inner`), hoặc train và val (chế
   độ `val`, val chỉ để dự đoán sau khi mô hình đã chốt). Đoạn test không bao giờ vào mô hình
   hay được chấm.
-- **Các lần đọc khác, không vào mô hình** (sửa 2026-11-11 sau review; bản trước ghi "nhãn val
+- **Các lần đọc khác, không vào mô hình** (sửa 2026-11-11; bản trước ghi "nhãn val
   chỉ được đọc khi chấm"):
   - như B2/B3, `verify_inputs` đọc lại mọi dòng của raw, kể cả nhãn và dạng sóng của val và
     test, chỉ để băm và so với inventory;

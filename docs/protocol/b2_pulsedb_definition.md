@@ -1,6 +1,6 @@
 # Định nghĩa B2 trên PulseDB: nhân khẩu học cộng HR
 
-> **Trạng thái:** đề xuất ngày 2026-10-26, sửa ngày 2026-11-07 sau review (mục 7).
+> **Trạng thái:** đề xuất ngày 2026-10-26, sửa ngày 2026-11-07 (mục 7).
 > **v0** (`configs/models/b2_pulsedb_v0.json`) duyệt nguyên trạng ngày 2026-11-07 bằng commit
 > riêng, rồi chạy trên val cùng ngày và **dừng đúng chốt kiểm của mục 2** trước khi fit model
 > nào, nên không có số B2 nào (mục 9). **v1** (`configs/models/b2_pulsedb_v1.json`, đề xuất

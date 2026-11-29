@@ -423,7 +423,7 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
     `0xD3` tới muộn vẫn khớp và ghi `late_ack`.
   - Tuổi được kiểm trên đồng hồ đọc **ngay trước khi ghi cổng**. Vì vậy các dòng nhật
     ký và dòng báo in ngay trước đó (cũng tốn thời gian) không đẩy được `mark` quá hạn
-    (sửa sau review, 2026-11-07).
+    (sửa 2026-11-07).
   - Tuổi tính từ lúc đọc hộp thư, nên chưa gồm khoảng chờ tối đa khoảng 0,1 s từ
     `device_command.py` tới lần đọc hộp thư, và chưa gồm USB và firmware. 1,0 s là
     giới hạn chờ gửi phía PC, không bảo đảm sai số đầu cuối của mốc nhỏ hơn 1 s.
