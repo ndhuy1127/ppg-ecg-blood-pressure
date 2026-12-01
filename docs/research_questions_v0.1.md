@@ -4,6 +4,11 @@
 >
 > Các thay đổi của v0.4 là đề xuất của nhóm ngày 2026-10-29. Các mục của RQ1 được **chốt ngày 2026-11-12 trong [SAP v1](protocol/sap_v1.md)** (nhóm tự quyết, báo thầy) và khóa cùng commit khóa SAP, trước pilot; RQ2b và RQ3 dùng lại các quy tắc đó.
 >
+> **Cập nhật 2026-12-01:** mục 1 thêm N43, N44 và sửa N19 theo toàn văn; RQ2b hạ thành phân tích
+> mô tả (mục 5); mục 4.B ghi kênh PPG của PAT khớp với Aurora-BP. Theo lần tra thứ ba
+> ([tổng quan 2026-10-29](literature/literature_update_2026-10-29.md) mục 2.3, 3.4, 5.4). Câu hỏi
+> cho bài phân tích Aurora-BP và CAS-BP nằm ở [kế hoạch bài 1](plans/PAPER1_PUBLIC_DATA_16W.md).
+>
 > Tên file vẫn giữ `v0.1` để các liên kết cũ không bị gãy.
 
 ---
@@ -21,12 +26,15 @@ Thiết bị đo huyết áp không vòng bít (cuffless) dựa trên PPG ở c�
 - **Trong một buổi đo** (PPG ở ngón tay, ngón chân hoặc tai):
   - Finnegan et al. (2023, N1) so sánh các bộ đặc trưng PPG, ECG và PAT khi truyền phenylephrine, nhưng không có mô hình PPG + PAT.
   - Natarajan et al. (2021, N2) đánh giá đặc trưng PPG cộng PAT trong các nghiệm pháp.
+- **Thêm riêng PAT vào PPG, trong cùng bản ghi (thêm 2026-12-01):** Park et al. (2023, N43, đọc toàn văn) so hồi quy tuyến tính 14 đặc trưng PPG với đúng 14 đặc trưng đó cộng PAT trên 420 bệnh nhân phẫu thuật VitalDB; thêm PAT giảm MAE SBP khoảng 0,8–0,9 mmHg. Mốc hiệu chuẩn là trung bình toàn bộ bản ghi của từng người, kể cả phần đem chấm, và mọi thứ trong cùng một ca mổ, nên không có đánh giá ở phiên sau.
 - **Qua nhiều phiên:** Yavarimanesh et al. (2022, N18, đọc toàn văn).
   - Thiết kế: các mô hình tuyến tính dựa trên PAT hoặc trên đặc trưng dạng sóng PPG (tai, ngón tay, ngón chân) được đánh giá ở các phiên cách nhau khoảng một năm, so với baseline chỉ dùng trung bình các lần cuff ban đầu. Các nghiệm pháp gồm thở chậm, tính nhẩm, cold pressor ở chân và nitroglycerin.
   - Đối tượng: 10 người, 57 ± 18 tuổi. Hệ số riêng của từng người được lập từ một phiên.
   - Các mô hình có PAT dự đoán SBP, còn mô hình chỉ dùng PPG dự đoán DBP. Mỗi mô hình được so riêng với baseline, nên đây không phải so sánh ghép cặp cho cùng một đầu ra.
   - Kết quả: sau một năm, chỉ còn mô hình PAT ngón chân cho SBP là hữu ích.
-- **Trên dữ liệu cổ tay Aurora-BP (đo lưu động):** Cisnal et al. (2025, N19, mới đọc abstract) báo rằng baseline tốt hơn mô hình dựa trên PAT tốt nhất ở SBP và tương đương ở DBP.
+- **Trên dữ liệu cổ tay Aurora-BP:**
+  - Cisnal et al. (2025, N19; đọc toàn văn bản tác giả ngày 2026-12-01, trước đó chỉ abstract): sáu mô hình PAT theo từng người, hiệu chuẩn bằng buổi đầu, chấm pha lưu động và buổi quay lại; 102/307 người khớp được mô hình. So với baseline giữ BP lúc nghỉ: SBP kém hơn (MAE 14,23 so với 13,04 mmHg, không có ý nghĩa), DBP tốt hơn (9,67 so với 10,91 mmHg, p = 0,0018). Không có nhánh PPG-only.
+  - Adewumi, Oladunni (2026, N44, preprint, đọc bản HTML): 653 người, hiệu chuẩn bằng 3 lần cuff đầu, chấm buổi quay lại sau 21–33 giờ, so ghép cặp theo người các khối thông tin (thời gian, tư thế, PPG). PPG thêm khoảng 0,2 mmHg. Bài bỏ hẳn PAT.
 - **Nghiên cứu nhiều ngày, quy mô lớn:**
   - Mieloszyk et al. (2022, [S4](literature/literature_update_2026-10-14.md), đọc toàn văn ngày 2026-10-30, chờ thầy xem; chi tiết ở [tổng quan](literature/literature_update_2026-10-29.md) mục 3.3): dataset Aurora-BP, 1.125 người. PPG cổ tay dùng MAX30101; ECG có điện cực âm ở ngực. Mô hình ridge dự đoán thay đổi BP từ lúc hiệu chuẩn tới buổi quay lại sau ít nhất 24 giờ, kiểm định chéo giữ nguyên người, so với baseline zero và baseline "static" (ridge chỉ trên BP hiệu chuẩn và giờ trong ngày). Nhóm đặc trưng chỉ PPG và nhóm thêm rPAT cùng HR, HRV từ ECG có SD sai số gần bằng nhau và chỉ hơn baseline một chút (tham chiếu nghe tim, SD SBP 10,1 và 10,0 so với 10,2 của static và 10,3 của zero). Hai nhóm khác nhau ở nhiều đặc trưng ECG chứ không riêng PAT, kết quả báo bằng bias/SD, và không có so ghép cặp theo người.
   - Liu et al. (2023, N6, đọc toàn văn ngày 2026-10-30, chờ thầy xem): 3.077 người, không có nghiệm pháp; hiệu chuẩn ở ngày D rồi đánh giá ở D+7, D+14, D+21. Baseline có hiệu chuẩn là mô hình AdaBoost học từ BP ban đầu + nhân khẩu học, không phải zero-change. Ba mô hình "PTT" theo cách gọi của bài, hiệu chuẩn theo từng người, có MAE cao hơn baseline này ở cả SBP và DBP (SBP 9,20–9,26 so với 8,46; DBP 6,59–6,78 so với 5,78 mmHg). Không phải cả ba đều là PAT (sửa 2026-11-07, đối chiếu lại bản PDF, mục II.D, Hình 3(b)): phương trình (1) và (2) dùng PTT_RM1, từ đỉnh R tới điểm dốc nhất của PPG, tức PAT theo quy ước dự án, nhưng ở (2) DBP tính từ PIR, chỉ SBP dùng PAT; phương trình (3) dùng "arteriolar PTT", là độ trễ giữa đỉnh hai sóng PPG, không có ECG. Vì vậy kết quả kém của ba mô hình không quy hết cho PAT được. Bài chỉ so PPG với ECG + PPG ở mô hình không hiệu chuẩn, chỉ cho SBP, và không kiểm định cặp này. PPG đo ở ngón tay ấn lên đồng hồ và ECG cần ngón cái tay kia, nên thiết bị không thuần cổ tay.
@@ -36,19 +44,21 @@ Vì vậy, các yếu tố sau, dù đứng riêng hay gộp một phần, đề
 - nhiều phiên;
 - baseline chỉ hiệu chuẩn;
 - nghiệm pháp;
-- đánh giá mô hình PAT và mô hình PPG so với baseline.
+- đánh giá mô hình PAT và mô hình PPG so với baseline;
+- thêm riêng PAT vào cùng bộ đặc trưng PPG khi mốc hiệu chuẩn và dữ liệu chấm nằm trong cùng bản ghi (N43; thêm 2026-12-01);
+- so sai số cùng buổi hiệu chuẩn với sai số ở các ngày sau (N45, N4; thêm 2026-12-01).
 
 Phần có thể vẫn là đóng góp thì hẹp hơn ([tổng quan](literature/literature_update_2026-10-29.md) mục 5.1): một phép so sánh ghép cặp, đăng ký trước, giữa PPG-only và PPG + PAT, với các điều kiện sau:
 
 - thiết bị chỉ đặt ở cổ tay, ECG giữa hai cổ tay (S4 có điện cực ECG ở ngực);
 - các phiên cách nhau vài ngày đến 4 tuần;
 - hiệu chuẩn bằng offset từ M0 của phiên 1, còn hệ số chung cho mọi người được học bằng LOSO lồng (khác với N18);
-- hai mô hình chỉ khác nhau ở PAT, trên cùng bộ đặc trưng PPG và cùng tập lần đo (thêm ngày 2026-10-30 sau khi đọc S4, chờ thầy xem);
+- hai mô hình chỉ khác nhau ở PAT, trên cùng bộ đặc trưng PPG và cùng tập lần đo (thêm ngày 2026-10-30 sau khi đọc S4, chờ thầy xem); N43 cũng chỉ khác nhau ở PAT, nhưng mốc hiệu chuẩn dùng cả dữ liệu đem chấm và không có phiên sau, nên điều kiện này chỉ phân biệt khi đi cùng điều kiện về hiệu chuẩn và khoảng cách phiên (sửa 2026-12-01);
 - luôn so với zero-change.
 
 Giới hạn của nhận định này:
 
-- Nhận định chỉ dựa trên phạm vi đã tra: PubMed, Europe PMC, OpenAlex, giai đoạn 2022–2026. Chưa tra IEEE Xplore và Scopus.
+- Nhận định chỉ dựa trên phạm vi đã tra: PubMed, Europe PMC, OpenAlex, giai đoạn 2022–2026; thêm lần tra ngày 2026-12-01 (OpenAlex 2010–2026 và tra web trên PubMed, PMC, arXiv, medRxiv, trang nhà xuất bản; tổng quan mục 2.3). Chưa tra IEEE Xplore, Scopus, Web of Science.
 - Đã đối chiếu với toàn văn N6 ngày 2026-10-30 (chờ thầy xem): N6 chỉ thỏa một phần điều kiện về khoảng cách giữa các phiên, không thỏa các điều kiện còn lại ([tổng quan](literature/literature_update_2026-10-29.md) mục 5.1).
 - Đã đối chiếu với toàn văn S4 ngày 2026-10-30 (chờ thầy xem): S4 thỏa một phần điều kiện về khoảng cách giữa các phiên và gần thỏa điều kiện về hiệu chuẩn, nhưng không tách riêng PAT, không so ghép cặp theo người, không có δ, ECG có điện cực ở ngực và không có nghiệm pháp ([tổng quan](literature/literature_update_2026-10-29.md) mục 5.1). Ngày 2026-10-29 nhóm đã định chỉ dùng abstract vì tưởng S4 chỉ có bản trả phí; bản miễn phí trên trang Microsoft Research được tìm thấy ngày 2026-10-30.
 - Protocol hiện cho phép phiên 2 cách phiên 1 một ngày, tức trùng mốc 24 giờ của S4. Điều kiện "các phiên cách nhau vài ngày đến 4 tuần" chỉ đứng được nếu SAP khóa khoảng cách tối thiểu (mục 8).
@@ -77,7 +87,7 @@ Các mục tiêu triển khai (chế tạo prototype, firmware, pipeline) là đ
 | | Yếu tố khảo sát | So sánh với | Chỉ số chính | Dữ liệu cần | Làm được khi nào |
 |---|---|---|---|---|---|
 | **RQ1** (chính, xác nhận) | Thêm PAT (từ ECG) vào mô hình PPG | Cùng mô hình nhưng chỉ dùng PPG; zero-change | Trung bình theo người của chênh lệch MAE cho ΔSBP và ΔDBP, kèm CI 95% bootstrap theo người, đọc theo mức δ khóa trước (mục 4.E) | Prototype, ≥ 15 người đạt chuẩn, ≥ 2 phiên/người, nhãn cuff | Sau khi có phần cứng, có phê duyệt đạo đức và đã thu dữ liệu |
-| **RQ2** (phụ) | (a) Cách chia dữ liệu; (b) đánh giá cùng phiên so với khác phiên | (a) Chia ngẫu nhiên theo cửa sổ so với chia theo người; (b) cuff nghiệm pháp ở phiên 1 so với ở phiên ≥ 2 | Chênh lệch MAE, CI theo người | (a) PulseDB train ∪ val; (b) prototype, cùng dữ liệu với RQ1 | (a) làm được ngay, báo ở phụ lục; (b) cần dữ liệu prototype |
+| **RQ2** (phụ) | (a) Cách chia dữ liệu; (b) đánh giá cùng phiên so với khác phiên (mô tả, từ 2026-12-01) | (a) Chia ngẫu nhiên theo cửa sổ so với chia theo người; (b) cuff nghiệm pháp ở phiên 1 so với ở phiên ≥ 2 | Chênh lệch MAE, CI theo người | (a) PulseDB train ∪ val; (b) prototype, cùng dữ liệu với RQ1 | (a) làm được ngay, báo ở phụ lục; (b) cần dữ liệu prototype |
 | **RQ3** (thăm dò) | Từ chối dự đoán theo SQI và độ bất định | Không từ chối; từ chối ngẫu nhiên ở cùng coverage; chỉ SQI; chỉ độ bất định | Đường cong risk–coverage, MAE tại mức coverage chọn ở vòng trong | Dữ liệu có nhãn, có cả đoạn tốt lẫn đoạn nhiễu tự nhiên | Tùy nguồn dữ liệu (xem 6.G) |
 
 ---
@@ -105,7 +115,7 @@ SBP và DBP được kiểm định riêng. Bằng chứng hiện có cho thấy
 ### B. Biến nghiên cứu
 
 - **Đặc trưng PPG:** thời gian lên (rise time), độ rộng xung tại 50% biên độ, biên độ xung và HR tính từ PPG. Ứng viên mở rộng là tỷ số diện tích tâm thu/tâm trương và PIR (Ding et al., 2016). Bộ đặc trưng v0 đã có trong code Tuần 4 (`software/feature_extraction/week04.py`) nhưng chưa được khóa.
-- **Đặc trưng từ ECG:** $`\Delta\text{PAT} = \text{PAT}_{\text{hiện tại}} - \text{PAT}_{\text{hiệu chuẩn}}`$ (mô hình PPG + PAT, theo [SAP v1](protocol/sap_v1.md) mục 4; PAT-only dùng $`\Delta(1/\text{PAT}^2)`$). PAT đo từ R-peak đến chân sóng PPG (PPG foot) của cùng nhịp, lấy trung vị trong cửa sổ. HR và HRV ngắn hạn từ ECG là đặc trưng phụ cho phân tích ablation. Ghi 2026-11-21: thiết bị chỉ kiểm chứng được ΔPAT giữa các phiên, không kiểm chứng PAT tuyệt đối ([kế hoạch đo đồng bộ](../hardware/test_reports/sync_10min_test_plan.md) mục 11).
+- **Đặc trưng từ ECG:** $`\Delta\text{PAT} = \text{PAT}_{\text{hiện tại}} - \text{PAT}_{\text{hiệu chuẩn}}`$ (mô hình PPG + PAT, theo [SAP v1](protocol/sap_v1.md) mục 4; PAT-only dùng $`\Delta(1/\text{PAT}^2)`$). PAT đo từ R-peak đến chân sóng PPG (PPG foot) của cùng nhịp, lấy trung vị trong cửa sổ. HR và HRV ngắn hạn từ ECG là đặc trưng phụ cho phân tích ablation. Ghi 2026-11-21: thiết bị chỉ kiểm chứng được ΔPAT giữa các phiên, không kiểm chứng PAT tuyệt đối ([kế hoạch đo đồng bộ](../hardware/test_reports/sync_10min_test_plan.md) mục 11). Kênh PPG cho PAT và mọi đặc trưng PPG là khe 1, LED xanh lá (`pat_ppg_color` trong `configs/data/device_session_v2.json`, duyệt 2026-11-14); đặc trưng của đỏ và IR vẫn được tính. Aurora-BP cũng chỉ dùng LED xanh lá của MAX30101, nên kết quả hai bên so được theo cùng màu (ghi 2026-12-01).
 - **Mốc hiệu chuẩn (chốt 2026-10-29):** $`\text{SBP}_0`$ và $`\text{DBP}_0`$ là trung bình các lần cuff M0 (nghỉ ở tư thế ngồi) hợp lệ ở phiên 1. $`\text{PAT}_{\text{hiệu chuẩn}}`$ và các đặc trưng nền được lấy từ cửa sổ của chính các lần cuff đó.
 - **Đầu ra:** $`\Delta\text{SBP} = \text{SBP}_{\text{target}} - \text{SBP}_0`$ và $`\Delta\text{DBP} = \text{DBP}_{\text{target}} - \text{DBP}_0`$ (mmHg). BP ước lượng cuối cùng là $`\widehat{\text{BP}} = \text{BP}_0 + \Delta\widehat{\text{BP}}`$.
 - **Tập đánh giá (endpoint chính; đề xuất 2026-10-29; chốt 2026-11-12, [SAP v1](protocol/sap_v1.md) mục 2):** mọi lần cuff hợp lệ ở phiên ≥ 2, gồm M0 và các nghiệm pháp M1, M2 ([protocol v0.3](protocol/protocol_outline_v0.2.md) mục 6.4). M3 và M4 đã bỏ ngày 2026-10-29. Nghiệm pháp là biến phân tầng. Phân tích phụ định trước chỉ dùng các lần cuff M0 ở phiên ≥ 2. Cuff nghiệm pháp ở phiên 1 của người được đánh giá không dùng để hiệu chuẩn và không vào tập đánh giá.
@@ -187,6 +197,12 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 > **Câu hỏi:** (a) Trên PulseDB, sai số ước lượng BP tăng bao nhiêu khi chuyển từ chia ngẫu nhiên theo cửa sổ sang chia theo người? (b) Trên dữ liệu prototype, đánh giá ngay trong phiên hiệu chuẩn cho sai số lạc quan hơn bao nhiêu so với đánh giá ở các phiên khác ngày?
 
 **Thay đổi ở v0.4 (đề xuất 2026-10-29; chốt 2026-11-12: RQ2b là endpoint 8 của [SAP v1](protocol/sap_v1.md) mục 3; RQ2a theo [định nghĩa RQ2a](protocol/rq2a_pulsedb_definition.md), duyệt 2026-11-14):** RQ2a là phép kiểm tra rò rỉ, báo ở phụ lục của bài. RQ2b đổi từ "chia theo phiên", vốn trùng với thiết kế của RQ1, thành so sánh cùng phiên với khác phiên. Một số nghiên cứu gần nhất chỉ đánh giá trong một buổi (N1, N2), còn N7 chỉ đo lại vào ngày hôm sau ở 11 người ([tổng quan 2026-10-29](literature/literature_update_2026-10-29.md)), nên RQ2b đo được cách đánh giá trong một buổi lạc quan đến mức nào trên dữ liệu của nhóm.
+
+**Thay đổi 2026-12-01:** RQ2b là **phân tích mô tả**, không phải đóng góp mới. Ding et al. (2016,
+N45) đã chấm cùng thuật toán 15 phút, 2 tuần và 1 tháng sau hiệu chuẩn; N4 đã chấm cùng ngày và hôm
+sau ([tổng quan](literature/literature_update_2026-10-29.md) mục 3.4, 5.4). Cách tính $e_s$ và CI theo
+người giữ nguyên; kết quả báo như mô tả mức chênh trên dữ liệu của nhóm, trích N45 và N4. Endpoint 8
+của [SAP v1](protocol/sap_v1.md) mục 3 phải đổi tên gọi tương ứng trong commit khóa SAP.
 
 ### A. Giả thuyết
 

@@ -9,6 +9,9 @@
 > thường; sửa dòng N6 ở bảng 3 và các mục 2, 4, 5, 6 theo kết quả này.
 > **Cập nhật 2026-10-30, lần 3:** đọc toàn văn S4 từ bản PDF miễn phí trên trang Microsoft Research;
 > thêm mục 3.3 và sửa các mục 2, 3.1, 4, 5, 6 theo kết quả này.
+> **Cập nhật 2026-12-01:** lần tra thứ ba (mục 2.3) cho bài phân tích trên dữ liệu công khai
+> (Aurora-BP, CAS-BP), có thêm một lượt tra web độc lập; thêm N43–N53 (mục 3.4); đọc toàn văn N19
+> từ bản tác giả và sửa dòng N19, mục 3.1, 5.1, 6.1; thêm mục 5.4.
 >
 > **Cách làm:** tìm, sàng lọc và tóm tắt qua API PubMed E-utilities,
 > Europe PMC REST và OpenAlex; toàn văn được đọc qua Europe PMC, BioC (NCBI), trang PMC, kho của
@@ -232,6 +235,42 @@ Bồ Đào Nha, Nga, Đức trong OpenAlex chỉ được sàng lọc qua tiêu 
 của một số nhà xuất bản, nên cách tìm theo `title_and_abstract` có thể bỏ sót bài. Không tìm thấy
 một bài không có nghĩa là bài đó không tồn tại.
 
+### 2.3. Lần tra thứ ba (2026-12-01, cho bài trên dữ liệu công khai)
+
+**Mục đích.** Kiểm tính mới của các câu hỏi cho bài phân tích lại Aurora-BP và CAS-BP: thêm riêng
+ΔPAT vào mô hình PPG sau hiệu chuẩn, đánh giá ở ngày sau (RQ-A); lợi ích của PAT theo khoảng cách
+từ lúc hiệu chuẩn (RQ-B); đánh giá cùng ngày so với khác ngày; bước sóng PPG cho PAT; độ lặp lại
+của PAT và đặc trưng PPG giữa các ngày.
+
+**Lượt 1, OpenAlex** (`title_and_abstract.search`, năm 2010–2026):
+
+| Mã | Truy vấn | Số bản ghi |
+| --- | --- | ---: |
+| A | `("pulse arrival time" OR "pulse transit time") AND (photoplethysmogram OR photoplethysmography OR PPG) AND "blood pressure" AND calibration AND ("PPG only" OR "PPG-only" OR ablation OR "added value" OR incremental OR "morphological features" OR "waveform features")` | 14 |
+| B | `(cuffless OR "cuff-less") AND calibration AND (days OR weeks OR "long-term" OR recalibration OR drift) AND ("pulse arrival time" OR "pulse transit time" OR photoplethysmography OR photoplethysmogram)` | 40 |
+| C | `(cuffless OR "cuff-less" OR "blood pressure estimation") AND ("same session" OR "within-session" OR "cross-session" OR "between-session" OR "inter-session" OR "different days" OR "between-day" OR "intersession" OR "same-day")` | 4 |
+| D | `(wavelength OR wavelengths OR "multi-wavelength" OR multiwavelength OR "dual-wavelength") AND ("pulse arrival time" OR "pulse transit time") AND "blood pressure"` | 40 |
+| E | `("pulse arrival time" OR "pulse transit time") AND (reliability OR repeatability OR reproducibility OR intraclass OR "test-retest" OR "day-to-day")` | 184 |
+| F | `("Aurora-BP" OR "Aurora BP" OR "CAS-BP")` | 28 |
+
+Mọi bản ghi được sàng lọc theo tiêu đề; abstract được đọc cho các bản ghi có thể liên quan. Thêm:
+các bài trích dẫn N6 trên OpenAlex (98 bài, lấy được 92; tra 2026-11-30), lọc theo
+`CAS-BP|SIAT|1,272|3,077|smartwatch` trong tiêu đề và abstract.
+
+**Lượt 2, tra web độc lập** (2015 tới 2026-12-01; PubMed, PMC, arXiv, medRxiv, trang nhà xuất bản,
+kho của cơ quan tác giả). Nhóm truy vấn theo mục đích: hai bộ dữ liệu (`"CAS-BP"`, `"Aurora-BP"`
+kèm `pulse arrival time`, `calibration`, `ablation`); phép thêm PAT vào PPG; khoảng hiệu chuẩn và
+cùng/khác ngày; bước sóng và độ sâu; độ lặp lại; cập nhật sau 2026-10-28 trên arXiv và medRxiv.
+Lượt này đề xuất N43, N44, N48, N50, N53 và các bài ở cuối mục 3.4 mà lượt 1 không thấy.
+
+**Đối chiếu.** Các bài làm thay đổi kết luận (N19, N43, N44, N51, N52) và tài liệu cảm biến của
+Aurora-BP được mở lại từ trang gốc ngày 2026-12-01; mức đã đọc ghi ở từng dòng mục 3.4.
+
+**Không truy cập được:** Europe PMC REST trả HTTP 503 suốt ngày 2026-12-01; trang Taylor & Francis
+của N53 trả 403; nature.com chuyển sang trang đăng nhập (S6 chỉ đọc abstract qua OpenAlex); bản
+PDF của N6 trên CityU Scholars có bước kiểm tra của Cloudflare, không vượt bằng công cụ tự động.
+Chưa tra IEEE Xplore, Scopus, Web of Science, Google Scholar.
+
 ## 3. Bảng nguồn
 
 **Bảng 3. Các nguồn N1–N42.**
@@ -256,7 +295,7 @@ một bài không có nghĩa là bài đó không tồn tại.
 | **N16** | Cisnal A, Li Y, Fuchs B, Ejtehadi M, Riener R, Paez-Granados D. Robust feature selection for BP estimation in multiple populations: towards cuffless ambulatory BP monitoring. *IEEE J Biomed Health Inform* 2024 | [10.1109/jbhi.2024.3411693](https://doi.org/10.1109/jbhi.2024.3411693) | Nhánh oscillometric của Aurora-BP (khám tại phòng và 24 giờ lưu động): từ 548 còn 523 người, trung bình 23,9 lần đo mỗi người sau xử lý. PPG cổ tay (cảm biến dựa trên MAX30101, đeo ở tay đối diện với cuff), đoạn 30 s, 500 Hz. Đầu vào chỉ gồm PPG và nhân khẩu học, trong đó SBP/DBP lúc nghỉ cũng là đặc trưng. Chọn đặc trưng bằng Markov blanket trên toàn bộ dữ liệu; mô hình Gradient Boosting; CV lồng (vòng ngoài bỏ một người, vòng trong 10-fold). MAE 10,29/6,74 mmHg (SBP/DBP); tại phòng khám 8,49/5,03, lưu động 11,35/7,85 | Không có ECG hay PAT, và trong phần đã đọc không so với baseline chỉ dùng BP lúc nghỉ, nên không thu hẹp khoảng trống của RQ1. Việc chọn đặc trưng trên toàn bộ dữ liệu trước khi CV (tác giả thừa nhận có thể gây thiên lệch) là cách làm cần tránh. Aurora dùng cảm biến dựa trên MAX30101, giống thiết bị của nhóm; ETH dùng dữ liệu theo thỏa thuận chuyển giao với Microsoft | Toàn văn bản chấp nhận (ETH Research Collection, hdl 20.500.11850/677790), văn bản trích tự động, không xem hình, 2026-10-29 |
 | **N17** | Min S et al. (12 tác giả). Wearable blood pressure sensors for cardiovascular monitoring and machine learning algorithms for blood pressure estimation. *Nat Rev Cardiol* 2025 | [10.1038/s41569-025-01127-0](https://doi.org/10.1038/s41569-025-01127-0) | Tổng quan, chưa đọc | Theo tiêu đề: bối cảnh cho phần Introduction | Chỉ metadata |
 | **N18** | Yavarimanesh M, Block RC, Natarajan K, … Mukkamala R (7 tác giả). Assessment of calibration models for cuff-less blood pressure measurement after one year of aging. *IEEE Trans Biomed Eng* 2022;69(6):2087–2093 (online 2021) | [10.1109/tbme.2021.3136492](https://doi.org/10.1109/tbme.2021.3136492) | Cùng cohort với N2/N3: thu lại dữ liệu ở 13/32 người, ba phiên cách nhau khoảng 1 năm (10–14 tháng); phân tích 10 người (6 nam, 57 ± 18 tuổi, 3 người tăng huyết áp). Phiên đầu chỉ để làm quen; mô hình lập ở phiên 2 và đánh giá ở phiên 3. Mỗi phiên ghi ECG, PPG ở tai, ngón tay, ngón chân và cuff nghe tim thủ công, trước và sau các nghiệm pháp thở chậm, tính nhẩm, ngâm lạnh (chân phải), thường có thêm nitroglycerin. Có bốn mô hình tuyến tính, hệ số riêng cho từng người, lập từ mọi nghiệm pháp của một phiên: PAT ngón chân → SBP; PAT ngón tay + b-time → SBP; PAT tai + STT → SBP; STT + PW ở tai (chỉ PPG) → DBP. Baseline "naïve" là trung bình các lần cuff ban đầu của người đó. Sau 1 năm, khi đã bỏ giá trị ngoại lai, RMSE của PAT ngón chân là 9,6 ± 0,8 so với 12,7 ± 1,0 mmHg của naïve (p < 0,05); PAT ngón tay + b-time 10,3 ± 1,2 (p = 0,12); PAT tai + STT 11,9 ± 1,2; mô hình chỉ PPG cho DBP 7,3 ± 0,7 so với naïve 4,8 ± 0,3, tức kém hơn naïve. Lập mô hình từ 1–3 nghiệm pháp cho RMSE 18,1–48,1 mmHg (chưa bỏ ngoại lai) | **Làm thay đổi khoảng trống (mục 5).** Đã có đánh giá qua nhiều phiên (cách nhau 1 năm) cho mô hình có PAT và mô hình chỉ dùng đặc trưng PPG, so với baseline chỉ dùng cuff hiệu chuẩn, với các nghiệm pháp gần M1, M2 (và M3 trước khi bị bỏ ngày 2026-10-29). Khác RQ1 ở chỗ: không đo ở cổ tay; hiệu chuẩn nhiều điểm cho từng người bằng cả bộ nghiệm pháp, không chỉ là offset từ M0; các phiên cách nhau 1 năm chứ không phải vài ngày đến 4 tuần; không có phép so sánh ghép cặp (ablation) PPG-only với PPG + PAT trên cùng một đầu ra; chỉ 10 người. Tác giả ước tính cần 31 người để mô hình ngón tay vượt naïve có ý nghĩa (α 0,05, power 0,8). Tác giả cho rằng PAT ở tai và ngón tay cho kết quả kém chủ yếu do co cơ trơn thành mạch, còn PEP chỉ là yếu tố phụ | Toàn văn (BioC, PMC9154072), 2026-10-29 |
-| **N19** | Cisnal A, Paez-Granados D, Pérez Turiel J, Fraile JC. Are PAT-based models suitable for continuous blood pressure monitoring in ambulatory settings? *Proc IEEE CBMS* 2025:1–6 | [10.1109/cbms65348.2025.00046](https://doi.org/10.1109/cbms65348.2025.00046) | Dữ liệu Aurora-BP, 307 người, điều kiện lưu động; mô hình dựa trên PAT tính từ ECG và PPG của thiết bị mang theo. MAE tốt nhất 14,23 (SBP) và 9,67 mmHg (DBP). "Baseline models" tốt hơn mô hình PAT tốt nhất ở SBP (MAE 13,04 mmHg) và tương đương ở DBP | Bằng chứng gần nhất về PAT so với baseline trên dữ liệu cổ tay lưu động. Abstract không nói baseline gồm những gì, không nhắc tới mô hình PPG-only hay PPG + PAT, cũng không nhắc tới đánh giá ở phiên khác ngày; chưa thể xác nhận các điểm này khi chưa có toàn văn | Abstract (Semantic Scholar); toàn văn đóng |
+| **N19** | Cisnal A, Paez-Granados D, Pérez Turiel J, Fraile JC. Are PAT-based models suitable for continuous blood pressure monitoring in ambulatory settings? *Proc IEEE CBMS* 2025:1–6 | [10.1109/cbms65348.2025.00046](https://doi.org/10.1109/cbms65348.2025.00046) | Dữ liệu Aurora-BP: 537 người, còn 307 người đủ điều kiện (≥ 5 giá trị PAT/BP hợp lệ để hiệu chuẩn, ≥ 10 để chấm), cuối cùng 102 người khớp được mô hình. Sáu mô hình PAT theo từng người (M0–M5: logarit, tỉ lệ, nghịch đảo bình phương, nghịch đảo, logarit + HR, nghịch đảo hiệu chỉnh), năm mốc chân sóng PPG; hiệu chuẩn bằng các lần đo của buổi đầu (tối đa 11), chấm trên pha lưu động và buổi quay lại (tối đa 52 lần đo). Baseline "naive" dự đoán BP lúc nghỉ (tương đương zero-change). SBP: baseline tốt hơn mô hình PAT tốt nhất (MAE 13,04 so với 14,23 mmHg; p = 0,118). DBP: mô hình PAT tốt nhất tốt hơn baseline (9,67 so với 10,91 mmHg; p = 0,0018) | Bằng chứng gần nhất về PAT so với zero-change trên dữ liệu cổ tay. Không có mô hình PPG-only hay PPG + PAT; tập người chấm thay đổi theo mốc chân sóng (chú thích Bảng III); chấm gộp buổi quay lại với pha lưu động | Toàn văn bản tác giả (ETH Research Collection), đọc 2026-12-01; trước đó chỉ abstract |
 | **N20** | Liu ZD, Li Y, Zhang YT, … Miao F (7 tác giả). HGCTNet: handcrafted feature-guided CNN and transformer network for wearable cuffless blood pressure measurement. *IEEE J Biomed Health Inform* 2024;28(7):3882–3894 | [10.1109/jbhi.2024.3395445](https://doi.org/10.1109/jbhi.2024.3395445) | Mô hình học sâu kết hợp đặc trưng thủ công từ sinh hiệu do thiết bị đeo đo và thông tin nhân khẩu học; dùng hai bộ dữ liệu CAS-BP và Aurora-BP. Sai số SBP/DBP: CAS-BP 0,7 ± 8,3/0,9 ± 6,5 mmHg; Aurora-BP −0,4 ± 8,6/−0,4 ± 7,0 mmHg. Theo N8, bài phân tích một tập con dữ liệu của N6 cùng dữ liệu Aurora, có so với baseline model (Bảng IV) và so nhiều phương pháp trên dữ liệu test | Cùng nhóm tác giả với N6; là một trong các bài "tốt hơn baseline 0–3 mmHg" mà N8 cho là có nguy cơ rò rỉ dữ liệu. Abstract không cho biết bài có tách PPG-only với PPG + PAT hay có đánh giá ở phiên khác ngày không | Abstract; nội dung về baseline lấy từ N8; toàn văn đóng |
 | **N21** | Huang H et al. (9 tác giả). RAGCBPNet: an efficient feature fusion framework for wearable cuffless blood pressure monitoring and long-term validation in real-world settings. *medRxiv* 2025 (preprint) | [10.1101/2025.10.30.25339198](https://doi.org/10.1101/2025.10.30.25339198) | Kết hợp đặc trưng PPG thủ công và học sâu với thông tin nhân khẩu học; dùng Aurora-BP (MAE 7,08/4,90 mmHg) và một bộ dữ liệu đồng hồ đo từ 30 ngày trở lên trong sinh hoạt tự do. Theo abstract: một lần hiệu chuẩn ban đầu đủ để đạt chuẩn AAMI cho SBP tới 14 ngày và cho DBP trong suốt thời gian theo dõi; dự đoán biến thiên ít hơn rõ rệt so với BP tham chiếu | Theo dõi nhiều tuần sau hiệu chuẩn nhưng chỉ có PPG. Dự đoán biến thiên ít hơn tham chiếu là dấu hiệu đầu ra bám gần mốc hiệu chuẩn, đúng vấn đề N8 nêu. Abstract không nhắc ECG, PAT hay baseline chỉ hiệu chuẩn. Abstract ghi tên mô hình là "RACGBPNet", khác với tiêu đề | Abstract; preprint chưa phản biện |
 | **N22** | Derendinger FC et al. (7 tác giả). Ability of a 24-h ambulatory cuffless blood pressure monitoring device to track blood pressure changes in clinical practice. *J Hypertens* 2024;42(4):662–671 | [10.1097/hjh.0000000000003667](https://doi.org/10.1097/hjh.0000000000003667) | 166 người đo đồng thời trong 24 giờ bằng Somnotouch-NIBP (ECG + PPG ngón tay; bài gọi là PTT, theo quy ước của dự án là PAT) và máy cuff lưu động; BP hiệu chuẩn là lần đo cuff đầu tiên. Chênh lệch trung bình (SD) giữa BP hiệu chuẩn và BP trung bình 24 giờ: với SBP, theo cuff là 7,4 (13,2), theo thiết bị không cuff là 1,8 (8,3) mmHg; với DBP là 6,6 (6,8) so với 1,6 (5,8). Mức BP thay đổi so với lúc hiệu chuẩn và sai số của thiết bị có quan hệ gần tuyến tính | Thiết bị dựa trên PAT cho đầu ra bám gần BP hiệu chuẩn, tức là hoạt động gần giống zero-change. Điều này củng cố yêu cầu báo SD của ΔBP tham chiếu và so với zero-change (RQ mục 4.D) | Abstract; đoạn Methods mô tả thiết bị (toàn văn PMC10906216, chưa đọc hết) |
@@ -290,8 +329,10 @@ quả ở mục 3.3.
 
 Theo abstract (riêng N16 theo toàn văn), các bài 2022–2026 dưới đây dùng dữ liệu Aurora-BP:
 
-- **So PAT hoặc các đặc trưng với baseline, hoặc đánh giá qua nhiều ngày:** N19 (mô hình PAT không
-  vượt baseline ở SBP); N20 (có bảng so với baseline, theo N8); N21 (Aurora cộng dữ liệu đồng hồ
+- **So PAT hoặc các đặc trưng với baseline, hoặc đánh giá qua nhiều ngày:** N19 (toàn văn
+  2026-12-01: mô hình PAT theo từng người không vượt baseline ở SBP, vượt ở DBP); N44 (preprint
+  2026: hiệu chuẩn bằng 3 lần cuff đầu, chấm buổi quay lại, so ghép cặp các khối thông tin, không
+  có PAT); N20 (có bảng so với baseline, theo N8); N21 (Aurora cộng dữ liệu đồng hồ
   từ 30 ngày trở lên); S7 (khoảng dự đoán conformal, 483 người).
 - **Chỉ dùng PPG cổ tay:** N16 (chọn đặc trưng, PPG + nhân khẩu học); N12 (chất lượng PPG cổ tay);
   Dendorfer A, Charlton PH 2025, ECSA ([10.3390/ecsa-12-26556](https://doi.org/10.3390/ecsa-12-26556):
@@ -318,7 +359,15 @@ chỉ N19 so mô hình dựa trên PAT với baseline. S4 (mục 3.3) có so nh�
 thêm rPAT và đặc trưng ECG ở buổi quay lại, đối chiếu với baseline zero và static, nhưng hai nhóm
 khác nhau ở nhiều đặc trưng ECG chứ không riêng PAT, và không so ghép cặp theo người. Chưa thấy bài
 nào trên Aurora-BP so ghép cặp PPG-only với PPG + PAT, đối chiếu với baseline chỉ hiệu chuẩn, ở ngày
-hôm sau. Chưa loại trừ được N19 và N20 (chưa đọc toàn văn).
+hôm sau. N19 đã đọc toàn văn ngày 2026-12-01: không có nhánh PPG-only. N44 (2026) so ghép cặp theo
+người các khối thông tin sau hiệu chuẩn ở buổi quay lại nhưng bỏ PAT ("Pulse-arrival time was
+entirely missing and omitted"), nên chưa thay đổi kết luận này. Chưa loại trừ được N20 (chưa đọc
+toàn văn).
+
+Tài liệu cảm biến của Aurora-BP (kho `microsoft/aurorabp-sample-data`, mục docs, đọc 2026-12-01):
+PPG chỉ dùng LED xanh lá (đỉnh 527–537 nm) của MAX30101; ECG đạo trình I, hai điện cực cùng tay
+đeo thiết bị và một điện cực ở ngực phía đối diện tim; các dòng "Calibration average values" trong
+`features.tsv` là bản ghi tổng hợp từ các lần đo hiệu chuẩn ban đầu, không có tệp dạng sóng.
 
 **Truy cập dữ liệu:** Aurora-BP có bản ghi mở trên Zenodo
 ([10.5281/zenodo.19099165](https://doi.org/10.5281/zenodo.19099165), tạo ngày 2026-03-18), kèm tệp
@@ -361,9 +410,7 @@ trống thêm so với các dòng N ở trên. DOI đã được kiểm qua Open
   định dài hạn); He S, Bolić M 2024, *Sci Rep*
   ([10.1038/s41598-024-77171-6](https://doi.org/10.1038/s41598-024-77171-6): chỉ số đo khả năng bám
   theo xu hướng).
-- **T2:** Park S et al. 2023, *Biomed Eng Lett*
-  ([10.1007/s13534-023-00284-w](https://doi.org/10.1007/s13534-023-00284-w): dữ liệu VitalDB, so bộ
-  đặc trưng PAT với bộ đặc trưng hình thái PPG ở người có và không có đái tháo đường); Yang Y et al.
+- **T2:** Park S et al. 2023 (chuyển thành dòng N43 ở mục 3.4 ngày 2026-12-01); Yang Y et al.
   2026, *Physiol Meas* ([10.1088/1361-6579/aeab62](https://doi.org/10.1088/1361-6579/aeab62): 28
   phiên ở 9 người, PTT/PIR theo cách gọi của bài và tonometry ở thái dương khi bóp tay); Yi MK et
   al. 2026, *Physiol Meas* ([10.1088/1361-6579/aeb063](https://doi.org/10.1088/1361-6579/aeb063):
@@ -465,6 +512,34 @@ nhóm này không phải phép bỏ riêng PAT. Đặc trưng hình dạng PPG c
 **Lưu ý khi trích:** mục I của S4 viết PTT bằng tổng của rPAT và PEP. Quan hệ đúng, theo quy ước của
 dự án, là PAT = PEP + PTT, nên không trích câu này.
 
+### 3.4. Nguồn thêm ngày 2026-12-01 (lần tra thứ ba)
+
+| Mã | Nguồn | DOI | Nội dung liên quan | Ý nghĩa cho các câu hỏi | Mức đã đọc |
+| --- | --- | --- | --- | --- | --- |
+| **N43** | Park S, Lee S, Park E, Lee J, Kim IY. Quantitative analysis of pulse arrival time and PPG morphological features based cuffless blood pressure estimation: a comparative study between diabetic and non-diabetic groups. *Biomed Eng Lett* 2023;13(4):625–636 | [10.1007/s13534-023-00284-w](https://doi.org/10.1007/s13534-023-00284-w) | VitalDB, 420 bệnh nhân phẫu thuật trên 50 tuổi (112 đái tháo đường). Hồi quy tuyến tính: 14 đặc trưng PPG so với **đúng 14 đặc trưng đó + PAT** (đỉnh R → giao điểm tiếp tuyến). Chia 5-fold theo người. Thêm PAT giảm MAE SBP từ 10,25 xuống 9,32 (đái tháo đường) và 9,06 xuống 8,30 mmHg; DBP 4,87 → 4,68 và 4,94 → 4,82 mmHg. Hiệu chuẩn: trung bình BP và đặc trưng tính từ **toàn bộ bản ghi** của từng người, kể cả phần đem chấm; mọi thứ trong cùng một ca mổ | Tiền lệ trực tiếp nhất cho phép "thêm riêng PAT vào PPG". Khác RQ-A và RQ1 ở chỗ mốc hiệu chuẩn dùng cả dữ liệu đem chấm và không có đánh giá ở ngày sau. Phép kiểm định ghép cặp của bài so PPG + PAT với PPG + HR, không so trực tiếp với PPG | Toàn văn PMC tới phần Kết quả |
+| **N44** | Adewumi FG, Oladunni T. Context-augmented, session-calibrated blood pressure tracking from photoplethysmography. arXiv:2610.29091, 2026-10-21 (preprint) | [arXiv:2610.29091](https://arxiv.org/abs/2610.29091) | Aurora-BP, 653 người có 3 lần cuff hiệu chuẩn đầu, 7.879 lần đo được chấm (buổi đầu tới 0,73 giờ sau mốc; buổi quay lại 21–33 giờ sau). So ghép cặp theo người, cùng fold (3 × 5-fold): hiệu chuẩn + thời gian; + tư thế/hoạt động; + PPG; + cả hai. PPG thêm khoảng 0,21/0,14 mmHg (SBP/DBP) so với hiệu chuẩn, thời gian và tư thế. PAT bị loại: "Pulse-arrival time was entirely missing and omitted" | Thiết kế gần RQ-A nhất trên Aurora-BP (mốc lấy trước, buổi quay lại, so ghép cặp), nhưng không có PAT. Cho thấy cần baseline có thời gian từ lúc hiệu chuẩn, và PAT phải tự tính từ dạng sóng | Trang arXiv và bản HTML tới Bảng 3 |
+| **N45** | Ding XR, Zhang YT, Tsang HK. Impact of heart disease and calibration interval on accuracy of pulse transit time–based blood pressure estimation. *Physiol Meas* 2016;37(2):227 | [10.1088/0967-3334/37/2/227](https://doi.org/10.1088/0967-3334/37/2/227) | 37 người khỏe, 48 người bệnh tim; cùng thuật toán PTT (theo cách gọi của bài) chấm 15 phút, 2 tuần và 1 tháng sau hiệu chuẩn; độ chính xác giảm khi khoảng hiệu chuẩn dài hơn | Sai số tăng theo thời gian từ lúc hiệu chuẩn và chênh lệch cùng buổi so với khác ngày đã có; không có nhánh PPG-only | Abstract (OpenAlex) |
+| **N46** | Scandelli A et al. Comparison of methods to estimate arterial blood pressure from the pulse arrival time by finger photoplethysmography. *IEEE Sens J* 2024 | [10.1109/jsen.2024.3486565](https://doi.org/10.1109/jsen.2024.3486565) | 10 người, nghiệm pháp vận động; PAT ngón tay ở ba bước sóng (đỏ, hồng ngoại, xanh lá), bốn mốc sóng, bốn mô hình hiệu chuẩn; tham chiếu BP ngón tay; đánh giá ngắn hạn trong một buổi | Tiền lệ trực tiếp nhất cho câu hỏi bước sóng: câu hỏi rộng "bước sóng nào cho PAT tốt hơn" đã có, ở quy mô nhỏ và trong một buổi | Abstract (OpenAlex) |
+| **N47** | Liu J et al. Effects of cuff inflation and deflation on pulse transit time measured from ECG and multi-wavelength PPG. EMBC 2015 | [10.1109/embc.2015.7319752](https://doi.org/10.1109/embc.2015.7319752) | 10 người; khoảng từ ECG tới PPG ngón tay ở bốn màu (đỏ, vàng, xanh lá, xanh lam) trước và sau bơm–xả cuff ở cánh tay | Khoảng từ ECG thay đổi khác nhau theo bước sóng; thời điểm đo so với cuff có thể ảnh hưởng tới so sánh bước sóng | Abstract (OpenAlex) |
+| **N48** | Liu J et al. Multi-wavelength photoplethysmography method for skin arterial pulse extraction. *Biomed Opt Express* 2016;7(10):4313 | [10.1364/boe.7.004313](https://doi.org/10.1364/boe.7.004313) | ECG và PPG ngón tay bốn màu; tách thành phần mạch theo độ sâu; so ước lượng BP từ sóng tái tạo với sóng đơn | Tiền lệ cho dùng độ sâu theo bước sóng; không xếp hạng ΔPAT từng màu ở ngày sau | Theo lượt tra web; chưa đối chiếu |
+| **N49** | Jose et al. Exploring the repeatability of pulse arrival time in healthy subjects: a test-retest approach. *Indian J Physiol Pharmacol* 2024 | [10.25259/ijpp_149_2024](https://doi.org/10.25259/ijpp_149_2024) | 21 người khỏe; PAT (ECG đạo trình II, PPG ngón tay) đo 5 lần trong 1 tháng; ICC = 0,57; BP trung bình và DBP không khác giữa các lần ở mức nhóm | Độ lặp lại của PAT giữa các ngày đã có, ở quy mô nhỏ | Abstract (OpenAlex) |
+| **N50** | Kimble et al. 2019, *Int J Sports Med* | [10.1055/a-0946-1293](https://doi.org/10.1055/a-0946-1293) | 21 nam; độ lặp lại của đặc trưng hình thái PPG ngón tay trong buổi và sau một tuần | Độ lặp lại liên ngày của đặc trưng PPG đã có | Theo lượt tra web; chưa đối chiếu |
+| **N51** | Lee S, Al-antari MA, Lee G. Lightweight calibration-based blood pressure tracking from photoplethysmography features for smart devices: accuracy, model size and recalibration interval. *Diagnostics* 2026;16(22):3713 | [10.3390/diagnostics16223713](https://doi.org/10.3390/diagnostics16223713) | MIMIC-BP và 17 ca VitalDB; mô hình dự đoán thay đổi so với lần cuff hiệu chuẩn từ đặc trưng PPG; độ chính xác phụ thuộc khoảng tái hiệu chuẩn; cuff mô phỏng từ áp lực động mạch xâm lấn | Mô hình ΔBP từ PPG theo khoảng hiệu chuẩn đã có, trên dữ liệu bệnh viện, không có PAT | Abstract (trang nhà xuất bản) |
+| **N52** | Chang HH, Lee TM, Guo SL, Lee PL. Multi-wavelength PPG amplitude ratio features for cuffless blood pressure estimation: an exploratory study. *Sensors* 2026;26(21):6897 | [10.3390/s26216897](https://doi.org/10.3390/s26216897) | 48 người; PPG ngón tay đỏ, hồng ngoại, xanh lá 90 s; một lần cuff khoảng 2 s sau mỗi lần ghi; đặc trưng tỉ số biên độ | Câu hỏi "màu nào tốt cho BP" đã có nhiều cách trả lời, tùy đặc trưng | Abstract (trang nhà xuất bản) |
+| **N53** | Proença et al. 2026, *Blood Pressure* | [10.1080/08037051.2026.2707794](https://doi.org/10.1080/08037051.2026.2707794) | Theo lượt tra web: 30 người tăng huyết áp, 4 lần khám trong 6 tuần, so ΔBP giữa các lần khám của thiết bị PPG với cuff | Nếu đúng: không phải thiết bị nào cũng trôi theo thời gian | Chưa đối chiếu (trang trả 403) |
+
+**Theo lượt tra web, chưa đối chiếu, không thành dòng riêng:** Hove et al. 2024, *Front Med
+Technol* ([10.3389/fmedt.2024.1464473](https://doi.org/10.3389/fmedt.2024.1464473): PPG cánh tay,
+hiệu chuẩn offset một lần, 11 người lặp nghiệm pháp sau 24 giờ); Toda, Matsumura 2023, *Sensors*
+(bốn màu PPG, 14 người); Huang Y et al. 2023, EMBC (chọn bước sóng camera cho PTT giữa hai màu,
+17 người); Liu J et al. 2016, EMBC (độ trễ giữa hai màu PPG, 10 người). S6 (Mehta 2024) theo lượt
+tra web có phân tích lượng thông tin của ΔrPAT trên Aurora-BP (rPAT tới đỉnh tâm thu PPG); abstract
+không nói tới điều này, chưa đối chiếu toàn văn. N4 (Ding 2017) theo lượt tra web có 8 người đo
+lại hôm sau, hiệu chuẩn đầu ngày 1; chưa đối chiếu lại toàn văn.
+
+**Liên quan tới thiết kế:** N4 đã thêm PIR vào PTT (theo cách gọi của bài) và chấm qua 24 giờ, là
+phép thêm đặc trưng theo chiều ngược với RQ-A.
+
 ## 4. So sánh với thiết kế của nhóm
 
 | Đặc điểm của RQ1 | Đã có trong các nguồn đã đọc |
@@ -486,8 +561,8 @@ baseline chỉ đo trong một buổi. N18 cho thấy điều này không còn �
 đã đánh giá mô hình có PAT và mô hình chỉ dùng đặc trưng PPG ở hai phiên cách nhau 1 năm, so với
 baseline chỉ dùng cuff hiệu chuẩn, với các nghiệm pháp thở chậm, tính nhẩm và ngâm lạnh. Mỗi mô
 hình được so riêng với baseline và có đầu ra khác nhau, nên đây không phải so sánh ghép cặp. Trên
-dữ liệu cổ tay, N19 (abstract) báo mô hình dựa trên PAT không vượt baseline ở SBP khi theo dõi lưu
-động. Vì vậy, các thành phần sau, **kể cả khi gộp một phần**, đều không phải điểm mới: nhiều
+dữ liệu cổ tay, N19 (toàn văn, đọc 2026-12-01) báo mô hình PAT theo từng người không vượt baseline
+ở SBP nhưng vượt ở DBP, khi chấm pha lưu động và buổi quay lại. Vì vậy, các thành phần sau, **kể cả khi gộp một phần**, đều không phải điểm mới: nhiều
 phiên; baseline chỉ hiệu chuẩn; nghiệm pháp; đánh giá mô hình PAT và mô hình đặc trưng PPG so với
 baseline.
 
@@ -543,7 +618,9 @@ Ngày 2026-10-29 nhóm quyết định bỏ qua toàn văn S4 vì tưởng S4 ch
 
 - ở N18, mô hình chỉ PPG cho DBP kém hơn naïve sau 1 năm, còn mô hình PAT ngón tay chưa vượt naïve
   có ý nghĩa;
-- ở N19, mô hình PAT trên dữ liệu cổ tay không vượt baseline;
+- ở N19, mô hình PAT theo từng người trên dữ liệu cổ tay không vượt baseline ở SBP (MAE 14,23 so
+  với 13,04 mmHg), dù vượt ở DBP (9,67 so với 10,91 mmHg), và chỉ 102/307 người khớp được mô hình
+  (sửa 2026-12-01 theo toàn văn);
 - ở N6, ba mô hình "PTT" (hai mô hình dùng PAT, trong đó một mô hình tính DBP từ PIR; mô hình thứ
   ba dùng độ trễ giữa hai sóng PPG, không có ECG; sửa 2026-11-07) hiệu chuẩn theo từng người có MAE cao hơn
   baseline học từ BP ban đầu + nhân khẩu học (SBP 9,20–9,26 so với 8,46; DBP 6,59–6,78 so với
@@ -627,7 +704,8 @@ Danh sách được giữ lại làm nhật ký. Khoảng trống 4 (RQ3) không
   - Sau câu "Cả hai nghiên cứu đó chỉ đánh giá **trong một buổi** …", thêm N18 (nhiều phiên, có
     baseline naïve, không đo ở cổ tay).
   - Câu "Các nghiên cứu nhiều ngày trên thiết bị cổ tay có quy mô lớn … chưa cho thấy phép so sánh
-    ghép cặp …" cần thêm N19 (PAT không vượt baseline trên Aurora) và việc N6 có so với baseline
+    ghép cặp …" cần thêm N19 (PAT không vượt baseline trên Aurora; sửa 2026-12-01: chỉ đúng với
+    SBP, xem dòng N19) và việc N6 có so với baseline
     (theo N8).
   - Đoạn "**Khoảng trống, ở phạm vi hẹp:** …" thu hẹp theo năm điều kiện ở mục 5.1.
   - Câu "phải kiểm lại sau khi đọc toàn văn S4 và N6" đã đổi thành "… toàn văn N6", kèm ghi chú S4
@@ -655,6 +733,29 @@ Danh sách được giữ lại làm nhật ký. Khoảng trống 4 (RQ3) không
   và 8, README của thư mục tài liệu, và ghi mức đã đọc vào dòng S4 của
   [tổng quan 2026-10-14](literature_update_2026-10-14.md). Các chỗ sửa chờ thầy xem.
 
+### 5.4. Định vị sau lần tra thứ ba (2026-12-01)
+
+Áp cho bài phân tích Aurora-BP và CAS-BP ([kế hoạch](../plans/PAPER1_PUBLIC_DATA_16W.md)) và cho
+RQ1 trên thiết bị của nhóm. Chỉ trong phạm vi nguồn đã tra ở mục 2.1–2.3.
+
+| Câu hỏi | Đã có | Phần còn bảo vệ được | Xử lý |
+| --- | --- | --- | --- |
+| Thêm riêng ΔPAT vào mô hình PPG sau hiệu chuẩn (RQ-A; RQ1) | N43 thêm đúng một PAT vào 14 đặc trưng PPG, nhưng mốc hiệu chuẩn dùng cả dữ liệu đem chấm và trong cùng ca mổ. N44 so ghép cặp các khối thông tin ở buổi quay lại trên Aurora-BP nhưng bỏ PAT. N19 so mô hình PAT với zero-change trên Aurora-BP, không có nhánh PPG. S4 so nhóm chỉ PPG với nhóm thêm rPAT, HR, HRV. N6 chỉ so tổ hợp tín hiệu khi không hiệu chuẩn | Mốc hiệu chuẩn chỉ lấy từ lần đo ban đầu; đánh giá ở **ngày sau**; hai mô hình chỉ khác ΔPAT, cùng tập lần đo; so ghép cặp theo người; có zero-change và baseline có thời gian từ lúc hiệu chuẩn | Giữ làm câu hỏi chính, phát biểu hẹp như cột giữa. Đổi đích từ BP sang ΔBP không tạo tính mới, vì cộng lại cùng mốc thì sai số như nhau |
+| Lợi ích của PAT theo khoảng cách từ lúc hiệu chuẩn (RQ-B) | Sai số tăng theo thời gian: N45, N6, N51, Wu 2025 (mục 3.2) | Hiệu sai số giữa hai mô hình (PPG + PAT − PPG) theo ngày, tức tương tác PAT × thời gian | Giữ làm câu hỏi phụ, chỉ trên CAS-BP; không báo lại riêng việc sai số tăng |
+| Cùng ngày so với khác ngày (RQ-C; RQ2b) | N45 (15 phút so với 2 tuần, 1 tháng); N4 (cùng ngày so với hôm sau) | Mức chênh trên chính dữ liệu của bài, kèm khoảng tin cậy theo người | Hạ thành phân tích mô tả, không gọi là đóng góp |
+| Bước sóng PPG cho PAT (RQ-D) | N46 (đỏ, hồng ngoại, xanh lá; 10 người; một buổi); N47, N48; N52 và các bài ở cuối mục 3.4 | Thêm lần lượt ΔPAT của từng màu vào cùng mô hình PPG, chấm ở ngày 7–21, trên khoảng 1.200 người | Hạ thành phân tích thăm dò trên CAS-BP. Aurora-BP chỉ có LED xanh lá, không xếp hạng chung |
+| Độ lặp lại của PAT và đặc trưng PPG qua ngày | N49 (ICC 0,57; 21 người); N50 | SD trong người theo đơn vị gốc cho đúng bộ đặc trưng của bài, ở các cặp ngày có cuff gần nhau | Phụ lục |
+
+**Câu nên viết trong bài** (thay câu ở mục 5.1 cho bài trên dữ liệu công khai): "Trong các nguồn đã
+tra (OpenAlex, PubMed, PMC, arXiv, medRxiv và trang nhà xuất bản, tới 2026-12-01; chưa tra IEEE
+Xplore, Scopus, Web of Science), chưa thấy phép so ghép cặp theo người giữa mô hình PPG và cùng mô
+hình thêm riêng ΔPAT, với mốc hiệu chuẩn chỉ lấy từ lần đo ban đầu và đánh giá ở các ngày sau."
+Không viết "đầu tiên".
+
+**Đối chứng cần có** để trả lời các phản biện có thể gặp: zero-change; baseline "static" (BP hiệu
+chuẩn cộng giờ trong ngày hoặc thời gian từ lúc hiệu chuẩn, như S4 và N44); mô hình chỉ ΔPAT hiệu
+chuẩn theo người (để nối với N19).
+
 ## 6. Việc cần làm
 
 ### 6.1. Cần lấy toàn văn
@@ -681,8 +782,8 @@ văn; kết quả ở mục 3.3 và 5.1.
    - α = 0,6 chọn theo sai số nhỏ nhất của chính các mô hình được báo cáo (Hình A1), không có tập
      riêng để chọn; khớp với nghi vấn của N8.
 2. **N19** – Cisnal A et al. *Proc IEEE CBMS* 2025,
-   [10.1109/cbms65348.2025.00046](https://doi.org/10.1109/cbms65348.2025.00046): cần biết định nghĩa
-   baseline models, có mô hình PPG-only không, và cách chia dữ liệu.
+   [10.1109/cbms65348.2025.00046](https://doi.org/10.1109/cbms65348.2025.00046): đã đọc toàn văn bản
+   tác giả ngày 2026-12-01 (dòng N19). Baseline là BP lúc nghỉ; không có mô hình PPG-only.
 3. **N20** – Liu ZD et al. *IEEE JBHI* 2024,
    [10.1109/jbhi.2024.3395445](https://doi.org/10.1109/jbhi.2024.3395445): cần xem Bảng IV, V
    (baseline và so nhiều phương pháp).
