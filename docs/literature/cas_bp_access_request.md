@@ -1,0 +1,181 @@
+# Hồ sơ xin truy cập CAS-BP Dataset-1 (bản nháp)
+
+> **Trạng thái:** bản nháp 2026-12-01; nội dung khớp quyết định chốt 2026-12-02
+> ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7). Chờ thầy duyệt. Chưa gửi.
+> Hạn gửi: **11/12/2026** ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md), Tuần 12).
+> Nguồn yêu cầu: README của kho `zdzdliu/CAS-BP` và mẫu `CAS_BP_Study_Data_Access_Request.pdf`
+> (3 trang, đọc 2026-12-01). Trong file này chỉ có chỗ trống; tên, email, chữ ký điền vào bản
+> nộp, không ghi vào Git.
+
+## 1. Hồ sơ gồm những gì
+
+| Thành phần | Ai làm | Ghi chú |
+| --- | --- | --- |
+| Mẫu đơn PDF trang 1: thông tin PI (họ tên, chức danh, cơ quan, email, địa chỉ) | Thầy | PI phải là thầy: DUA chỉ cho PI và người dưới sự hướng dẫn trực tiếp của PI dùng dữ liệu |
+| Mẫu đơn trang 2: người cùng nghiên cứu (họ tên, chức danh, cơ quan, email, **chữ ký**) | Huy, Linh, Đức&nbsp;Anh | Ghi đủ cả nhóm ngay từ đầu: người không có tên không được giữ hay xem dữ liệu, và thêm người sau phải xin duyệt lại. Mỗi người tự ký |
+| Mẫu đơn trang 3: DUA mục A–K và lời xác nhận của PI (tên, chữ ký, ngày) | Thầy | Thầy ký là xác nhận đã đọc đề cương và thông tin người cùng nghiên cứu là đúng |
+| Đề cương nghiên cứu (research protocol), 2–3 trang tiếng Anh | Huy soạn, thầy duyệt | Mục 4 của file này. **Dữ liệu chỉ được dùng trong phạm vi đề cương**, nên mọi phân tích dự định phải có trong đó |
+| CV của PI | Thầy | Mẫu đơn nhấn mạnh hai file đính kèm là đề cương và CV của PI |
+| Văn bản miễn xét duyệt đạo đức của cơ quan (nếu có) | Thầy | Không bắt buộc trong mẫu, nhưng mẫu nói quá trình duyệt có thể cần xét duyệt đạo đức; thầy đã gợi ý xin văn bản này |
+| Thư gửi kèm | Thầy gửi từ email cơ quan | Gửi tới `fen.miao@siat.ac.cn` (README ghi thêm `fenmiao@uestc.edu.cn`). Mục 5 |
+
+## 2. Các điều khoản DUA cần lưu ý cho thiết kế
+
+Tóm tắt mẫu đơn trang 3 và README:
+
+| Mục | Nội dung | Hệ quả cho nhóm |
+| --- | --- | --- |
+| A, I(i) | Chỉ dùng cho mục đích trong đề cương | Ghi đủ RQ-A, RQ-B, đối chứng, phân tích phụ (bước sóng, cùng ngày/khác ngày, độ lặp lại), độ nhạy XGBoost. Phân tích mới về sau phải báo và xin duyệt |
+| B, C | Chỉ PI và người dưới sự hướng dẫn trực tiếp; không chuyển cho người khác | Chỉ thầy, Huy, Linh, Đức&nbsp;Anh giữ dữ liệu; không đưa lên máy dùng chung, không gửi người ngoài danh sách |
+| D | Bảo mật dữ liệu | Máy cá nhân mã hóa ổ đĩa, ngoài thư mục repo, không đồng bộ đám mây (mục 4.7) |
+| E | Không dùng để xây phần mềm chẩn đoán | Bài 1 là phân tích phương pháp; không đưa mô hình học từ CAS-BP vào thiết bị |
+| F | Không thương mại | Đề tài học thuật |
+| I(ii) | **Không kết hợp với nguồn dữ liệu khác** | Không gộp với Aurora-BP, PulseDB hay dữ liệu thiết bị; không dùng mô hình học từ bộ khác. Aurora-BP chỉ báo cạnh nhau ở mức thống kê tóm tắt, và nói rõ điều này trong đề cương để được duyệt trước |
+| I(iii) | Không tái định danh, không liên lạc người tham gia, không dịch ngược | Không ghép tuổi, giới, ngày đo với bất kỳ nguồn nào |
+| J | Trích dẫn bài gốc | Liu và cộng sự, IEEE JBHI 2023, 27(9):4216–4227 |
+| K | Khuyến khích mở mã | Mã phân tích công bố cùng bài (không kèm dữ liệu) |
+
+**Nêu Aurora-BP trong đề cương: có (chốt 2026-12-02).** Lý do: báo hai bộ cạnh nhau có thể bị coi là "kết hợp" nếu không nói trước. Nêu rõ thì hội đồng
+duyệt có thể đồng ý hoặc yêu cầu bỏ, và nhóm biết sớm. Phương án đã cân nhắc: không nhắc Aurora-BP
+(bỏ, vì rủi ro bị coi là vi phạm mục I(ii) khi bài đăng).
+
+## 3. Thông tin cần điền
+
+| Trường | Giá trị |
+| --- | --- |
+| PI: Full Name / Title / Affiliation / Email / Address | [thầy điền] |
+| Người cùng nghiên cứu 1: Full Name / Title / Affiliation / Email / Signature | [Huy điền; chức danh, ví dụ "Undergraduate researcher"] |
+| Người cùng nghiên cứu 2: Full Name / Title / Affiliation / Email / Signature | [Linh điền] |
+| Người cùng nghiên cứu 3: Full Name / Title / Affiliation / Email / Signature | [Đức Anh điền] |
+| Acknowledgement: tên PI, chữ ký, ngày | [thầy ký] |
+| Attachments | Research protocol (mục 4), PI CV, [văn bản miễn xét duyệt nếu có] |
+
+## 4. Đề cương nghiên cứu (tiếng Anh, để dán)
+
+Chỗ trong ngoặc vuông phải điền hoặc xác nhận trước khi gửi.
+
+**Title:** Does pulse arrival time add to PPG features for cuffless blood pressure tracking on later
+days after a single cuff calibration? A preregistered secondary analysis
+
+**Principal investigator:** [name, title, institution]
+**Investigators:** [names], under the direct supervision of the PI
+**Funding:** [none / source]. Non-commercial academic research.
+
+### 4.1 Background
+
+Cuffless blood pressure (BP) devices are usually calibrated with a cuff reading and then track
+changes from that point. Pulse arrival time (PAT, from the ECG R-peak to the foot of the PPG
+pulse) is the most common physiological marker added to PPG waveform features, but it is rarely
+tested in isolation: published comparisons change several inputs at once, evaluate on the same
+day as calibration, or use calibration data that overlap with the evaluation data. The CAS-BP
+Dataset-1 (Liu et al., IEEE JBHI 2023) is one of very few public datasets with ECG, PPG and
+reference cuff BP on several days separated by one week, which allows the added value of PAT to
+be measured on days after the calibration day.
+
+### 4.2 Research questions
+
+1. **Primary.** With calibration fixed to the cuff readings and signals of the first session of
+   day D only, how much does adding change in PAT (ΔPAT, infrared PPG channel) to a model of PPG
+   features change the per-subject mean absolute error of ΔSBP and ΔDBP on later days (D+7, D+14,
+   D+21), compared with the same model without ΔPAT? Both models also contain the calibration BP
+   and the time since calibration, use the same algorithm (ridge regression), the same subjects and
+   the same sessions, and differ only by ΔPAT.
+2. **Secondary.** Does the difference in error between the two models change between D+7 and
+   D+21 (interaction between PAT and time since calibration)?
+
+### 4.3 Comparators and secondary analyses
+
+- Zero-change baseline (BP stays at the calibration value).
+- "Static" baseline without signals: calibration BP and time since calibration (plus time of day
+  if it can be verified), i.e. the common inputs of both main models.
+- A model with ΔPAT only, calibrated per subject.
+- Same-day versus later-day error of the same models (internal check, sessions 2–3 of day D).
+- Exploratory: PAT to the foot of each other PPG wavelength (red, yellow, blue), each added in
+  turn to the same model, with correction for multiple comparisons.
+- Appendix: within-subject variability of PAT and PPG features across days.
+- Sensitivity analyses: gradient-boosted trees (XGBoost) in place of ridge regression; calibration
+  on the mean of the three sessions of day D; exclusion of sessions whose cuff readings before and
+  after differ by more than 12 mmHg (SBP) or 8 mmHg (DBP).
+
+### 4.4 Data to be used
+
+ECG, the four PPG channels, reference cuff readings taken before and after each session, and the
+demographic variables available in the dataset that are needed for subject-level description and
+exclusion (for example age and sex). The radial pulse pressure wave will not be used. Only Dataset-1 is requested.
+
+### 4.5 Methods
+
+- Signal quality checks, R-peak and PPG foot detection with definitions fixed before any BP value
+  is opened.
+- A statistical analysis plan (SAP) will be locked by a dated commit and registered publicly
+  (OSF) **before the BP variables are opened**. Thresholds, features, model settings and the
+  equivalence margin are fixed in the SAP; no choice is made on evaluation data.
+- The reference BP of a session is the mean of the cuff readings taken before and after it.
+- About 5 % of subjects, drawn with a fixed seed, are used only to tune signal processing (no BP)
+  and are excluded from all evaluation.
+- Cross-validation is by subject (outer folds; scaling and the ridge penalty chosen on training
+  folds only). Error is averaged per day, then per subject, with equal weight per subject.
+  Confidence intervals use a subject-level bootstrap. Comparisons are paired within subject.
+
+### 4.6 Relation to other datasets
+
+The same pre-registered analysis will be run **separately** on the Aurora-BP dataset (Microsoft
+Research), which is obtained under its own data use agreement. The two datasets will not be
+merged, pooled or linked at record level, and no model trained on one dataset will be applied to
+the other. Only summary results of the two separate analyses will be reported side by side in the
+same manuscript. We describe this here so that the Data Access Committee can confirm that it is
+compatible with clause I(ii); if not, CAS-BP results will be reported in a separate manuscript.
+
+### 4.7 Data security
+
+- Data stored on the personal computers of the investigators listed in this form, with full-disk
+  encryption and password-protected user accounts; no copies to anyone else.
+- Data kept outside any version-control repository and any cloud-synchronised folder.
+- No attempt to identify or contact participants, and no linkage with any other data.
+- Data retained until 31 December 2027 and then securely deleted, unless an extension is
+  approved by the Data Access Committee.
+
+### 4.8 Ethics
+
+Secondary analysis of de-identified data collected by SIAT under the original CAS-BP study
+protocol. [Kiểm trong bài gốc mục phương pháp: tên hội đồng đạo đức đã duyệt nghiên cứu gốc.]
+An exemption letter has been requested from the PI's institution and will be provided as soon as
+it is issued. [Nếu đã có văn bản lúc gửi, thay câu này bằng: "The PI's institution has confirmed
+that this analysis is exempt from further review (letter attached)."]
+
+### 4.9 Outputs and timeline
+
+- Analysis: [December 2026 – March 2027]. Manuscript submission: [April 2027].
+- One journal manuscript; the CAS-BP study is acknowledged and Liu et al. (2023) is cited.
+- Analysis code will be released openly (without data).
+
+## 5. Thư gửi kèm (tiếng Anh, thầy gửi từ email cơ quan)
+
+> Subject: CAS-BP Dataset-1 data access request – [institution]
+>
+> Dear Dr. Miao,
+>
+> I would like to request access to CAS-BP Dataset-1 for a preregistered secondary analysis of
+> pulse arrival time for cuffless blood pressure tracking on days after calibration. Please find
+> attached the completed and signed Data Access Request Form, the research protocol and my
+> curriculum vitae[, and the ethics exemption letter from our institution].
+>
+> The data will be used only by the investigators listed in the form, within the scope of the
+> attached protocol, and in accordance with the Data Use Agreement. Section 4.6 of the protocol
+> describes a separate analysis on the Aurora-BP dataset; we would be grateful if you could
+> confirm whether reporting the two separate analyses side by side is acceptable.
+>
+> Thank you for making the dataset available.
+>
+> Kind regards,
+> [PI name, title, institution, contact]
+
+## 6. Việc còn mở trước khi gửi
+
+Đã chốt 2026-12-02: nêu Aurora-BP (mục 2), nơi lưu và hạn giữ (mục 4.7), không chờ văn bản miễn
+xét duyệt (mục 4.8), biến thời gian của baseline static và các độ nhạy (mục 4.3).
+
+- Thầy đồng ý đứng tên PI và duyệt đề cương.
+- Mỗi người có tên kiểm máy mình bật được mã hóa ổ đĩa trước khi nhận dữ liệu.
+- Tên hội đồng đạo đức của nghiên cứu gốc (mục 4.8).
+- Chữ ký của Huy, Linh, Đức Anh trên trang 2 và của thầy trên trang 3.

@@ -17,6 +17,10 @@ Cách truy cập (theo trang Zenodo, https://zenodo.org/doi/10.5281/zenodo.19099
 - Phiên bản v1, công bố 24/02/2022; siêu dữ liệu kỹ thuật ghi ngày tạo/sửa 18/03/2026 (https://zenodo.org/doi/10.5281/zenodo.19099166). Nhà xuất bản ghi là Microsoft.
 - Các file: `DataUseAgreement_AuroraBPStudyData.pdf` (130 kB), `participants.tsv` (81 kB), `measurements_auscultatory.tsv` (2,2 MB), `measurements_oscillometric.tsv` (4,0 MB), `features.tsv` (30 MB), `measurements_auscultatory.zip` (1,6 GB), `measurements_oscillometric.zip` (5,0 GB), `README.md`; tổng 6,7 GB (cùng nguồn Zenodo).
 - Lưu ý: README GitHub nói "full dataset requires a data access request" trong docs/README.md (https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/README.md), trong khi trang Zenodo hiện ghi Open và không có biểu mẫu. Hai mô tả không khớp hẳn; cần xác nhận khi mở trang bằng trình duyệt (xem mục 7).
+- **Kiểm lại bằng trình duyệt ngày 2026-12-01:** trang Zenodo vẫn ghi "Open"; mọi file có nút tải
+  thẳng; không có biểu mẫu, không cần đăng nhập. Phần điều khoản ghi thêm: không phân phối lại, **ai
+  muốn dùng dữ liệu phải tự lấy quyền truy cập**. Vì vậy mỗi người trong nhóm dùng dữ liệu tự tải
+  bản của mình, không chép cho nhau ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7.1).
 
 ## 2. Điều khoản chính của DUA
 
@@ -132,7 +136,7 @@ Chú ý khi dùng: nếu kế hoạch của nhóm có so sánh hoặc huấn luy
 
 Ngày đọc các trang: 2026-11-25.
 
-1. Quy trình truy cập thực tế: Zenodo ghi "Open" và không có biểu mẫu, trong khi README GitHub nhắc "data access request". Cần mở trang Zenodo bằng trình duyệt để xem có bước yêu cầu truy cập/đăng nhập không, và xác nhận bộ dữ liệu còn khả dụng (bản ghi chỉnh sửa ngày 18/03/2026).
+1. ~~Quy trình truy cập thực tế~~: đã kiểm ngày 2026-12-01 (mục 1): tải thẳng, không biểu mẫu, không đăng nhập; mỗi người dùng phải tự lấy quyền truy cập.
 2. Ai ký DUA, có cần chữ ký cơ quan chủ quản hay không: trang chỉ nêu việc chấp nhận bằng hành vi tải/sử dụng và vai trò PI; chưa rõ. Cần đọc PDF DUA gốc.
 3. Điều khoản "không kết hợp dữ liệu" có cấm dùng chung với PulseDB hoặc dữ liệu của nhóm trong cùng một mô hình không; và điều khoản "không xây phần mềm chẩn đoán" ảnh hưởng đến mục tiêu ước lượng huyết áp thế nào.
 4. DUA có yêu cầu giấy chấp thuận/miễn xét duyệt của hội đồng đạo đức bên nhận không (điều khoản J nêu "khi cần thiết", theo quy định Hoa Kỳ).

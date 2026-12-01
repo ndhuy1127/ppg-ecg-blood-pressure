@@ -1,6 +1,7 @@
 # Kế hoạch 16 tuần: bài 1 trên dữ liệu công khai (Aurora-BP, CAS-BP)
 
-> **Trạng thái:** bản nháp 2026-12-01, chờ nhóm chốt. Chạy song song với phần cứng; phần cứng
+> **Trạng thái:** bản nháp 2026-12-01; thủ tục dữ liệu và thiết kế phân tích chốt 2026-12-02
+> (mục 7). Chạy song song với phần cứng; phần cứng
 > vẫn theo kế hoạch tuần (`WEEK_NN.md`).
 >
 > **Khung thời gian:** Tuần 11 (30/11/2026) tới Tuần 29 (09/04/2027): 17 tuần làm việc, Tuần
@@ -12,7 +13,7 @@
 | --- | --- |
 | Câu hỏi chính (RQ-A) | Chỉ dùng cuff và tín hiệu ở lần đo ban đầu làm mốc hiệu chuẩn, thêm duy nhất ΔPAT (đỉnh R → chân sóng PPG) vào cùng mô hình đặc trưng PPG làm thay đổi MAE theo người của ΔSBP, ΔDBP ở **ngày sau** bao nhiêu, so với cùng mô hình chỉ PPG? Trả lời riêng trên Aurora-BP (PPG cổ tay, buổi quay lại sau ≥ 24 giờ) và CAS-BP (PPG ngón tay, 1–3 tuần sau), riêng SBP và DBP |
 | Câu hỏi phụ (RQ-B, chỉ CAS-BP) | Hiệu sai số (PPG + PAT − PPG) ở D+21 khác ở D+7 bao nhiêu, tức tương tác giữa PAT và thời gian từ lúc hiệu chuẩn. Không báo lại riêng việc sai số tăng theo thời gian vì đã có (N45, N6) |
-| Đối chứng bắt buộc | Zero-change; baseline "static" (BP hiệu chuẩn cộng giờ trong ngày hoặc thời gian từ lúc hiệu chuẩn, như S4 và N44); phân tích phụ: mô hình chỉ ΔPAT hiệu chuẩn theo người (nối với N19) |
+| Đối chứng bắt buộc | Zero-change; baseline "static" (BP hiệu chuẩn cộng biến thời gian, như S4 và N44; cách dựng ở mục 7.2); phân tích phụ: mô hình chỉ ΔPAT hiệu chuẩn theo người (nối với N19) |
 | Phân tích phụ, không gọi là câu hỏi | (1) Cùng ngày so với khác ngày: kiểm tra nội bộ, trích N45, N4. (2) Bước sóng, chỉ CAS-BP, thăm dò: thêm lần lượt ΔPAT tới hồng ngoại, đỏ, vàng, xanh lam vào cùng mô hình, có hiệu chỉnh đa so sánh, trích N46; Aurora-BP chỉ có xanh lá nên không xếp hạng chung. (3) Phụ lục: SD trong người của PAT và đặc trưng PPG ở các cặp ngày có cuff gần nhau, trích N49, N50 |
 | Định vị | Khác N43 (mốc hiệu chuẩn dùng cả dữ liệu đem chấm, cùng ca mổ), N44 (Aurora-BP, bỏ PAT), N19 (không có nhánh PPG), S4 (không tách riêng PAT), N6 (chỉ so tổ hợp tín hiệu khi không hiệu chuẩn). Mã nguồn theo [tổng quan 2026-10-29](../literature/literature_update_2026-10-29.md) mục 3.4, 5.4. Sửa 2026-12-01 |
 | Dữ liệu | Aurora-BP (PPG cổ tay MAX30101, hai lần khám cách ≥ 24 giờ). CAS-BP Dataset-1 nếu được cấp quyền kịp (1 272 người, PPG ngón tay 4 bước sóng, 4 ngày cách 1 tuần) |
@@ -39,7 +40,7 @@ tắc: G2 do Đức Anh dẫn, SAP do Huy dẫn, Aurora do Linh dẫn; không ai
 | Tuần | Việc | Người | Đầu ra |
 | --- | --- | --- | --- |
 | 11 (30/11–06/12) | Báo thầy hướng hai bài; xin thầy đồng ý đứng PI đơn CAS-BP và chịu trách nhiệm DUA Aurora-BP | Huy | Email đồng ý của thầy |
-| 11 | Soạn đơn CAS-BP và đề cương 2–3 trang: RQ-A, RQ-B và mọi phân tích phụ ở mục 1 (DUA chỉ cho dùng trong phạm vi đề cương), cách lưu trữ, danh sách người được truy cập (Huy, Linh, thầy) | Huy | Bản nháp đơn và đề cương gửi thầy |
+| 11 | Soạn đơn CAS-BP và đề cương 2–3 trang: RQ-A, RQ-B và mọi phân tích phụ ở mục 1 (DUA chỉ cho dùng trong phạm vi đề cương), cách lưu trữ, danh sách người được truy cập (thầy, Huy, Linh, Đức Anh) | Huy | Bản nháp đơn và đề cương gửi thầy |
 | 11 | Đọc PDF DUA gốc của Aurora-BP cùng thầy: cấm kết hợp nguồn, cấm phần mềm chẩn đoán, điều khoản đạo đức | Linh, Huy | Ghi chú điều khoản vào [ghi chép Aurora-BP](../literature/aurora_bp_access_and_variables.md) |
 | 11–12 | Đọc toàn văn: bài gốc CAS-BP (kiểm Hình 5, Hình 8, Bảng V), bài JBHI 2025 về PPG nhiều bước sóng tự hiệu chuẩn, bài IEEE Sensors 2026 về mô hình phân tầng, N46 (bước sóng), N44 (phần sau Bảng 3). N19, N43 đã đọc ngày 2026-12-01 | Huy | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44 |
 | 12 (07/12–13/12) | Thầy ký và gửi đơn CAS-BP từ email cơ quan; xin văn bản xác nhận miễn xét duyệt cho nhánh dữ liệu công khai | Thầy, Huy | Đơn đã gửi (**hạn 11/12**) |
@@ -137,12 +138,40 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | Huy quá tải Tuần 12–14 | Trễ SAP hoặc G2 | Tách người dẫn (mục 2); SAP được lùi tới 03/01 nếu G2 cần, các cổng sau giữ nguyên |
 | Vi phạm DUA vô ý (trộn nguồn, người không có tên giữ dữ liệu) | Mất quyền dùng dữ liệu | Thư mục riêng ngoài Git cho từng bộ; test chặn nạp hai nguồn; chỉ người có tên trong đơn giữ CAS-BP |
 
-## 7. Việc còn mở trước khi chốt kế hoạch
+## 7. Quyết định đã chốt và việc còn mở
 
-- Thầy đồng ý đứng PI và nhận trách nhiệm DUA.
-- Quy tắc δ cho bài 1: lấy từ độ lặp lại của cuff tham chiếu trong chính bộ dữ liệu (cần mở biến
-  huyết áp, nên phải làm sau Cổng B theo quy tắc đã khóa) hay từ nguồn ngoài; chốt trong SAP.
-- Aurora-BP: dùng nhánh tham chiếu nào (nghe tim, dao động kế, hay cả hai báo riêng).
-- Có đưa phân tích phụ về độ ổn định đặc trưng vào bài 1 hay để riêng cho SAP bài 2.
-- Baseline static dùng biến thời gian nào: giờ trong ngày (như S4) hay thời gian từ lúc hiệu chuẩn
-  (như N44); có thể đăng ký cả hai, một chính một phụ.
+### 7.1. Thủ tục và dữ liệu (chốt 2026-12-02)
+
+| Mục | Quyết định | Lý do |
+| --- | --- | --- |
+| Nêu Aurora-BP trong đề cương CAS-BP | Có ([hồ sơ CAS-BP](../literature/cas_bp_access_request.md) mục 4.6): hai bộ phân tích riêng, không gộp, không liên kết bản ghi, không dùng mô hình học từ bộ này cho bộ kia; xin xác nhận việc báo hai kết quả cạnh nhau | Không nói trước thì việc báo cạnh nhau có thể bị coi là vi phạm điều khoản "không kết hợp nguồn" khi bài đăng |
+| Nơi lưu | Máy cá nhân của người có tên trong đơn: mã hóa ổ đĩa (Device encryption của Windows; không có thì dùng ổ chứa VeraCrypt), tài khoản có mật khẩu; ngoài thư mục repo và ngoài thư mục đồng bộ đám mây (ví dụ `D:\datasets\cas_bp\`, `D:\datasets\aurora_bp\`); code nhận đường dẫn qua config | DUA chỉ yêu cầu kiểm soát truy cập. Windows 11 Home không tạo được ổ ngoài mã hóa BitLocker |
+| Hạn giữ dữ liệu | Đến 31/12/2027 rồi xóa; còn sửa bài thì xin gia hạn | Bài nộp khoảng 04/2027, vòng phản biện có thể cần chạy lại |
+| Văn bản miễn xét duyệt | Không chờ văn bản để gửi đơn CAS-BP; đơn ghi "đã xin, gửi khi có" | Không để hạn 11/12 phụ thuộc thủ tục của trường |
+| Người tải Aurora-BP | Linh và Huy, mỗi người tự tải (trang Zenodo: ai dùng phải tự lấy quyền truy cập, không chép cho nhau); Đức Anh chỉ xem bảng, hình tổng hợp. Tải sau khi thầy đồng ý và nhóm đọc xong DUA, trước Cổng A | Tải là chấp nhận DUA |
+| Độ lặp lại của đặc trưng | Ghi trong đề cương CAS-BP; có đưa vào bài hay không quyết ở Cổng D | Không ghi thì sau này không được làm (dữ liệu chỉ dùng trong phạm vi đề cương); ưu tiên thấp nhất |
+| Chân sóng PPG v1 | Tiếp tuyến cắt nhau: tiếp tuyến tại điểm dốc nhất của sườn lên cắt đường ngang qua cực tiểu ngay trước. Chỉnh tham số trên bản ghi thiết bị của nhóm và nhóm phát triển (khoảng 5 % người mỗi bộ, chỉ tín hiệu); ghi rõ chỉnh trên dữ liệu nào | Định nghĩa phổ biến nhất cho PAT; chỉnh thuật toán trên bộ này rồi áp sang bộ kia không phải kết hợp dữ liệu |
+
+### 7.2. Thiết kế phân tích (chốt 2026-12-02, đưa nguyên vào SAP bài 1)
+
+| Mục | Quyết định | Lý do và phương án đã cân nhắc |
+| --- | --- | --- |
+| δ | Cố định, chung cho hai bộ: δ_SBP = 2 mmHg, δ_DBP = 1,5 mmHg. σ_rep chỉ báo mô tả khi có cặp đo đúng định nghĩa (hai lần cuff liền nhau cùng điều kiện) | Ngưỡng diễn giải do nhóm chọn, trùng trần của SAP v1 để hai bài đọc cùng thước. Đã cân nhắc tính δ từ σ_rep của từng bộ (bỏ: phải mở cột huyết áp, và chênh cuff trước–sau của CAS-BP chứa cả biến đổi trong lượt) |
+| Quy tắc kết luận | Riêng từng bộ. Trong mỗi bộ: Holm giữa SBP và DBP; kết luận chính cần PPG + ΔPAT tốt hơn PPG **và** tốt hơn zero-change (kiểm định giao–hợp như SAP v1 phương án A). Tuyên bố "lặp lại ở cả hai bộ" cho một đầu ra dùng p_lặp = max(p_Aurora, p_CAS), rồi Holm trên hai đầu ra. Câu viết sẵn: chỉ một bộ đạt → "chỉ xác nhận ở bộ đó"; hai ước lượng trái dấu, CI rộng → "chưa đủ bằng chứng về khác biệt". Không quy khác biệt cho một yếu tố; không phân tích gộp. Chỉ có Aurora-BP thì kết luận chỉ trên Aurora-BP. δ dùng để đọc CI (lợi ích ≥ δ, tương đương), không phải ngưỡng kiểm định | Thêm PAT mà vẫn thua zero-change thì không có giá trị dùng (N19 gặp ở SBP). Đã cân nhắc Holm trên cả 2 bộ × 2 đầu ra (bỏ: hai bộ là hai lần lặp độc lập, mỗi bộ một kết luận) |
+| Nhãn CAS-BP | Nhãn một lượt = trung bình cuff trước và sau lượt (mỗi lần cuff là trung bình hai người đọc). Phân tích chính giữ mọi lượt có đủ cặp cuff hợp lệ; lọc chênh trước–sau > 12 mmHg SBP hoặc > 8 mmHg DBP chỉ là độ nhạy, báo số người và số lượt mất. Một lần cuff dùng chung cho hai lượt thì gắn cùng mã lần đo và ghi rõ nó được tính hai lần | Lọc theo biến động huyết áp là chọn lượt bằng chính nhãn; chênh trước–sau có thể là biến đổi sinh lý thật |
+| Mốc CAS-BP | Lượt 1 ngày D (cuff + tín hiệu); lượt 1 hỏng thì lấy lượt hợp lệ đầu tiên của ngày D, báo số người phải thay. Chấm mọi lượt ở D+7, D+14, D+21. Lượt 2–3 ngày D chỉ cho phân tích cùng ngày; lượt dùng chung cuff với mốc thì bỏ khỏi phân tích đó. Độ nhạy: mốc là trung bình ba lượt ngày D (cả BP0 lẫn đặc trưng) | Một lần hiệu chuẩn như khi dùng thật |
+| Mốc Aurora-BP | Một mốc duy nhất: phép đo ngồi đầu tiên ở lần khám đầu có đủ cuff, ECG, PPG, theo thứ tự tư thế định trước trong SAP. Chấm các phép đo ngồi ở lần quay lại, cùng vị trí tay nếu metadata có. Loại sau vận động, pha synthetic, pha ambulatory. Độ nhạy: mốc riêng cho từng tư thế | Ghép mốc theo tư thế là hiệu chuẩn nhiều lần, trái câu hỏi "một lần hiệu chuẩn" |
+| Tham chiếu Aurora-BP | Gộp hai giao thức (nghe tim, dao động kế); bootstrap giữ tỷ trọng giao thức; báo d và CI từng giao thức ngay cạnh số gộp. Metadata không cho thấy điều kiện đo tương ứng thì báo riêng từng giao thức | Mỗi người chỉ ở một giao thức, Δ trong người luôn cùng loại cuff; ước lượng gộp là hiệu ứng trung bình trên người Aurora-BP đủ điều kiện. Chênh giữa hai giao thức không quy cho loại cuff |
+| Mô hình và baseline static | Ba mô hình xếp lớp, cùng tập biến nền: **static** = BP0 của đầu ra tương ứng + biến thời gian; **PPG** = static + đặc trưng PPG; **PPG + ΔPAT** = PPG + ΔPAT. Cặp so sánh chính chỉ khác ΔPAT. Biến thời gian: CAS-BP dùng số ngày danh định (7, 14, 21), thêm sin/cos giờ trong ngày chỉ khi xác minh được giờ địa phương; Aurora-BP dùng khoảng cách thật từ `date_time` nếu kiểm được, không thì không có biến thời gian. Phân tích phụ: mô hình chỉ ΔPAT hiệu chuẩn theo người | BP0 vào cả ba mô hình để static là đối chứng công bằng (bắt được hồi quy về trung bình). Đã cân nhắc static không có BP0 (bỏ) và hai baseline static theo giờ và theo ngày (bỏ: gộp vào một) |
+| Bước sóng PAT chính trên CAS-BP | Hồng ngoại, chốt trước khi xem dữ liệu; đỏ, vàng, xanh lam là thăm dò. Aurora-BP chỉ có xanh lá | Kênh chuẩn khi đo ở ngón tay; bài gốc dùng kênh này khi so tổ hợp tín hiệu. CAS-BP không có xanh lá nên kết quả chỉ so với thiết bị ở mức kết luận |
+| Cách tính MAE | Một dự đoán mỗi lượt → trung bình các lượt trong ngày → trung bình các ngày trong người → trung bình đều theo người. Ngày không có lượt hợp lệ thì bỏ ngày đó, báo số ngày mất | Mỗi người nặng như nhau, không để người có nhiều lượt chi phối |
+| RQ-B | d_s(D+21) − d_s(D+7) trên người có cả hai ngày; phân tích phụ, báo ước lượng và CI, không đưa vào họ kiểm định chính; báo số người mất | Tránh so hai nhóm người khác nhau |
+| Tập chấm chung | Hai mô hình chấm trên đúng cùng người, mốc, lượt và cửa sổ (lượt không tính được PAT thì loại khỏi cả hai). Báo riêng tỷ lệ lượt có PPG dùng được nhưng không tính được PAT. Đặc trưng PPG không phụ thuộc ECG | So ghép cặp chỉ có nghĩa trên cùng tập |
+| Huấn luyện và suy luận | Nhóm phát triển (khoảng 5 % người mỗi bộ, seed ghi trong SAP) loại khỏi mọi đánh giá. Phần còn lại: 5 fold ngoài theo người; chuẩn hóa và chọn α của Ridge (lưới cố định, 5 fold trong) chỉ trên phần train của từng fold; mọi người được chấm một lần bằng dự đoán ngoài fold. CI: bootstrap theo người 10 000 lượt trên dự đoán ngoài fold, seed cố định | Không có tập test riêng vì không chọn gì trên dữ liệu chấm. Giới hạn ghi trong bài: bootstrap trên dự đoán đã cố định không phản ánh hết biến thiên do các tập train chồng lấp |
+
+### 7.3. Còn mở
+
+- Thầy đồng ý đứng PI đơn CAS-BP và nhận trách nhiệm DUA Aurora-BP (Tuần 11).
+- Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
+  CAS-BP có dùng chung giữa các lượt không; `date_time` và giờ trong ngày có tin được không; Aurora-BP
+  có ghi vị trí tay không; số người mỗi giao thức Aurora-BP.

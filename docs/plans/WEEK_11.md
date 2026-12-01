@@ -44,7 +44,7 @@
 | Đức&nbsp;Anh, Huy | **Máy đo huyết áp:** đúng model có validation đã công bố, đủ cỡ vòng bít; kiểm vận hành cùng ứng dụng buổi đo | Tên model ghi kèm ngày |
 | Huy | **Quyết C2 và M6 (04/12):** đo lặp cuff hay không, có M6 hay không, dựa trên SAP v1 mục 9 kết quả 11 và quy tắc R1–R4 | Quyết định kèm lý do và phương án đã cân nhắc, ghi vào SAP v1 mục 13 |
 | Huy | **Email báo thầy** (đầu tuần): hướng hai bài (bài 1 dữ liệu công khai, bài 2 thiết bị nhóm); nhóm chỉ dùng phần VitalDB của PulseDB; xin thầy đứng tên PI đơn CAS-BP và chịu trách nhiệm DUA Aurora-BP | Email đã gửi; trả lời của thầy lưu lại |
-| Huy | **Bản nháp đơn CAS-BP và đề cương 2–3 trang:** RQ-A, RQ-B và mọi phân tích phụ ở kế hoạch bài 1 mục 1, cách lưu trữ, danh sách người được truy cập (Huy, Linh, thầy) | Bản nháp gửi thầy trước 06/12 |
+| Huy | **Bản nháp đơn CAS-BP và đề cương 2–3 trang:** RQ-A, RQ-B và mọi phân tích phụ ở kế hoạch bài 1 mục 1, cách lưu trữ, danh sách người được truy cập (thầy, Huy, Linh, Đức Anh) | Bản nháp gửi thầy trước 06/12 |
 | Linh, Huy | **Đọc DUA gốc Aurora-BP:** cấm kết hợp nguồn, cấm phần mềm chẩn đoán, điều khoản đạo đức; lập bảng đối sánh biến từ tài liệu mô tả, chưa tải dữ liệu | Ghi chú điều khoản và bảng biến trong [ghi chép Aurora-BP](../literature/aurora_bp_access_and_variables.md) |
 | Huy | Báo cáo Tuần 10 (`reports/weekly/week_10/README.md`) | Có commit |
 | Huy (nếu còn thời gian) | Đọc toàn văn bài gốc CAS-BP (Hình 5, Hình 8, Bảng V), N44 phần sau Bảng 3, N46 | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44; nếu chưa xong chuyển Tuần 12 |
