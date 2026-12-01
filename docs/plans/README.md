@@ -13,3 +13,8 @@ trách, đầu ra bắt buộc, tiêu chí hoàn thành và phụ thuộc.
 - [Kế hoạch Tuần 8](WEEK_08.md)
 - [Kế hoạch Tuần 9](WEEK_09.md)
 - [Kế hoạch Tuần 10](WEEK_10.md)
+- [Kế hoạch Tuần 11](WEEK_11.md)
+
+Theo mốc:
+
+- [Bài 1 trên dữ liệu công khai, 16 tuần](PAPER1_PUBLIC_DATA_16W.md)
