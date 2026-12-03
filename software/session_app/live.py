@@ -7,15 +7,17 @@ logger's own ``StreamDecoder``; it never writes anything and is not the record:
 and are not the SQI flags of the analysis.
 """
 
+import time
 from collections import deque
 
 import numpy as np
 
-from software.data_io.live_monitor import led_codes
-from software.data_io.packet_receiver import decode_afe_config
+from software.data_io.live_monitor import LiveMonitor, led_codes
+from software.data_io.packet_receiver import decode_afe_config, decode_device_info
 from software.data_io.packet_wire import (
     AFE_CONFIG_CHANNEL,
     COMMAND_ACK_CHANNEL,
+    DEVICE_INFO_CHANNEL,
     ECG_CHANNEL,
     EVENT_CHANNEL,
     PPG_CHANNELS,
@@ -28,6 +30,14 @@ from software.device.features import ECG_VALID_ETAGS
 
 ACC_CHANNELS = (0xA1, 0xA2, 0xA3)
 MCU_OVERFLOW = 1 << 1
+# Descriptive lights (spec 6.1, 10.1 point 17; never block, never a repeat reason):
+# ECG lead-off from the signal (|raw| >= 35 mV, decided 2026-11-24; 18-bit signed
+# codes over +/- 50 mV at VREF 1 V and gain 20), PPG saturation when more than 5 %
+# of a colour's last 10 s sit at the ADC ceiling (protocol 6.1).
+ECG_MV_PER_CODE = 50.0 / (1 << 17)
+LEAD_OFF_MV = 35.0
+SATURATION_SHARE = 0.05
+PPG_LOG_S = 75.0
 # STATUS bits worth showing the operator: FIFO and MCU buffer overflow, AFE error,
 # ALC overflow. Bit 2 (ECG lead-off) is not used since 2026-11-24 (lead-off comes
 # from the signal); bit 4 (latency unmeasured) is set on every packet of V1; the
@@ -82,8 +92,12 @@ def y_limits(y, margin=0.1):
 class LiveStream:
     """Decode bytes as they come; keep the last ``window_s`` of each channel."""
 
-    def __init__(self, window_s=10.0):
+    def __init__(self, window_s=10.0, clock=time.monotonic):
         self.window_s = window_s
+        # The logger's DC windows (contiguous samples with the current LED codes)
+        # for the LED procedure; it never prints here (no DC lines).
+        self.monitor = LiveMonitor(notify=lambda text: None, clock=clock,
+                                   dc_every_s=1e9, dc_window_s=window_s)
         self.decoder = StreamDecoder(supported_versions=(WIRE_VERSION, WIRE_VERSION_V02))
         self.buffers, self.fs_hz = {}, {}
         self.session_id = None
@@ -93,7 +107,13 @@ class LiveStream:
         self.last_seq, self.lost, self.lost_overflow = {}, {}, {}
         self.status_seen = {}
         self.led = None
+        self.identity = None          # 0xD1 of the current MCU session
+        self.max30101_registers = None  # registers of the last running 0xD2 state
         self.bytes = 0
+        # PPG packets of the last ``PPG_LOG_S`` on the device clock, for the
+        # readjust check of a later session (protocol 6.1): (session, anchor us,
+        # channel, samples, samples at the ceiling, generation).
+        self.ppg_log = deque()
 
     def _buffer(self, channel, fs_hz, count):
         if channel not in self.buffers:
@@ -108,9 +128,13 @@ class LiveStream:
         out = []
         for item in self.decoder.feed(chunk):
             packet = item.packet
+            # In wire order, so a PPG packet is logged with the chip state of its
+            # own place in the stream.
+            self.monitor.observe([packet])
             if packet.session_id != self.session_id:
                 self.session_id = packet.session_id
                 self.last_seq.clear()
+                self.identity = self.max30101_registers = None
                 out.append(("session", packet.session_id))
             channel = packet.channel_id
             previous = self.last_seq.get(channel)
@@ -122,15 +146,22 @@ class LiveStream:
                 if packet.status & (1 << bit) and bit in SHOWN_STATUS_BITS:
                     self.status_seen[name] = self.status_seen.get(name, 0) + 1
             if channel == EVENT_CHANNEL and len(packet.data) == 1:
-                out.append(("event", int(packet.data[0]), int(packet.first_sample_index)))
+                out.append(("event", int(packet.data[0]), int(packet.first_sample_index),
+                            int(packet.t_anchor_us)))
             elif channel == COMMAND_ACK_CHANNEL:
                 out.append(("ack", tuple(packet.data)))
+            elif channel == DEVICE_INFO_CHANNEL:
+                identity, problem = decode_device_info(packet)
+                if problem is None:
+                    self.identity = identity
             elif channel == AFE_CONFIG_CHANNEL:
                 config, problem = decode_afe_config(packet)
                 if problem is None and config.get("registers") and "MAX30101" in str(
                         config.get("afe", "")):
                     try:
                         self.led = led_codes(config["registers"])
+                        if config.get("source") == "chip" and config.get("configured"):
+                            self.max30101_registers = dict(config["registers"])
                     except (KeyError, ValueError):
                         pass
             elif channel in DATA_CHANNELS and packet.fs_nominal_mhz > 0:
@@ -138,7 +169,67 @@ class LiveStream:
                 fs = packet.fs_nominal_mhz / 1000.0
                 buffer = self._buffer(channel, fs, len(values))
                 buffer.extend(ecg_display(values) if channel == ECG_CHANNEL else values)
+                if channel in PPG_CHANNELS:
+                    self._log_ppg(packet, values)
         return out
+
+    def _log_ppg(self, packet, values):
+        state = self.monitor.state
+        running = self.monitor.running and isinstance(state, tuple) and len(state) == 2
+        generation = state[0] if running else None
+        flags = tuple(v >= self.monitor.ceiling for v in values)
+        fs = packet.fs_nominal_mhz / 1000.0
+        self.ppg_log.append((packet.session_id, int(packet.t_anchor_us), packet.channel_id,
+                             fs, flags, generation))
+        while self.ppg_log and self.ppg_log[-1][1] - self.ppg_log[0][1] > PPG_LOG_S * 1e6:
+            self.ppg_log.popleft()
+
+    def readjust_evidence(self, t0_us, session_id, window_s=60.0, share=SATURATION_SHARE,
+                          min_coverage=0.95):
+        """Per colour, the share of samples at the ADC ceiling in the device-time
+        window [t0 - 60 s, t0) of the first M0 (protocol 6.1, decided 2026-11-29):
+        ``eligible`` when a colour exceeds 5 %; ``indeterminate`` when a colour has
+        under 95 % of its nominal samples there, or the chip state changed or is
+        unknown in the window. Returned with every number so the app can show and
+        journal it."""
+        lo, colors, out, why = t0_us - window_s * 1e6, self.monitor.colors, {}, None
+        present = sorted({r[2] for r in self.ppg_log if r[0] == session_id})
+        if not present:
+            return {"decision": "indeterminate", "reason": "no PPG packet in the window",
+                    "colors": {}}
+        for channel in present:   # the slots this MCU session sends
+            n = clipped = 0
+            generations = set()
+            fs_seen = None
+            for session, anchor, ch, fs, flags, generation in self.ppg_log:
+                if session != session_id or ch != channel or not fs:
+                    continue
+                # The anchor is the time of the packet's last sample (FIFO read);
+                # each sample is placed back from it at the nominal period.
+                step = 1e6 / fs
+                last = len(flags) - 1
+                inside = [f for i, f in enumerate(flags)
+                          if lo <= anchor - (last - i) * step < t0_us]
+                if inside:
+                    n += len(inside)
+                    clipped += sum(inside)
+                    generations.add(generation)
+                    fs_seen = fs
+            fs = fs_seen or self.fs_hz.get(channel) or 200.0
+            coverage = n / (fs * window_s)
+            out[colors.get(channel, str(channel))] = {
+                "samples": n, "ceiling_samples": clipped, "coverage": coverage,
+                "share": clipped / n if n else None,
+                "generations": sorted(g for g in generations if g is not None)}
+            if coverage < min_coverage:
+                why = why or f"{colors.get(channel)} covers {coverage:.0%} of the window"
+            if None in generations or len(generations) > 1:
+                why = why or "the MAX30101 state changed or is unknown in the window"
+        if why is not None:
+            return {"decision": "indeterminate", "reason": why, "colors": out}
+        over = [c for c, w in out.items() if w["share"] is not None and w["share"] > share]
+        return {"decision": "eligible" if over else "not_eligible", "over": over,
+                "colors": out}
 
     def trace(self, channel):
         """(time in s, ending at 0, values) of the last window of ``channel``."""
@@ -147,6 +238,22 @@ class LiveStream:
             return np.zeros(0), values
         fs = self.fs_hz[channel]
         return (np.arange(values.size) - values.size) / fs, values
+
+    def dc(self):
+        """Per colour DC windows of the LED procedure (``LiveMonitor.dc_summary``)."""
+        return self.monitor.dc_summary()
+
+    def lights(self):
+        """Descriptive lights of the last window: ``lead_off`` (ECG |raw| >= 35 mV)
+        and ``saturated`` (colours with > 5 % of samples at the ADC ceiling)."""
+        _, ecg = self.trace(ECG_CHANNEL)
+        finite = ecg[np.isfinite(ecg)]
+        lead_off = bool(finite.size) and float(np.abs(finite).max()) * ECG_MV_PER_CODE \
+            >= LEAD_OFF_MV
+        saturated = sorted(color for color, w in self.dc().items()
+                           if w["samples"] and w["ceiling_samples"] / w["samples"]
+                           > SATURATION_SHARE)
+        return {"lead_off": lead_off, "saturated": saturated}
 
     def acc_magnitude(self):
         """|acceleration| from the last samples common to the three axes."""

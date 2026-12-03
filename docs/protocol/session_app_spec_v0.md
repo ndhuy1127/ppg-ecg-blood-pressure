@@ -1,7 +1,7 @@
 # Đặc tả ứng dụng buổi đo (`session-app-v0`)
 
-> **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10
-> chốt 2026-11-27. Chưa có code.** Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn
+> **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10 chốt 2026-11-27,
+> mục 10.2 chốt 2026-11-29. Code: `session-app-v1` (mục 12).** Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn
 > ghi cạnh). Ứng dụng không tự đặt quy tắc khoa học mới; chỗ nào protocol hay SAP chưa rõ thì ghi ở
 > mục 10, không tự chọn trong code.
 
@@ -456,6 +456,128 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     "Nhập buổi đo" có kiểm SHA-256; đồng hồ máy đo đúng giờ (thêm vào checklist); mọi máy và ổ chứa
     dữ liệu người tham gia phải mã hóa, kiểm bản Windows Home trước người tham gia đầu tiên (mục 9.1).
 
+### 10.2. Chốt đợt ba (2026-11-29)
+
+21. **Dừng an toàn tự chốt.** Số đo ≥ 180/110 (kể cả lần sàng lọc) hay `device_error` dừng buổi
+    ngay khi lưu nhãn, đánh `safety_stop` cho lượt đó; nút DỪNG BUỔI dừng trước, lý do ghi sau
+    (`stop_reason`). Sau khi dừng không mở được lượt mới. Thay cho "người vận hành quyết định"
+    ở mục 6.4, điểm 5.
+22. **Thứ tự lượt và giờ kế hoạch.** Buổi 1: hai lần sàng lọc rồi mới tới M0. M1 sau hai lượt M0.
+    M2 sau M1, hoặc sau khi M1 bị dừng. Đo lại M0 chỉ trước khi bắt đầu M1. Giờ bấm cuff theo kế
+    hoạch do ứng dụng tính:
+    - M0 đầu: lúc bắt đầu nghỉ + 10 phút;
+    - lượt sau: lúc xả cuff trước + 2 phút;
+    - M1: lúc bắt đầu thở + 14 phút;
+    - M2: lúc đọc số + 90 s.
+
+    Chạm trần 120 phút thì không mở lượt mới. Hủy một lượt không có nhãn phải nói rõ cuff đã bơm
+    hay chưa. Lần sàng lọc chỉ tính là một lần bơm khi có nhãn, hoặc khi được báo là đã bơm.
+    - Điều kiện thứ tự chỉ đếm các lượt đã bơm thật: hai lần sàng lọc bị hủy khi chưa bơm không
+      mở được M0.
+    - Dấu bắt đầu M1 (thở chậm) hay M2 (đọc số) cũng theo thứ tự trên, và chỉ gửi khi không có
+      lượt đang mở. Đã bắt đầu thở thì không đo lại M0 nữa.
+    - MCU khởi động lại khi một lượt M0–M2 đã mở mà chưa có `t0`: lượt đó tự đóng, ghi là chưa
+      bơm, lý do "MCU restart before t0". Người vận hành mở lượt mới sau khi mã khóa được xác
+      nhận lại.
+23. **Dấu mã 4 gửi từng cái một.** Mỗi dấu chỉ khép lại khi gặp một trong bốn trường hợp:
+    - có gói `0xC1` của nó;
+    - lệnh có kết quả hỏng hoặc không rõ trong `commands_sent.jsonl`;
+    - đã có xác nhận mà quá 5 s vẫn không có sự kiện;
+    - quá 10 s không có kết quả lệnh, hoặc MCU khởi động lại.
+
+    Dấu sau chỉ gửi được khi dấu trước đã khép. Sau một dấu không thấy sự kiện, phải chờ thêm
+    10 s mới gửi dấu mới; sự kiện tới muộn trong lúc đó không gán cho dấu nào. Kết quả lệnh được
+    so theo cả số dòng lẫn bản ghi, vì số dòng đếm lại từ 1 ở mỗi bản ghi.
+    Dấu cử động chỉ có giá trị khi sự kiện của nó tới trước `t0` của lượt (căn cứ đo lại vì cử
+    động). Lượt được đo lại phải có `t0` từ nút trên bo.
+24. **Chế độ người tham gia** mở khi `configs/session_app/session_app_v1.json` có đủ:
+    - phiên bản đề cương nhóm dùng;
+    - ít nhất hai mã người trực;
+    - model máy cuff;
+    - dải ADC (`SPO2_ADC_RGE`, giá trị thanh ghi 0–3);
+    - mã bo;
+    - ít nhất một bản trong `configs/hardware/research_firmware.json`.
+
+    Danh sách kiểm tra chép nguyên mục 2 của tài liệu an toàn, thêm ba mục của protocol 6.1 và
+    spec 9.1. Mỗi mục được đánh "Đạt" hoặc "Không áp dụng" kèm lý do, rồi ghi vào nhật ký cùng
+    version và hash của config. Trước lượt đo đầu, thiết bị phải đạt ba điều kiện:
+    - `0xD1` khớp bản firmware đã chọn;
+    - `0xD2` đang chạy với dải ADC nghiên cứu;
+    - thiết bị trả lời ping.
+25. **Thư mục buổi** `data/raw/SUB###/S00n/` được tạo độc quyền, kèm `visit.json`.
+    - Buổi đã có chỉ mở ở chế độ khôi phục: ứng dụng yêu cầu logger còn chạy dừng lại qua file
+      dừng, giữ mọi file, và không ghi tiếp cho buổi đó.
+    - Trong một lần chạy ứng dụng, khi logger dừng bất thường, mở được bản ghi mới cùng buổi.
+      Đồng hồ buổi, số lần bơm và mã lượt nối tiếp.
+26. **Chỉnh LED (buổi 1).** Làm trên bản ghi `cal*` riêng, giữ lại nhưng không phân tích.
+    - Mỗi vòng chỉ chấm cửa sổ 10 s đầu đủ, sau khi `0xD2` báo đúng mã vừa gửi.
+    - Có mẫu chạm trần thì giảm trước mọi điều kiện khác.
+    - `ALC_OVF` chỉ hiện và ghi nhật ký, không dùng để chọn bước: cờ này chốt theo gói, không chỉ
+      được hướng chỉnh cho một màu.
+    - Người vận hành bấm Gửi cho từng vòng.
+    - Khóa mã theo protocol 6.1 bước 4.
+
+    Bản ghi đo `meas*` có `ppg_led_lock` trong metadata trước khi ghi. Buổi 2 lấy mã khóa từ
+    bản ghi đo đầu tiên của buổi 1, ghi đường dẫn và SHA-256 của file đó.
+27. **Mã khóa có hiệu lực.** Ở mỗi `SESSION_ID` mới của bản ghi đo, ứng dụng tự gửi mã khóa. Mã
+    chỉ được tính là có hiệu lực khi có cả hai, theo thứ tự nào cũng được:
+    - `0xD3` thành công của đúng lệnh đó;
+    - trạng thái `0xD2` đang chạy, cùng thế hệ (generation), mang đúng mã.
+
+    Thiếu một trong hai thì không mở được lượt M0–M2. Khởi động lại hay chip dừng thì mất hiệu
+    lực.
+28. **Chỉnh lại một lần (buổi sau).** Ứng dụng tính tỉ lệ mẫu chạm trần trên đồng hồ thiết bị, cửa
+    sổ [t0 − 60 s, t0) của lượt M0 đầu, rồi ghi số liệu vào nhật ký.
+    - Một màu chạm trần quá 5 % thì cho chỉnh lại.
+    - Phủ dưới 95 % số mẫu, hoặc trạng thái chip đổi trong cửa sổ, thì ghi "không xác định" và giữ
+      mã.
+    - Người vận hành xác nhận. `led_readjusted = 1` cho mọi dòng của buổi; bản ghi đo mới mang mã
+      mới, còn mã khóa gốc của người đó không đổi.
+29. **Âm thanh thở chậm.** Một file WAV 15 phút sinh từ config: tiếng cao lúc hít vào, tiếng thấp
+    lúc thở ra, phát bất đồng bộ.
+    - Nhật ký ghi lúc bắt đầu, lúc ngắt, lúc dừng và SHA-256 của file.
+    - Dừng nghiệm pháp hay dừng buổi thì tắt tiếng.
+    - Tiếng phát ra thật phải kiểm trên laptop đo trước buổi đầu.
+30. **Đèn mô tả.** Đèn tuột điện cực (|thô| ≥ 35 mV trong 10 s) và đèn bão hòa PPG (> 5 % mẫu
+    chạm trần trong 10 s) hiện ở mọi chế độ. Đèn không chặn thao tác nào và không là căn cứ đo lại.
+31. **Sau buổi:** `software/session_app/after.py`, gọi từ ứng dụng hoặc từ
+    `scripts/finalize_session.py`. Các bước:
+    1. kiểm manifest. Bản ghi không có manifest (logger dừng bất thường) được giữ, ghi là bị
+       ngắt và không ingest. Bản ghi có manifest mà sai hash thì dừng toàn bộ;
+    2. đối chiếu ordinal với `decode.json`;
+    3. khóa `cuff_log.csv` (ghi hash vào nhật ký). Khóa lại cùng nội dung thì không ghi gì thêm.
+       Nội dung khác sau khi đã khóa phải đi qua bước sửa tay, ghi hash cũ, hash mới và lý do;
+    4. chạy `device_session.py` (config v2) cho mọi bản ghi và mọi phiên MCU, kể cả bản ghi chỉnh
+       LED và phiên không có lượt cuff;
+    5. ghi `session_index.json` theo danh mục bản ghi;
+    6. làm báo cáo HTML và phiếu A4;
+    7. sao lưu, đọc lại và so SHA-256 từng file, rồi ghi biên nhận cả ở `backups/` lẫn cạnh bản
+       sao. Buổi chỉ tính là đã đóng khi có một bản sao lưu đã kiểm chứa đúng
+       `session_index.json` hiện tại, tức sao lưu sau ingest và báo cáo.
+
+    Nơi ghi:
+    - nhật ký, `cuff_log.csv`, `exceptions.json`, `session_index.json` và các bản ghi ở
+      `data/raw/SUB/S/`;
+    - đầu ra ingest, báo cáo và phiếu ở thư mục mới dưới `data/interim/SUB/S/`.
+
+    `session_index` nhận danh tính buổi và danh mục bản ghi từ dữ liệu thu, nên buổi hay phiên MCU
+    không có lượt cuff vẫn được ghi. RQ1 khớp từng bảng đưa vào với từng lượt ingest của index
+    theo (bản ghi, phiên MCU, hash). Hai bảng rỗng có cùng hash nên chỉ so hash là không đủ.
+32. **Nhập buổi đo** qua thư mục tạm trên ổ đích.
+    - Chỉ nhập buổi đã hoàn tất: có biên nhận sao lưu đã kiểm, có `cuff_log.csv` và
+      `session_index.json`.
+    - Danh sách file phải đúng bằng danh sách trong biên nhận, không thừa không thiếu. Từng file
+      được so hash, từng bản ghi với manifest của nó, nhật ký cuff với index.
+    - Chỉ khi tất cả khớp mới đổi tên vào chỗ. Đổi tên phần `raw` hỏng sau khi đã đổi tên phần
+      `interim` thì phần `interim` được trả về thư mục tạm rồi xóa; hoặc nhập trọn, hoặc không
+      nhập gì.
+33. **Chỉnh LED, phần chấm vòng.** Mỗi vòng gắn với lệnh vừa gửi. Ứng dụng tự chốt cửa sổ 10 s
+    đầu đủ sau khi `0xD2` báo đúng mã đó, và nút "Chấm vòng" chấm đúng cửa sổ đã chốt; bấm muộn
+    không đổi mẫu được chấm. Chưa gửi mã nào thì không chấm được.
+34. **Ping và khôi phục.** Ping hỏng hay không rõ kết quả thì gửi lại sau 2 s. Mở một buổi đã có
+    từ danh sách buổi thì trước hết ứng dụng yêu cầu logger còn chạy dừng lại, rồi kiểm `raw.bin`
+    còn lớn lên không. Còn ghi thì chưa cho mở phần Sau buổi.
+
 ## 11. Kiểm thử
 
 - Code thuần (`software/session_app/`): test SYNTHETIC cho máy trạng thái lượt (một lượt mở mỗi lúc),
@@ -502,8 +624,26 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
    10.1, điểm 19), cổng COM tự dò có nút "Dò lại", file metadata (bring-up), buổi 1/2 và "chỉ M0".
    Lựa chọn gần nhất nhớ trong `runs/session_app/settings.json` (chỉ cho tiện). **Chưa có:** chọn
    người và buổi từ danh sách, sinh metadata từ mẫu, checklist, kiểm `0xD1`, chỉnh LED hai bản ghi.
-6. Màn hình Sau buổi (ingest mọi phiên MCU) và Danh sách buổi.
+6. ~~Màn hình Sau buổi (ingest mọi phiên MCU) và Danh sách buổi.~~
 7. Buổi giả trên bàn ở chế độ bring-up, rồi sửa đặc tả theo những gì thấy được.
+
+**Cập nhật 2026-11-29 (`session-app-v1`):** đã có các bước 3–6 với các quyết định ở mục 10.2.
+- **Code:**
+  - `software/session_app/` gồm `visit.py`, `led.py`, `commands.py`, `prep.py`,
+    `breathing.py`, `after.py`, `sessions.py`;
+  - `scripts/session_app.py` gồm màn hình Chuẩn bị, Ghi (khung chỉnh LED, âm thanh, đèn),
+    Sau buổi, Danh sách buổi và khôi phục;
+  - `scripts/finalize_session.py`.
+- **Config:** `session_app_v1.json`, `session_metadata_template_v1.json`,
+  `configs/hardware/research_firmware.json` (còn rỗng).
+- **Test:** `tests/test_session_app_*.py`.
+- **Chưa làm** (cần bo, cổ tay hay laptop đo):
+  - chạy đường logger thật với chế độ người tham gia;
+  - đọc song song `raw.bin` 10 phút trên laptop đo;
+  - kiểm tiếng phát thật;
+  - một buổi giả đủ thời lượng trên laptop đo, gồm mất một sự kiện mã 4, MCU khởi động lại,
+    logger chết, dừng buổi khi chưa có lượt cuff nào, ngắt sao lưu hay nhập giữa chừng;
+  - báo cáo khối A11 chưa ghi nút và phần cắt.
 
 Việc phía phân tích đi kèm (mục 10.1, điểm 12–13) đã xong 2026-11-27. Bước 2 (L1, L2 của logger) đã
 cài cùng ngày; còn phải thử đọc song song trên laptop đo.

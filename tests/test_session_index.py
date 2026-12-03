@@ -79,3 +79,21 @@ def test_rq1_rows_must_match_the_index():
 def test_rq1_rows_that_do_not_match_are_refused(rows, indexes, message):
     with pytest.raises(SessionIndexError, match=message):
         check_session_indexes(rows, indexes)
+
+
+def test_identical_empty_tables_are_matched_one_to_one():
+    from software.device.session_index import SessionIndexError, check_session_indexes
+
+    index = {"version": "session-index-v1", "subject_id": "SUB001", "session_id": "S001",
+             "event_ids": ["E01"],
+             "ingests": [{"recording": "meas1", "session_index": 0, "table_sha256": "a"},
+                         {"recording": "cal1", "session_index": 0, "table_sha256": "e"},
+                         {"recording": "meas1", "session_index": 1, "table_sha256": "e"}]}
+    rows = [{"subject_id": "SUB001", "session_id": "S001", "event_id": "E01",
+             "source_type": "DEVICE"}]
+    full = [{"recording": "meas1", "session_index": 0, "table_sha256": "a"},
+            {"recording": "cal1", "session_index": 0, "table_sha256": "e"},
+            {"recording": "meas1", "session_index": 1, "table_sha256": "e"}]
+    assert check_session_indexes(rows, [index], {"a", "e"}, full) == 1
+    with pytest.raises(SessionIndexError, match="given 0 times"):
+        check_session_indexes(rows, [index], {"a", "e"}, full[:2])

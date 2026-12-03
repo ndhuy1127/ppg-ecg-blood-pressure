@@ -1,0 +1,6 @@
+{
+  "version": "research-firmware-v1",
+  "status": "NOT_FROZEN",
+  "note": "Frozen research firmware builds allowed in participant mode (spec 5, 10.1 point 19). Empty until the firmware is frozen after the wrist ADC-range test and the sync validation; then one entry per build: env, app_version, elf_sha256, idf_version, commit, build flags.",
+  "builds": []
+}

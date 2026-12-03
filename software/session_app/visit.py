@@ -1,43 +1,41 @@
-"""The ledger of one study session (visit) in the session app (``session-app-v0``).
+"""The ledger of one study session (visit) in the session app (``session-app-v1``).
 
 Pure code: the app calls these methods with the time ``now`` (monotonic seconds
-of the PC) when the operator presses a button or the logger stream shows a device
-event; nothing here opens a port or a file or draws anything. Every accepted step
-and every refused or odd one goes to ``journal`` (``session-app-journal-v0``), the
-session journal of spec section 7. A refused operation raises ``VisitError`` and
-changes nothing.
+of the PC, one clock for the whole visit) when the operator presses a button or
+the logger stream shows a device event; nothing here opens a port or a file or
+draws anything. Every accepted step and every refused or odd one goes to
+``journal`` (``session-app-journal-v1``), the session journal of spec section 7.
+A refused operation raises ``VisitError`` and changes nothing.
 
-Rules (spec sections 4-7 and 10, decided 2026-11-27; values in
-``configs/session_app/session_app_v0.json``):
+Rules (spec sections 4-7 and 10, decided 2026-11-27; revised 2026-11-29; values
+in ``configs/session_app/``):
 
-- one attempt open at a time; an attempt is a cuff inflation of a slot (M0 x2,
-  M1, M2) or a screening inflation (session 1, two, both arms);
-- a repeat only at M0, of a closed attempt that had no result or whose motion
-  the operator marked before its t0; at most 2 per session; never after a
-  device error;
-- the "Motion" mark locks at t0: a later mark is only a deviation;
+- the plan runs in order: screening (session 1, two inflations, both arms), M0 x2
+  (repeats only here, before M1), M1, M2; one attempt open at a time;
+- a start is refused once the 120-minute cap is reached, or, when the visit
+  needs the locked LED codes, until the app has confirmed them (screening is a
+  cuff on the arms and needs no PPG);
+- a repeat only at M0, of a labelled attempt with a board t0, that had no result
+  or whose motion mark reached the device before its t0; at most 2 per session;
+  never after a device error;
 - inflations count across recordings and MCU restarts, screening included,
-  against the cap (6, or 4 with only M0, plus 2 in session 1);
+  against the cap (6, or 4 with only M0, plus 2 in session 1); an attempt closed
+  without a label states whether the cuff inflated;
 - at least 2 minutes from the end of one inflation to the next;
-- safety (any reading, screening included): SBP >= 180 or DBP >= 110 asks to
-  stop the session; a mean of the M0 readings >= 140/90 takes M1 and M2 out.
-  The app shows the rule; the operator decides (``stop_visit``);
-- device events: t0 (code 1) goes to the open attempt; cuff_end (code 2) to the
-  latest attempt with a t0 in the same recording and MCU session and no end yet;
-  an operator mark (code 4) is matched, in order, to the code-4 commands this
-  visit queued (phase start, motion, event), so a motion or event mark is never
-  taken for a phase mark.
-
-Limits: a code-4 event lost after its command was acknowledged shifts the later
-marks of the queue; the cross-check against ``decode.json`` after the session
-(spec section 7) catches it. The phase of a mark is the one the app sent, not
-read from the packet (code-4 packets carry no text).
+- safety (any reading, screening included): SBP >= 180 or DBP >= 110, or a cuff
+  device error, stops the session at once (latched; the operator documents it
+  after); a mean of the M0 readings >= 140/90 takes M1 and M2 out;
+- code-4 marks are sent one at a time: a mark is resolved by its 0xC1 event, by a
+  failed or unknown command outcome, by no event within a few seconds of its
+  acknowledgement, or by an MCU restart; only then can the next one go. A motion
+  mark counts only when its event arrives before the t0 of its attempt.
 """
 
 from dataclasses import asdict, dataclass
 
-VERSION = "session-app-v0"
-JOURNAL_VERSION = "session-app-journal-v0"
+VERSION = "session-app-v1"
+CONFIG_VERSIONS = ("session-app-v0", "session-app-v1")
+JOURNAL_VERSION = "session-app-journal-v1"
 PHASES = ("M0", "M1", "M2")
 SCREEN = "SCREEN"
 STATUSES = ("valid", "no_result", "device_error")
@@ -45,6 +43,10 @@ REPEAT_REASONS = ("no_result", "observed_motion")
 MARK_KINDS = ("phase_M1", "phase_M2", "motion", "event")
 EVENT_T0, EVENT_CUFF_END, EVENT_MARK = 1, 2, 4
 SESSIONS = {"S001": 1, "S002": 2}
+# Defaults for a v0 config, which predates these keys (protocol 6.1, 6.4).
+PLAN_DEFAULTS = {"rest_before_m0_s": 600, "m1_cuff_at_s": 840, "m2_cuff_after_s": 90,
+                 "mark_event_timeout_s": 5.0, "mark_outcome_timeout_s": 10.0}
+FAILED_OUTCOMES = ("unknown", "expired", "rejected", "not_sent", "session_changed")
 
 
 class VisitError(ValueError):
@@ -67,7 +69,7 @@ class Attempt:
     planned_t0_s: float | None = None
     repeat_of: str | None = None
     repeat_reason: str | None = None
-    motion: bool = False          # operator saw motion and marked it before t0
+    motion: bool = False          # a motion mark reached the device before t0
     recording: str | None = None
     device_session_id: int | None = None
     t0_ordinal: int | None = None
@@ -85,32 +87,43 @@ class Attempt:
     note: str = ""
     safety_stop: bool = False
     aborted: str | None = None    # reason, for an attempt closed without a label
+    inflation: bool | None = None  # stated when closed without a label
     closed: bool = False
 
     @property
     def inflated(self):
-        """A real inflation: screening, a t0 from the board, or a cuff result."""
-        return (self.phase == SCREEN or self.t0_s is not None
-                or self.status is not None)
+        """A real inflation: a cuff result, a board t0 (not for screening), or
+        stated when the attempt was closed without a label."""
+        if self.status is not None or self.inflation is True:
+            return True
+        return self.phase != SCREEN and self.t0_s is not None
 
 
 class Visit:
-    def __init__(self, subject_id, session_id, config, m0_only=False):
-        if config.get("version") != VERSION:
-            raise VisitError(f"Config version must be {VERSION}")
+    def __init__(self, subject_id, session_id, config, m0_only=False,
+                 require_led_lock=False):
+        if config.get("version") not in CONFIG_VERSIONS:
+            raise VisitError(f"Config version must be one of {CONFIG_VERSIONS}")
         if session_id not in SESSIONS:
             raise VisitError("session_id must be S001 or S002 (protocol section 3)")
         self.subject_id, self.session_id, self.config = subject_id, session_id, config
+        self.plan = {**PLAN_DEFAULTS, **config.get("plan", {})}
         self.session_number = SESSIONS[session_id]
-        self.m0_only = m0_only
-        self.attempts, self.journal = [], []
+        self.m0_only, self.require_led_lock = m0_only, require_led_lock
+        self.attempts, self.journal, self.marks = [], [], []
         self.recording = self.device_session_id = None
-        self.pending_marks = []       # kinds of the code-4 commands sent, in order
-        self.phase_marks = {}         # phase -> (recording, device session, ordinal)
+        self.phase_marks = {}         # phase -> (recording, device session, ordinal, sent)
+        self.phase_sent_s = {}        # phase -> PC time the phase mark was sent
         self.started_s = self.stopped = self.last_inflation_end_s = None
-        self.stopped_phases, self._stop_trigger = set(), None
+        self.rest_started_s = None
+        self.stopped_phases = set()
+        self.led_ready, self.led_readjusted, self.readjust_used = False, False, False
+        # After a mark whose event was not seen, no new mark for a while, so a late
+        # event of the old one cannot be taken for the new one's.
+        self.quarantine_until = float("-inf")
         self._log("visit_created", None, subject_id=subject_id, session_id=session_id,
-                  m0_only=m0_only, version=JOURNAL_VERSION)
+                  m0_only=m0_only, require_led_lock=require_led_lock,
+                  config_version=config.get("version"), version=JOURNAL_VERSION)
 
     # -- journal and state ---------------------------------------------------
     def _log(self, entry_type, now, /, **fields):
@@ -154,30 +167,104 @@ class Visit:
         return base + (self.config["screening_inflations_session1"]
                        if self.session_number == 1 else 0)
 
-    # -- recording and device session -----------------------------------------
+    def unresolved_mark(self):
+        return next((m for m in self.marks
+                     if m["state"] in ("queued", "acked")), None)
+
+    # -- recording, device session and LED lock -------------------------------
     def start(self, now):
         self.started_s = now
         self._log("visit_started", now)
 
-    def recording_started(self, recording, now):
+    def rest_started(self, now):
+        """The participant sat down to rest (protocol 6.1: >= 10 minutes before M0)."""
+        self.rest_started_s = now
+        self._log("rest_started", now)
+
+    def recording_started(self, recording, now, kind="measurement"):
         self.recording, self.device_session_id = recording, None
-        self.pending_marks.clear()
-        self._log("recording_started", now, recording=recording)
+        self._resolve_marks(now, "recording_changed")
+        self.set_led_ready(False, now, "new recording")
+        self._log("recording_started", now, recording=recording, kind=kind)
 
     def device_session(self, device_session_id, now):
         """A SESSION_ID seen in the stream. A new one after another is an MCU
-        restart: marks still waiting for their event are dropped (spec 6.6)."""
+        restart: marks still waiting are resolved and the LED lock must be
+        confirmed again (spec 6.6)."""
         if device_session_id == self.device_session_id:
             return
         restart = self.device_session_id is not None
-        dropped = list(self.pending_marks) if restart else []
         if restart:
-            self.pending_marks.clear()
+            self._resolve_marks(now, "mcu_restart")
+            self.set_led_ready(False, now, "MCU restart")
         self.device_session_id = device_session_id
         self._log("mcu_restart" if restart else "device_session", now,
-                  device_session_id=device_session_id, dropped_marks=dropped)
+                  device_session_id=device_session_id)
+        attempt = self.open_attempt
+        if restart and attempt is not None and attempt.phase != SCREEN \
+                and attempt.t0_s is None:
+            # Its t0 would come in another MCU session, perhaps before the lock is
+            # confirmed again: the operator opens a new attempt instead.
+            attempt.aborted, attempt.inflation, attempt.closed = (
+                "MCU restart before t0", False, True)
+            self._log("attempt_aborted", now, key=attempt.key, reason=attempt.aborted,
+                      inflated=False, automatic=True)
+
+    def set_led_ready(self, ready, now, why=""):
+        """The app confirmed (or lost) the locked LED codes in the current MCU
+        session: a successful 0xD3 of the lock command and a running 0xD2 state of
+        the same generation with those codes."""
+        if bool(ready) != self.led_ready:
+            self.led_ready = bool(ready)
+            self._log("led_lock_ready" if ready else "led_lock_not_ready", now, why=why)
+
+    def start_readjust(self, now, evidence):
+        """Readjust the LED codes once in a later session (protocol 6.1): only in
+        session >= 2, once; sets ``led_readjusted`` for every row of the visit."""
+        if self.session_number < 2:
+            self._refuse(now, "LED readjustment only in a later session")
+        if self.readjust_used:
+            self._refuse(now, "the LED codes were already readjusted once")
+        if self.open_attempt is not None:
+            self._refuse(now, f"attempt {self.open_attempt.key} is still open")
+        self.readjust_used = self.led_readjusted = True
+        self.set_led_ready(False, now, "readjustment")
+        self._log("deviation", now, kind="led_readjusted", evidence=evidence)
 
     # -- attempts ------------------------------------------------------------
+    def _planned_t0(self, phase, now):
+        if phase == "M0":
+            if not any(a.phase == "M0" and a.inflated for a in self.attempts):
+                return (None if self.rest_started_s is None
+                        else self.rest_started_s + self.plan["rest_before_m0_s"])
+            end = self.last_inflation_end_s
+            return None if end is None else end + self.config["rest_between_inflations_s"]
+        if phase == "M1" and "M1" in self.phase_sent_s:
+            return self.phase_sent_s["M1"] + self.plan["m1_cuff_at_s"]
+        if phase == "M2" and "M2" in self.phase_sent_s:
+            return self.phase_sent_s["M2"] + self.plan["m2_cuff_after_s"]
+        return None
+
+    def _check_order(self, phase, repeat_of, now):
+        # Prerequisites count closed attempts that really inflated (an attempt
+        # cancelled before any inflation does not use its slot).
+        done = [a for a in self.attempts if a.closed and a.inflated]
+        if phase in PHASES and self.session_number == 1:
+            if sum(a.phase == SCREEN for a in done) < \
+                    self.config["screening_inflations_session1"]:
+                self._refuse(now, "screening (both arms) comes before M0 in session 1")
+        if phase == "M0" and repeat_of is not None and (
+                "M1" in self.phase_sent_s or any(a.phase in ("M1", "M2")
+                                                 for a in self.attempts)):
+            self._refuse(now, "repeats only at M0, before M1 starts")
+        if phase == "M1":
+            slots = self.config["slots_per_phase"]["M0"]
+            if sum(a.phase == "M0" and a.repeat_of is None for a in done) < slots:
+                self._refuse(now, f"M1 comes after the {slots} M0 attempts")
+        if phase == "M2" and "M1" not in self.stopped_phases and not any(
+                a.phase == "M1" and a.closed for a in self.attempts):
+            self._refuse(now, "M2 comes after M1")
+
     def open(self, phase, now, planned_t0_s=None, repeat_of=None, repeat_reason=None):
         """Open an attempt of ``phase`` (M0, M1, M2 or SCREEN)."""
         if self.stopped:
@@ -191,6 +278,11 @@ class Visit:
         if phase in ("M1", "M2") and (self.m0_only or self.maneuvers_skipped()):
             self._refuse(now, f"{phase} is not done in this session (M0 only, or the "
                               "mean of the M0 readings reached 140/90)")
+        limit = self.config["reminders_s"]["visit_cap"]
+        if self.started_s is not None and now - self.started_s >= limit:
+            self._refuse(now, f"the visit cap of {limit / 60:.0f} minutes is reached")
+        if phase != SCREEN and self.require_led_lock and not self.led_ready:
+            self._refuse(now, "the locked LED codes are not confirmed in this MCU session")
         rest = self.config["rest_between_inflations_s"]
         if (self.last_inflation_end_s is not None
                 and now - self.last_inflation_end_s < rest):
@@ -198,11 +290,13 @@ class Visit:
                               f"({now - self.last_inflation_end_s:.0f} s so far)")
         if self.inflations() >= self.cap():
             self._refuse(now, f"inflation cap {self.cap()} reached")
+        self._check_order(phase, repeat_of, now)
         same = [a for a in self.attempts if a.phase == phase]
         if phase == SCREEN:
             if self.session_number != 1:
                 self._refuse(now, "screening inflations only in session 1")
-            if len(same) >= self.config["screening_inflations_session1"]:
+            if len([a for a in same if a.inflated or not a.closed]) >= \
+                    self.config["screening_inflations_session1"]:
                 self._refuse(now, "both screening inflations are done")
             if repeat_of is not None:
                 self._refuse(now, "screening inflations are not repeated")
@@ -218,6 +312,8 @@ class Visit:
             key = f"SCR{len(same) + 1}"
         else:
             key = f"E{sum(a.phase != SCREEN for a in self.attempts) + 1:02d}"
+        if planned_t0_s is None:
+            planned_t0_s = self._planned_t0(phase, now)
         attempt = Attempt(key=key, phase=phase, opened_s=now, planned_t0_s=planned_t0_s,
                           repeat_of=repeat_of, repeat_reason=repeat_reason)
         self.attempts.append(attempt)
@@ -235,6 +331,8 @@ class Visit:
         if (parent is None or parent.phase != phase or not parent.closed
                 or parent.status is None):
             self._refuse(now, f"{repeat_of} is not a labelled {phase} attempt")
+        if parent.t0_s is None:
+            self._refuse(now, f"{repeat_of} has no board t0, so it has no cuff-log row")
         if parent.status == "device_error":
             self._refuse(now, "a device error stops the session; no repeat")
         if any(a.repeat_of == repeat_of for a in self.attempts):
@@ -246,39 +344,101 @@ class Visit:
         if sum(a.repeat_of is not None for a in self.attempts) >= self.config["max_repeats"]:
             self._refuse(now, f"at most {self.config['max_repeats']} repeats per session")
 
-    def mark_motion(self, now, note=""):
-        """The operator saw motion in the window before the cuff. Only before t0
-        does it count (and allow a repeat); later it is a deviation. Returns True
-        when the mark counts; the app then sends the code-4 command."""
-        attempt = self.open_attempt
-        if attempt is None:
-            self._refuse(now, "no open attempt")
-        if attempt.t0_s is not None:
-            self._log("deviation", now, key=attempt.key, kind="motion_after_t0",
-                      note=note)
-            return False
-        attempt.motion = True
-        self.pending_marks.append("motion")
-        self._log("motion_marked", now, key=attempt.key, note=note)
-        return True
-
+    # -- code-4 marks --------------------------------------------------------
     def send_mark(self, kind, now, **fields):
-        """A code-4 command queued by the app: ``phase_M1`` (paced breathing
-        starts), ``phase_M2`` (starting number read out) or ``event``."""
-        if kind not in MARK_KINDS or kind == "motion":
-            self._refuse(now, "use mark_motion for motion")
+        """Queue a code-4 mark: ``motion`` (operator saw motion before the cuff),
+        ``phase_M1`` (paced breathing starts), ``phase_M2`` (starting number read
+        out) or ``event``. Returns the mark (the app sends the command and gives its
+        inbox line with ``mark_line``), or None for a motion seen after t0 (a
+        deviation only, nothing is sent)."""
+        if kind not in MARK_KINDS:
+            self._refuse(now, f"mark kind must be one of {MARK_KINDS}")
+        waiting = self.unresolved_mark()
+        if waiting is not None:
+            self._refuse(now, f"mark {waiting['kind']} is still waiting for its event")
+        if now < self.quarantine_until:
+            self._refuse(now, f"wait {self.quarantine_until - now:.0f} s after a mark "
+                              "whose event was not seen")
+        attempt = self.open_attempt
+        if kind == "motion":
+            if attempt is None:
+                self._refuse(now, "no open attempt")
+            if attempt.t0_s is not None:
+                self._log("deviation", now, key=attempt.key, kind="motion_after_t0",
+                          note=fields.get("note", ""))
+                return None
         phase = kind.split("_", 1)[1] if kind.startswith("phase_") else None
-        if phase is not None and (self.m0_only or self.maneuvers_skipped()
-                                  or phase in self.stopped_phases or self.stopped):
-            self._refuse(now, f"{phase} is not done in this session")
-        self.pending_marks.append(kind)
-        self._log("mark_sent", now, kind=kind, **fields)
+        if phase is not None:
+            if (self.m0_only or self.maneuvers_skipped() or phase in self.stopped_phases
+                    or self.stopped):
+                self._refuse(now, f"{phase} is not done in this session")
+            if attempt is not None:
+                self._refuse(now, f"attempt {attempt.key} is still open")
+            self._check_order(phase, None, now)
+            self.phase_sent_s[phase] = now
+        mark = {"id": len(self.marks) + 1, "kind": kind, "sent_s": now, "line": None,
+                "state": "queued", "attempt": attempt.key if attempt else None,
+                "recording": self.recording, "device_session_id": self.device_session_id}
+        self.marks.append(mark)
+        self._log("mark_sent", now, mark=mark["id"], kind=kind,
+                  attempt=mark["attempt"], **fields)
+        return mark
 
-    def command_failed(self, kind, now):
-        """The command of a mark failed or ended unknown: no event to wait for."""
-        if kind in self.pending_marks:
-            self.pending_marks.remove(kind)
-        self._log("mark_command_failed", now, kind=kind)
+    def mark_motion(self, now, note=""):
+        """Kept for the screen: a motion mark; True when it was sent."""
+        return self.send_mark("motion", now, note=note) is not None
+
+    def mark_line(self, mark_id, line, now):
+        """The inbox line the app wrote for this mark's command."""
+        mark = self.marks[mark_id - 1]
+        mark["line"] = line
+        self._log("mark_command_queued", now, mark=mark_id, line=line)
+
+    def command_outcome(self, line, event, now, result=None, recording=None):
+        """An outcome of the logger's command journal for inbox ``line`` of
+        ``recording`` (the current one when None; lines restart per recording)."""
+        recording = self.recording if recording is None else recording
+        mark = next((m for m in self.marks
+                     if m["line"] == line and m["recording"] == recording), None)
+        if mark is None or mark["state"] not in ("queued", "acked"):
+            return
+        if event == "acked" and result == "ok":
+            mark["state"], mark["acked_s"] = "acked", now
+            self._log("mark_acked", now, mark=mark["id"], line=line)
+        elif event in FAILED_OUTCOMES or event == "acked":
+            mark["state"] = "failed"
+            self._log("mark_command_failed", now, mark=mark["id"], line=line, event=event,
+                      result=result)
+
+    def _resolve_marks(self, now, why):
+        for mark in self.marks:
+            if mark["state"] in ("queued", "acked"):
+                mark["state"] = why
+                self._log("mark_unresolved", now, mark=mark["id"], kind=mark["kind"],
+                          reason=why)
+
+    def tick(self, now):
+        """Resolve a mark whose event never came: acknowledged but no 0xC1 within
+        ``mark_event_timeout_s``, or no command outcome within
+        ``mark_outcome_timeout_s``; later code-4 events are then unmatched."""
+        mark = self.unresolved_mark()
+        if mark is None:
+            return
+        if mark["state"] == "acked" and now - mark["acked_s"] > self.plan[
+                "mark_event_timeout_s"]:
+            mark["state"] = "event_lost"
+            self.quarantine_until = now + self.plan["mark_outcome_timeout_s"]
+            self._log("mark_event_lost", now, mark=mark["id"], kind=mark["kind"])
+        elif mark["state"] == "queued" and now - mark["sent_s"] > self.plan[
+                "mark_outcome_timeout_s"]:
+            mark["state"] = "no_outcome"
+            self.quarantine_until = now + self.plan["mark_outcome_timeout_s"]
+            self._log("mark_no_outcome", now, mark=mark["id"], kind=mark["kind"])
+
+    def request_cuff_end(self, now):
+        """The operator pressed "Cuff xả xong"; the app then sends MARK_EVENT 2."""
+        last = [a for a in self.attempts if a.t0_s is not None and a.cuff_end_s is None]
+        self._log("cuff_end_requested", now, key=last[-1].key if last else None)
 
     def device_event(self, code, ordinal, now):
         """An event packet (0xC1) of the stream, in the current recording and
@@ -316,14 +476,25 @@ class Visit:
             self._log("cuff_end", now, key=last.key, **where)
             return last.key
         if code == EVENT_MARK:
-            if not self.pending_marks:
+            mark = self.unresolved_mark()
+            if mark is None or (mark["recording"], mark["device_session_id"]) != (
+                    self.recording, self.device_session_id):
                 self._log("unmatched_mark", now, **where)
                 return None
-            kind = self.pending_marks.pop(0)
+            mark["state"], mark["ordinal"] = "matched", ordinal
+            kind = mark["kind"]
             if kind.startswith("phase_"):
                 self.phase_marks[kind.split("_", 1)[1]] = (self.recording,
                                                            self.device_session_id, ordinal)
-            self._log("mark_event", now, kind=kind, **where)
+            if kind == "motion":
+                attempt = self.attempt(mark["attempt"] or "")
+                if attempt is not None and not attempt.closed and attempt.t0_s is None:
+                    attempt.motion = True
+                    self._log("motion_marked", now, key=attempt.key, **where)
+                else:
+                    self._log("deviation", now, key=mark["attempt"],
+                              kind="motion_event_after_t0", **where)
+            self._log("mark_event", now, mark=mark["id"], kind=kind, **where)
             return kind
         self._log("other_event", now, code=code, **where)
         return None
@@ -340,6 +511,7 @@ class Visit:
         attempt.t0_ordinal = attempt.t0_s = attempt.phase_mark_ordinal = None
         attempt.recording = attempt.device_session_id = None
         attempt.needs_deviation_reason = False
+        attempt.motion = False
 
     def result_shown(self, now):
         attempt = self.open_attempt
@@ -350,10 +522,10 @@ class Visit:
 
     def label(self, status, now, sbp=None, dbp=None, pulse=None, note="", confirm=False,
               deviation_reason=None):
-        """The cuff result of the open attempt; closes it. Returns the safety
-        actions the app must show: ``stop_visit`` (a reading >= 180/110, or a
-        device error) and ``skip_maneuvers`` (mean of the M0 readings now
-        >= 140/90)."""
+        """The cuff result of the open attempt; closes it. A reading >= 180/110 or
+        a device error stops the visit at once (``stop_visit`` in the returned
+        actions: the app shows the safety procedure and asks for the report);
+        ``skip_maneuvers`` when the mean of the M0 readings now reaches 140/90."""
         attempt = self.open_attempt
         if attempt is None:
             self._refuse(now, "no open attempt")
@@ -389,26 +561,34 @@ class Visit:
         self.last_inflation_end_s = max(end, self.last_inflation_end_s or end)
         actions = []
         rule = self.config["safety"]
+        why = None
         if status == "valid" and (sbp >= rule["stop_sbp"] or dbp >= rule["stop_dbp"]):
-            actions.append("stop_visit")
-            self._stop_trigger = attempt.key
+            why = f"safety rule (a): reading {sbp}/{dbp} at {attempt.key}"
         if status == "device_error":
-            actions.append("stop_visit")
-        if not skipped_before and self.maneuvers_skipped():
-            actions.append("skip_maneuvers")
+            why = f"cuff device error at {attempt.key}"
         self._log("labelled", now, key=attempt.key, status=status, sbp=sbp, dbp=dbp,
                   pulse=pulse, outside_confirmed=outside, deviation_reason=deviation_reason,
-                  actions=actions, note=note)
+                  note=note)
+        if why is not None:
+            attempt.safety_stop = True
+            actions.append("stop_visit")
+            self._latch(now, why, automatic=True)
+        if not skipped_before and self.maneuvers_skipped():
+            actions.append("skip_maneuvers")
+            self._log("maneuvers_skipped", now, key=attempt.key)
         return actions
 
-    def abort(self, now, reason):
-        """Close the open attempt without a label (spec 4: never "no_result")."""
+    def abort(self, now, reason, inflated):
+        """Close the open attempt without a label (spec 4: never "no_result"),
+        stating whether the cuff inflated (it counts against the cap if so)."""
         attempt = self.open_attempt
         if attempt is None:
             self._refuse(now, "no open attempt")
         if not reason:
             self._refuse(now, "a reason is needed")
-        attempt.aborted, attempt.closed = reason, True
+        if not isinstance(inflated, bool):
+            self._refuse(now, "say whether the cuff inflated")
+        attempt.aborted, attempt.inflation, attempt.closed = reason, inflated, True
         if attempt.inflated:
             self.last_inflation_end_s = attempt.cuff_end_s or now
         self._log("attempt_aborted", now, key=attempt.key, reason=reason,
@@ -424,24 +604,35 @@ class Visit:
             attempt.safety_stop = True
         self._log("maneuver_stopped", now, phase=phase, reason=reason)
 
-    def stop_visit(self, now, reason):
-        """Stop the session (safety document section 4). The open attempt and the
-        attempt whose reading asked for the stop carry ``safety_stop``."""
-        self.stopped = reason
-        for attempt in (self.open_attempt, self.attempt(self._stop_trigger or "")):
-            if attempt is not None:
-                attempt.safety_stop = True
-        self._log("visit_stopped", now, reason=reason)
+    def _latch(self, now, reason, automatic):
+        if not self.stopped:
+            self.stopped = reason or "stopped"
+        attempt = self.open_attempt
+        if attempt is not None:
+            attempt.safety_stop = True
+        self._log("visit_stopped", now, reason=reason, automatic=automatic,
+                  open_attempt=attempt.key if attempt else None)
+
+    def stop_visit(self, now, reason=""):
+        """Stop the session at once (safety document section 4); the reason can
+        follow (``stop_reason``). The open attempt carries ``safety_stop``."""
+        self._latch(now, reason, automatic=False)
+
+    def stop_reason(self, now, reason):
+        """The operator's account of a stop, written after the stop."""
+        self._log("stop_reason", now, reason=reason)
 
     # -- reminders and outputs -----------------------------------------------
     def reminders(self, now):
         """What the app should show now: overdue cuff end, rest still needed,
-        session time."""
+        planned cuff time, session time."""
         out, times = [], self.config["reminders_s"]
         attempt = self.open_attempt
         if (attempt is not None and attempt.t0_s is not None and attempt.cuff_end_s is None
                 and now - attempt.t0_s >= times["cuff_end_after_t0"]):
             out.append(("press_cuff_end", attempt.key))
+        if attempt is not None and attempt.t0_s is None and attempt.planned_t0_s is not None:
+            out.append(("cuff_in_s", round(attempt.planned_t0_s - now)))
         rest = self.config["rest_between_inflations_s"]
         if self.last_inflation_end_s is not None and now - self.last_inflation_end_s < rest:
             out.append(("rest_s_left", round(rest - (now - self.last_inflation_end_s))))
@@ -460,14 +651,18 @@ class Visit:
             if a.phase == SCREEN or not a.inflated:
                 continue
             if a.t0_s is None:
-                out.append({"key": a.key, "why": "no_t0", "status": a.status})
+                out.append({"key": a.key, "why": "no_t0", "status": a.status,
+                            "aborted": a.aborted})
             elif a.status is None:
                 out.append({"key": a.key, "why": "no_label", "aborted": a.aborted})
         return out
 
-    def cuff_log_rows(self, led_readjusted, pilot):
+    def cuff_log_rows(self, led_readjusted=None, pilot=0):
         """Rows of ``cuff-log-v2`` (docs/data_convention.md 4.4), in attempt order:
-        every closed M0-M2 attempt with a t0 and a label. Screening stays out."""
+        every closed M0-M2 attempt with a t0 and a label. Screening stays out.
+        ``led_readjusted`` defaults to the visit's flag and is the same on every
+        row, earlier ones included."""
+        led = self.led_readjusted if led_readjusted is None else led_readjusted
         rows, keys = [], set()
         for a in self.attempts:
             if a.phase == SCREEN or a.t0_s is None or a.status is None:
@@ -489,7 +684,7 @@ class Visit:
                 "sbp_mmhg": text(a.sbp_mmhg), "dbp_mmhg": text(a.dbp_mmhg),
                 "pulse_rate_bpm": text(a.pulse_rate_bpm), "status": a.status,
                 "safety_stop": str(int(a.safety_stop)),
-                "led_readjusted": str(int(led_readjusted)), "pilot": str(int(pilot)),
+                "led_readjusted": str(int(bool(led))), "pilot": str(int(pilot)),
                 "note": a.note, "repeat_of_event_id": text(a.repeat_of),
                 "repeat_reason": text(a.repeat_reason)})
         return rows

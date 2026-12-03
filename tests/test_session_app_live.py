@@ -23,7 +23,8 @@ def test_events_come_back_in_order_with_their_ordinals(device_bytes):
     live = LiveStream()
     assert live.feed(first) == [("session", 1)]
     events = [e for e in live.feed(rest) if e[0] == "event"]
-    assert events == [("event", 1, 0), ("event", 4, 1), ("event", 2, 2)]
+    assert [e[:3] for e in events] == [("event", 1, 0), ("event", 4, 1), ("event", 2, 2)]
+    assert all(isinstance(e[3], int) for e in events)  # device time of each event
     assert device.finished
     # The demo stream is one valid packet stream: nothing dropped by the decoder.
     decoder = StreamDecoder(supported_versions=(2,))
@@ -109,3 +110,26 @@ def test_overflow_gaps_and_hidden_status_bits(device_bytes):
     live.feed(out)
     assert live.lost_overflow == {0xF1: 2} and live.lost == {0xF2: 1}
     assert live.status_seen == {"mcu_buffer_overflow": 1}
+
+
+def test_readjust_evidence_counts_samples_in_the_device_time_window():
+    from software.session_app.live import LiveStream
+
+    live = LiveStream()
+    live.fs_hz = {0xF1: 200.0, 0xF2: 200.0, 0xF3: 200.0}
+    t0 = 100_000_000
+    # 8-sample packets every 40 ms over 75 s before t0; green clipped on 10 % of
+    # samples, red and IR never; one chip state (generation 3).
+    for ch in (0xF1, 0xF2, 0xF3):
+        for k in range(75 * 25):
+            anchor = t0 - 75_000_000 + (k + 1) * 40_000
+            flags = tuple(ch == 0xF1 and i == 0 for i in range(8))
+            live.ppg_log.append((1, anchor, ch, 200.0, (True,) + flags[1:] if ch == 0xF1
+                                 and k % 10 < 8 else flags, 3))
+    out = live.readjust_evidence(t0, 1)
+    assert out["decision"] == "eligible"
+    green = out["colors"][live.monitor.colors[0xF1]]
+    assert 0.95 <= green["coverage"] <= 1.01 and green["share"] > 0.05
+    # A state change inside the window makes the decision indeterminate.
+    live.ppg_log.append((1, t0 - 1_000, 0xF2, 200.0, (False,) * 8, 4))
+    assert live.readjust_evidence(t0, 1)["decision"] == "indeterminate"

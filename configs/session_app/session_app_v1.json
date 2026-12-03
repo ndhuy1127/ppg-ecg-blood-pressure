@@ -1,0 +1,109 @@
+{
+  "version": "session-app-v1",
+  "status": "DRAFT_PARTICIPANT_VALUES_MISSING",
+  "note": "Operating values of the session app (docs/protocol/session_app_spec_v0.md; v0 values unchanged; added 2026-11-29: participant gate, checklist, plan times, paced breathing, paths). Participant mode opens only when every value of 'participant' is filled. Changing a value means a new version of this file, not an edit of a used one.",
+  "slots_per_phase": {
+    "M0": 2,
+    "M1": 1,
+    "M2": 1,
+    "source": "protocol 6.4 'So lan bom': M0 twice, M1 and M2 once each"
+  },
+  "screening_inflations_session1": 2,
+  "screening_source": "protocol 4 and 6.4: two inflations (both arms) at screening in session 1, counted for the cap and safety only",
+  "inflation_cap": {
+    "full": 6,
+    "m0_only": 4,
+    "source": "protocol 6.4: cap 6 per session (4 when only M0), plus the 2 screening inflations in session 1"
+  },
+  "max_repeats": 2,
+  "repeat_phases": [
+    "M0"
+  ],
+  "repeat_source": "SAP v1 section 2 and protocol 6.4 (decided 2026-11-27): repeats only at M0, at most 2 per session",
+  "rest_between_inflations_s": 120,
+  "rest_source": "protocol 6.2: at least 2 minutes between two inflations",
+  "safety": {
+    "stop_sbp": 180,
+    "stop_dbp": 110,
+    "skip_maneuvers_m0_mean_sbp": 140,
+    "skip_maneuvers_m0_mean_dbp": 90,
+    "source": "docs/ethics/session_safety_stopping_v0.1.md section 6 (a), (b); any reading incl. screening for (a), mean of the M0 readings for (b); safety only, never a data filter"
+  },
+  "label_ranges": {
+    "sbp_mmhg": [
+      80,
+      200
+    ],
+    "dbp_mmhg": [
+      40,
+      130
+    ],
+    "pulse_rate_bpm": [
+      40,
+      150
+    ],
+    "source": "spec 10.1 point 15: outside asks for confirmation, never refused"
+  },
+  "reminders_s": {
+    "cuff_end_after_t0": 120,
+    "t0_late_vs_plan": 30,
+    "visit_warn": 6000,
+    "visit_cap": 7200,
+    "source": "spec 10.1 point 16 and protocol 6.4 (120-minute cap)"
+  },
+  "participant": {
+    "approved_protocol_version": "",
+    "staff": [],
+    "cuff_device_model": "",
+    "spo2_adc_rge": 3,
+    "boards": [],
+    "research_firmware": "configs/hardware/research_firmware.json",
+    "source": "spec 4, 5 and 10.1 point 19: team-entered protocol version, at least two staff codes, the cuff model, the study ADC range (SPO2_CONFIG bits 6:5, a register value 0-3), the board codes, and the frozen research firmware list"
+  },
+  "checklist": {
+    "items": [
+      "Có văn bản chấp thuận đạo đức còn hiệu lực cho đúng phiên bản đề cương đang dùng.",
+      "Đã có biên bản đo dòng rò, bảng phân tích lỗi đơn của đầu chuyển điện cực và biên bản thử nhiệt trên chính bộ thiết bị này (mục 9), kết quả đạt, có chữ ký của người phụ trách phần cứng và của người có chuyên môn duyệt.",
+      "Laptop chạy bằng pin và đã rút sạc. Laptop không nối với thiết bị nào khác cắm điện lưới (màn hình ngoài, ổ cứng hay hub USB có nguồn riêng) và không cắm cáp mạng.",
+      "Bo MCU chỉ nối với laptop qua một cáp USB-C; không có nguồn nào khác cấp vào bo đế.",
+      "Máy đo huyết áp chỉ nối với người tham gia qua ống hơi và vòng bít, không có dây điện nào nối với thiết bị nghiên cứu. [Máy chạy pin trong lúc đo nếu model cho phép.]",
+      "Bo cổ tay không có cạnh sắc; giá đỡ cảm biến còn nguyên, che kín đầu nối Qwiic và đèn báo nguồn để không chạm da; tấm che cửa sổ quang còn nguyên vẹn; cáp dẹt không đứt và được cắm đúng chiều.",
+      "Cáp điện cực ECG cắm qua đầu chuyển có điện trở giới hạn dòng, đầu chuyển nằm trong hộp khóa và không thể cắm thẳng cáp vào bo; điện trở từng dây đo trước buổi đo, cả khi uốn cáp, nằm giữa ngưỡng dưới và ngưỡng trên đã ghi [ngưỡng của từng dây], và được ghi vào phiếu ghi buổi đo (mục B). Hở mạch hay chập đều không đạt.",
+      "Sau 5 phút chạy, bo cổ tay không ấm bất thường khi chạm (kiểm tra nhanh; giới hạn nhiệt độ được kiểm bằng phép thử ở mục 9).",
+      "Dòng LED của bo cảm biến không vượt trần của nghiên cứu: mã `0x7F` cho mỗi màu, tức khoảng 25,4 mA cho mỗi nhánh LED. Phần mềm trên máy tính và firmware đều từ chối mức cao hơn. Trần này chỉ có thể được hạ thấp hơn.",
+      "Điện cực Ag/AgCl còn hạn dùng, bao bì còn nguyên; mỗi buổi dùng điện cực mới.",
+      "Máy đo huyết áp đúng model đã chọn, vòng bít đúng cỡ, máy hoạt động bình thường.",
+      "Phiếu sàng lọc của buổi này cho kết quả đủ điều kiện.",
+      "Điện thoại, số cấp cứu 115 và số của đầu mối y tế có sẵn ở phòng đo."
+    ],
+    "extra": [
+      "Người tham gia đã ngồi nghỉ yên ít nhất 10 phút (protocol 6.1, bước 1).",
+      "Không uống cà phê, trà, không hút thuốc, không vận động mạnh trong 2 giờ trước buổi đo (protocol 6.1, bước 3).",
+      "Đồng hồ của máy đo đúng giờ, có múi giờ (spec 9.1)."
+    ],
+    "source": "docs/ethics/session_safety_stopping_v0.1.md section 2, copied verbatim on 2026-11-29, plus protocol 6.1 steps 1 and 3 and spec 9.1. Each item is ticked as met or as not applicable with a reason; both go to the journal with this file's version and hash."
+  },
+  "plan": {
+    "rest_before_m0_s": 600,
+    "m1_cuff_at_s": 840,
+    "m2_cuff_after_s": 90,
+    "mark_event_timeout_s": 5.0,
+    "mark_outcome_timeout_s": 10.0,
+    "source": "protocol 6.1 (rest >= 10 minutes), 6.4 (M1 cuff in the last minute of 15, M2 cuff 90 s after the starting number); marks resolved within a few seconds of their acknowledgement (spec 7)"
+  },
+  "breathing": {
+    "inhale_s": 4,
+    "exhale_s": 6,
+    "duration_s": 900,
+    "inhale_hz": 660,
+    "exhale_hz": 440,
+    "tone_s": 0.35,
+    "sample_rate_hz": 22050,
+    "remind_cuff_at_s": 840,
+    "source": "protocol 6.4 and the ethics dossier (guidance sound from the computer): inhale 4 s, exhale 6 s for 15 minutes; one pre-generated WAV played asynchronously (decided 2026-11-29)"
+  },
+  "paths": {
+    "raw_root": "data/raw",
+    "interim_root": "data/interim"
+  }
+}

@@ -66,14 +66,31 @@ def _git(*args):
         return None
 
 
-def read_tables(paths):
+def read_tables(paths, allow_empty=False):
+    """Rows of the tables. One table may be empty (an MCU session or a visit
+    without a cuff, added 2026-11-29); the tables together must not be."""
     rows = []
     for path in paths:
         with open(path, newline="", encoding="utf-8") as handle:
             rows.extend(csv.DictReader(handle))
-    if not rows:
+    if not rows and not allow_empty:
         raise ValueError("No cuff rows in the feature tables")
     return rows
+
+
+def table_runs(tables):
+    """(recording, MCU session index, hash) of each table, from the provenance.json
+    beside it; tables without one (SYNTHETIC) are left out."""
+    out = []
+    for path in tables:
+        prov_path = Path(path).with_name("provenance.json")
+        if not prov_path.is_file():
+            continue
+        prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        name = (prov.get("recording") or "").replace("\\", "/").rstrip("/").split("/")[-1]
+        out.append({"recording": name, "session_index": prov.get("session_index"),
+                    "table_sha256": sha256_file(path)})
+    return out
 
 
 def check_committed(config, config_path):
@@ -130,6 +147,12 @@ def check_feature_provenance(tables, rows_by_table):
         rows = rows_by_table[str(path)]
         row_sources = sorted({r.get("source_type") or "UNKNOWN" for r in rows})
         prov_path = Path(path).with_name("provenance.json")
+        if not rows:
+            # An empty table says nothing about its source: its provenance does.
+            if not prov_path.is_file():
+                raise ValueError(f"{path}: an empty table needs its provenance.json")
+            row_sources = [json.loads(prov_path.read_text(encoding="utf-8")).get(
+                "source_type") or "UNKNOWN"]
         if not prov_path.is_file():
             if row_sources != ["SYNTHETIC"]:
                 raise ValueError(f"Real data: no provenance.json next to {path}")
@@ -238,8 +261,10 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
     if output.exists():
         raise ValueError(f"Output {output} exists; choose a new directory")
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
-    by_table = {str(p): read_tables([p]) for p in tables}
+    by_table = {str(p): read_tables([p], allow_empty=True) for p in tables}
     rows = [r for p in tables for r in by_table[str(p)]]
+    if not rows:
+        raise ValueError("No cuff rows in the feature tables")
     sources = sorted({r.get("source_type") or "UNKNOWN" for r in rows})
     # A SYNTHETIC table next to real ones would pass the adjudication table and
     # the window check unseen (review 2026-11-27): one kind per run.
@@ -261,7 +286,9 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         # On the raw session_id, before the adjudication: a missing or repeated
         # table of one session stops the run.
         indexes = [json.loads(Path(p).read_text(encoding="utf-8")) for p in session_indexes]
-        indexed = {"n": check_session_indexes(rows, indexes),
+        indexed = {"n": check_session_indexes(rows, indexes,
+                                              {sha256_file(p) for p in tables},
+                                              table_runs(tables)),
                    "sha256": {str(p): sha256_file(p) for p in session_indexes}}
     adjudicated = None
     if adjudication is not None:
