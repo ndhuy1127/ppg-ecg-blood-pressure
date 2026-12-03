@@ -1,6 +1,38 @@
 {
   "version": "research-firmware-v1",
-  "status": "NOT_FROZEN",
-  "note": "Frozen research firmware builds allowed in participant mode (spec 5, 10.1 point 19). Empty until the firmware is frozen after the wrist ADC-range test and the sync validation; then one entry per build: env, app_version, elf_sha256, idf_version, commit, build flags.",
-  "builds": []
+  "status": "FROZEN_PENDING_SYNC_VALIDATION",
+  "note": "Frozen research firmware builds allowed in participant mode (spec 5, 10.1 point 19). Frozen 2026-12-03 after the wrist ADC-range test (bring-up report 12.9: SPO2_ADC_RGE 3, 16 384 nA, provisional for the pilot). 'builds' (read by the session app) stays empty until the ECG-PPG sync validation (sync_10min_test_plan.md, A1-A11) passes on the sync-test build of the same commit; then the research entry of 'frozen' is copied into 'builds'. The build is not bit-reproducible (ESP-IDF embeds the compile date and time), so the frozen artefact is the archived binary, identified by its ELF SHA-256, not the build command: flash only the archived files.",
+  "builds": [],
+  "frozen": [
+    {
+      "role": "research",
+      "env": "esp32s3_devkitc_all_real_fifo",
+      "commit": "d4da796",
+      "app_version": "d4da796",
+      "idf_version": "5.5.3",
+      "elf_sha256": "f206d7fa67c006b6552466b0946808acca7258a7fad3c188d79b6d63fb693932",
+      "firmware_bin_sha256": "c5a47180e553c51ac4acfbc0eae4f80c46f13aaa92a8282cbb61674d1b1b5628",
+      "bootloader_bin_sha256": "4eaba539158311da9ed6ca4848b4736360594bcf85b485307a0bbab0a25b7d5f",
+      "partitions_bin_sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+      "build_flags": "env flags only; PLATFORMIO_BUILD_FLAGS unset (BOARD_PPG_ADC_RGE 3, BOARD_PPG_LED_PW_US 411, BOARD_ECG_CAL 0 by default)",
+      "flash_offsets": {"bootloader.bin": "0x0", "partitions.bin": "0x8000", "firmware.bin": "0x10000"},
+      "archive": "runs/firmware/2026-12-03_research_d4da796/esp32s3_devkitc_all_real_fifo",
+      "checked_on_board": "2026-12-03: 0xD1 app_version d4da796, ELF SHA-256 as above, IDF 5.5.3; 0xD2 SPO2_CONFIG 0x6B (ADC range 3, LED_PW 411 us); recording runs/bringup_v1/2026-12-03_frozen_identity"
+    },
+    {
+      "role": "sync-test",
+      "env": "esp32s3_devkitc_sync_fifo",
+      "commit": "d4da796",
+      "app_version": "d4da796",
+      "idf_version": "5.5.3",
+      "elf_sha256": "8a5d9633f28fc1a9b53d2e54bde7cbbdbfdb4730458a8bdd8becace24b3fc08b",
+      "firmware_bin_sha256": "4cd971d41126a1c03e51a2906ac48c75091471f8d586f53ba8d0de916d931471",
+      "bootloader_bin_sha256": "951a33c9ee755c61b7209e02d12931801f1083001b69328af2d1a1d6fd1581ee",
+      "partitions_bin_sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820",
+      "build_flags": "as research plus BOARD_STIM=1 (env); PLATFORMIO_BUILD_FLAGS unset",
+      "flash_offsets": {"bootloader.bin": "0x0", "partitions.bin": "0x8000", "firmware.bin": "0x10000"},
+      "archive": "runs/firmware/2026-12-03_research_d4da796/esp32s3_devkitc_sync_fifo",
+      "checked_on_board": "not yet"
+    }
+  ]
 }
