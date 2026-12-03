@@ -287,6 +287,13 @@ Kết luận (trên giấy, 2026-10-22; sửa 2026-10-29 khi bỏ M3, M4):
      cho pilot; kiểm trên nhiều cổ tay ở pilot, ca không đạt vẫn tính vào mẫu số.
    - Màu xanh vẫn là màu chính. Không thêm vòng chỉnh để đẩy màu xanh lên tới trần: dừng theo bước 4;
      `outside_dc_range` của màu xanh chỉ để mô tả, không loại dữ liệu.
+   - **Chốt tạm 2026-12-03: 16 384 nA (`SPO2_ADC_RGE` = 3) cho pilot**, theo tiêu chí ghi trước ở
+     [báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.9.
+     - 16 384 nA đạt ở cả 10 cửa sổ (độ phủ 0,92–1,0). 8 192 nA chưa xác định. Phép kiểm độ ổn định
+       bằng lượt lặp C1 chưa đánh giá được.
+     - Đây là mặc định của firmware.
+     - Ở mặt lưng cổ tay, với dải này: xanh khoảng 1 % thang ở mã `0x2A` (ngoài khoảng 30–70 %), đỏ
+       khoảng 19 %, IR khoảng 32 %.
 
    **Buổi sau lệch thang (chốt 2026-10-29):** giữ nguyên mã đã khóa. Chỉ khi cửa sổ M0 đầu
    tiên có mẫu chạm trần ADC quá 5% thời gian thì mới chỉnh lại **một lần** theo quy trình

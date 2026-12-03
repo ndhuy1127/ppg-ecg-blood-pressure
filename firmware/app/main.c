@@ -489,6 +489,8 @@ static void ppg_reader_task(void *arg)
     ESP_ERROR_CHECK(max30101_esp_init(&s_ppg_bus, BOARD_PPG_I2C_HZ,
                                       xTaskGetCurrentTaskHandle()));
     max30101_v1_regs(&s_ppg_regs, BOARD_PPG_LED_PW_US);
+    s_ppg_regs.spo2_config = (uint8_t)((s_ppg_regs.spo2_config & 0x9Fu)
+                                       | ((unsigned)BOARD_PPG_ADC_RGE << 5));
 #if BOARD_PPG_EDGE_ANCHOR
     /* Only PPG_RDY may pull INT low here, so every edge is one sample (review
      * 2026-11-26); 0xD2 shows the changed Interrupt Enable 1. */
@@ -508,8 +510,8 @@ static void ppg_reader_task(void *arg)
         }
         err = max30101_start(&s_ppg_bus, &s_ppg_regs, &rev);
     }
-    ESP_LOGI(TAG, "MAX30101 REV_ID 0x%02X, LED_PW %u us, start %d", rev,
-             (unsigned)BOARD_PPG_LED_PW_US, (int)err);
+    ESP_LOGI(TAG, "MAX30101 REV_ID 0x%02X, LED_PW %u us, ADC_RGE %u, start %d", rev,
+             (unsigned)BOARD_PPG_LED_PW_US, (unsigned)BOARD_PPG_ADC_RGE, (int)err);
     if (err != MAX30101_OK) {
         ppg_give_up("start", (int)err);
     }
@@ -1035,6 +1037,36 @@ static void ecg_reader_task(void *arg)
          * sample (9.4). The written value goes into 0xD2 as usual. */
         s_ecg_regs.en_int2 = 0u;
     }
+#if BOARD_ECG_CAL == 5
+    /* Diagnostic only: normal electrode inputs with the 0.5 Hz digital
+     * high-pass on (CNFG_ECG DHPF), to see whether a large slow DC offset hides
+     * the ECG. */
+    s_ecg_regs.cnfg_ecg |= (1u << 14);
+#elif BOARD_ECG_CAL
+    /* Diagnostic only: internal calibration source (0.5 mV bipolar, 1 Hz) on
+     * both inputs, which are opened from the pins (max30001_cal_regs). The
+     * written state goes into 0xD2, so such a recording is recognisable. */
+    {
+        const max30001_regs_t base = s_ecg_regs;
+        max30001_cal_regs(&base, &s_ecg_regs);
+#if BOARD_ECG_CAL == 2 || BOARD_ECG_CAL == 3
+        /* Control: no calibration source, both inputs on VMID (CALP_SEL and
+         * CALN_SEL 01); a working channel then reads near 0 mV. */
+        s_ecg_regs.cnfg_cal &= ~(1u << 22);
+        s_ecg_regs.cnfg_emux = (s_ecg_regs.cnfg_emux & ~(0xFu << 16)) | (1u << 18) | (1u << 16);
+#endif
+#if BOARD_ECG_CAL == 3
+        /* Same control at gain 40 V/V (CNFG_ECG GAIN 01): an input-side offset
+         * doubles in codes, an ADC-side one does not. */
+        s_ecg_regs.cnfg_ecg = (s_ecg_regs.cnfg_ecg & ~(3u << 16)) | (1u << 16);
+#endif
+#if BOARD_ECG_CAL == 4
+        /* Calibration source with the 0.5 Hz digital high-pass on (CNFG_ECG
+         * DHPF): the 1 Hz square shows if the chain is linear but offset. */
+        s_ecg_regs.cnfg_ecg |= (1u << 14);
+#endif
+    }
+#endif
 #if BOARD_ECG_SAMP_BENCH
     /* SAMP bench mode (decided 2026-11-23, sync test plan 11.8): INTB and INT2B
      * are shorted on the chip side (bring-up report 9.6, 9.8), so INTB is off and

@@ -162,6 +162,21 @@
 #if BOARD_PPG_LED_PW_US != 411 && BOARD_PPG_LED_PW_US != 215
 #error "BOARD_PPG_LED_PW_US must be 411 or 215"
 #endif
+/* SPO2_ADC_RGE (SPO2_CONFIG bits 6:5, p. 19): 3 = 16 384 nA, 2 = 8 192 nA,
+ * 1 = 4 096 nA, 0 = 2 048 nA. One constant for the whole study (protocol 6.1,
+ * "Dải ADC"), passed at build time for the wrist test of the three ranges; the
+ * value read back is in 0xD2. */
+/* Diagnostic only, never for a recording that counts: the MAX30001 internal
+ * calibration source on both ECG inputs, opened from the pins. */
+#ifndef BOARD_ECG_CAL
+#define BOARD_ECG_CAL 0
+#endif
+#ifndef BOARD_PPG_ADC_RGE
+#define BOARD_PPG_ADC_RGE 3
+#endif
+#if BOARD_PPG_ADC_RGE < 0 || BOARD_PPG_ADC_RGE > 3
+#error "BOARD_PPG_ADC_RGE must be 0, 1, 2 or 3"
+#endif
 #define BOARD_PPG_SDA_GPIO 8
 #define BOARD_PPG_SCL_GPIO 9
 #define BOARD_PPG_INT_GPIO 18
