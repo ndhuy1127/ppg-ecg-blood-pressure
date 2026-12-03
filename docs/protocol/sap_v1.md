@@ -43,6 +43,9 @@
 >   trí trong lịch đo và quy tắc đo lại; xét duyệt mã phiên và khoảng 7–28 ngày trước khi xem kết
 >   quả. Mục 3 thêm endpoint phụ 12–14. Mục 13 thêm điểm 15–17. Code cài cùng ngày (mục 13,
 >   "Còn lại").
+> - **Sửa 2026-12-03 (chốt, báo thầy):** mục 13 thêm điểm 18 (C2: không thêm lần bơm cuff, σ_rep từ
+>   cặp M0) và điểm 19 (M6: phương án (b), kèm rủi ro P(kết luận chính) thấp khi không có M6), cùng
+>   một việc còn lại trước pilot.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -760,6 +763,50 @@ tương ứng):
     sau thay phiên 2 trượt (bỏ, vì chọn người theo kết quả).
 17. Endpoint phụ 12–14 (mục 3).
 
+Đã chốt 2026-12-03 (báo thầy):
+
+18. **C2: không thêm lần bơm cuff.** Giữ lịch M0 × 2, M1 × 1, M2 × 1. Mỗi vị trí lấy nhãn hợp lệ
+    đầu tiên, chỉ đo lại ở M0 (điểm 15).
+    - Phương án đã cân nhắc:
+      - đo hai lần ở M1, M2 rồi lấy trung bình;
+      - thêm một lần cuff ở mỗi pha;
+      - lặp lại chu kỳ nghiệm pháp.
+    - Lý do không chọn: trong trường hợp tốt nhất của mô phỏng (lấy trung bình, không trôi), đo lặp chỉ
+      tăng P(kết luận chính) 0–0,11, phần lớn ≤ 0,07 (kết quả 11.4, điểm 13). Thêm lần bơm làm buổi đo
+      nặng hơn và có thể đổi thời điểm hay tỷ trọng các pha.
+    - σ_rep cho δ (mục 8) lấy từ các cặp M0 của pilot: mỗi phiên đủ cặp cho một hiệu giữa nhãn hợp lệ
+      đầu tiên ở hai vị trí M0. σ_rep = SD(M0₂ − M0₁)/√2, tính riêng SBP và DBP.
+    - Báo kèm δ: số người, số cặp đủ và số cặp thiếu. Giữ sàn, trần và cách làm tròn của mục 8.
+    - Cách xử lý khi có ít hơn hai cặp đủ (không tính được SD) phải ghi trước pilot (mục "Còn lại"
+      dưới đây).
+    - Máy cuff theo điểm 14: có validation, đủ cỡ vòng bít, độ lặp lại tốt.
+    - Không đổi số lần bơm theo kế hoạch hay lịch của ứng dụng buổi đo.
+19. **M6: phương án (b) cho kế hoạch nộp lần đầu, nghiệm pháp M0–M2**
+    ([đề xuất Tuần 7](../meetings/week_07_de_xuat_sua_protocol_va_ho_so.md) mục 2.5).
+    - Phương án (a), đưa M6 vào hồ sơ đầu và endpoint chính, có lợi về dải ΔBP. Nhưng tới ngày chốt
+      chưa đạt tiêu chí nào:
+      - chưa có thiết bị đo lực có phản hồi và biên bản thử trên bàn;
+      - chưa có quy trình (lực, dung sai, thời lượng, tư thế, thời điểm cuff, hồi phục, tiêu chí
+        dừng);
+      - chưa kiểm K2, K3, K6 trên thành viên nhóm;
+      - chưa có duyệt an toàn.
+    - Khi hồ sơ sẵn sàng nộp, đối chiếu lại các tiêu chí của mục 2.5 và ghi ngày cùng bằng chứng.
+      Chỉ xét lại (a) nếu đạt đủ. Không lùi ngày nộp để chờ M6.
+    - Gói sửa đổi M6 chuẩn bị song song: thiết bị đo lực và biên bản thử trên bàn; cách xác định lực
+      tối đa và rủi ro; tư thế, mức lực và dung sai, thời lượng, nhịp thở, thời điểm cuff, hồi phục,
+      tiêu chí loại và dừng; kiểm K2, K3, K6 khi được phép; duyệt an toàn; các biểu mẫu ở mục 13 của
+      [README hồ sơ đạo đức](../ethics/README.md).
+    - Chỉ xem xét nộp sửa đổi M6 khi P2 ở pilot **< 10 mmHg**. P2 là trung vị qua người của SBP ở M2
+      trừ trung bình M0 cùng buổi (điểm 5). Không tăng cường độ hay thời lượng M1, M2 để đạt P2.
+    - Chỉ dùng M6 sau khi được duyệt. Muốn M6 vào endpoint chính thì phải khóa trước pilot có M6:
+      tỷ trọng các pha trong MAE, cách áp δ, P2, R3, và tiêu chí đạt (giữ lực, cuff trong plateau, tín
+      hiệu, hồi phục, gánh nặng). Pilot M6 phải đạt; áp điểm 12. Duyệt sau khi đã bắt đầu thu chính
+      thì M6 chỉ vào phân tích phụ, endpoint chính và δ dùng M0–M2. Mỗi buổi ghi phiên bản protocol.
+    - **Rủi ro đã biết, báo thầy:** không có M6, mô phỏng v3 (32 × 2, M2 vừa, nhiễu cuff tham chiếu,
+      PAT có lợi "strong") cho P(kết luận chính) 0,19 với SBP và 0,10 với DBP, dưới mức báo động 0,50
+      của R2 (kết quả 11.2). Đây là ước lượng theo kịch bản. Với M0–M2, khả năng cao là không vượt
+      được zero-change. Chọn (b) là chấp nhận rủi ro này để hồ sơ không trễ.
+
 Còn lại trước khi khóa (cập nhật 2026-11-12):
 
 - ngưỡng SQI v1, khóa trên bản ghi G2;
@@ -770,6 +817,8 @@ Còn lại trước khi khóa (cập nhật 2026-11-12):
 - sau pilot, trước thu chính: δ (có trần, mục 8), số người, theo quy tắc ở mục 8
   và 9;
 - nếu M6 có trong hồ sơ: tỷ trọng các pha trong MAE, trước pilot (mục 13 điểm 12);
+- thêm 2026-12-03: cách tính δ khi pilot có ít hơn hai cặp M0 đủ (không tính được σ_rep), trước pilot
+  (mục 13 điểm 18);
 - thêm 2026-11-15: code Bland–Altman cho đo lặp (mục 11) có test đáp án biết trước, trước lần
   chạy xác nhận;
 - thêm 2026-11-15: kiểm mã LED khóa giống nhau giữa các phiên của cùng một người; hiện mỗi bản
