@@ -24,7 +24,15 @@ the window flag); an ambiguous first or later drain gives "not evaluable"; a
 missing D0 pulse, a missing last pulse, a stray D0 pulse near the run and a D0
 residual over 20 us refuse the clock mapping; a drain missing in one slot is
 missing evidence, not a device fault; a rejected ECG event keeps its own
-frames. SYNTHETIC only: verifies code.
+frames; a new PPG chain (bit 5) continues the count after an LED-off interval,
+is not evaluable without one, and a new chain counted one frame off is a
+mismatch; A11 refits each block (ECG and PPG read delays of opposite sign, no
+load effect, a missing boundary, fits on block anchors only); a restart
+needs darkness after the last drain of the chain before; a chain without a
+reliable drain is not dropped; a stimulus in a restart gap gets no PPG frames;
+intervals are cut at the A6 blocks; the frame end is the light-on edge plus
+LED_PW, so a late light-off edge neither makes a drain ambiguous nor hides
+one (2026-12-05). SYNTHETIC only: verifies code.
 """
 
 import numpy as np
@@ -75,9 +83,13 @@ def edges(rises, falls, initial):
     return t[order], v[order]
 
 
-def capture(spec, centres=None, stim_us=None, old_boot=True):
+def capture(spec, centres=None, stim_us=None, old_boot=True, stretch_us=0.0,
+            glitch_every=None):
     """Capture dict as ``la_sync.parse_vcd`` returns. ``stim_us``: physical D0
-    rise times (MCU clock); default every event plus ``D_US``."""
+    rise times (MCU clock); default every event plus ``D_US``. ``stretch_us``
+    delays every light-off edge (a slow phototransistor). ``glitch_every``: a
+    1 us light pulse 1 us after the light-off edge of every n-th pulse (noise on
+    the slow rising edge, seen 2026-12-06)."""
     if stim_us is None:
         stim_us = np.array(spec.stim_s) * 1e6 + spec.start_us + D_US
     old_d0 = np.arange(LA_ORIGIN_US + 100_000, spec.start_us - 300_000, 1_000_123.0)
@@ -89,7 +101,11 @@ def capture(spec, centres=None, stim_us=None, old_boot=True):
     old = np.arange(LA_ORIGIN_US + 50_000, spec.start_us - 300_000, 5004.0)
     old = (old if old_boot else old[:0])[:, None] + spacing * np.arange(3)[None, :]
     phys = np.concatenate([old, centres]).ravel() + D_US
-    d1 = edges(to_la(phys - HALF_PW), to_la(phys + HALF_PW), 1)
+    on, off = phys - HALF_PW, phys + HALF_PW + stretch_us
+    if glitch_every is not None:
+        tail = off[::glitch_every]
+        on, off = np.r_[on, tail + 1.0], np.r_[off, tail + 2.0]
+    d1 = edges(to_la(on), to_la(off), 1)
     return {"channels": {"D0": d0, "D1": d1}, "end_us": float(to_la(phys[-1] + 10_000))}
 
 
@@ -191,13 +207,14 @@ def test_one_frame_slip_for_one_second_is_caught_per_drain(tmp_path):
     assert result["jump_flags"] == []                    # the window flag misses it
 
 
-def _ambiguous(recording, spec, which):
-    """Move the drain number ``which`` 100 us after the end of its last frame."""
+def _ambiguous(recording, spec, which, after_us=100):
+    """Move the drain number ``which`` ``after_us`` after the end of its last
+    frame (light-on edge plus 411 us)."""
     drains = sorted(ppg_drain_packets(recording).items(),
                     key=lambda kv: kv[1][0]["sample_index_ext"])
     anchor, group = drains[which]
     n = group[0]["sample_index_ext"] + group[0]["sample_count"]
-    target = int(round(ppg_frames(spec)[n - 1, 2] + HALF_PW + 100))
+    target = int(round(ppg_frames(spec)[n - 1, 2] + HALF_PW + after_us))
     for p in group:
         p["t_anchor_us"] = target
 
@@ -327,3 +344,327 @@ def test_pulses_cut_by_the_capture_are_dropped():
     assert start.tolist() == [20.0] and end.tolist() == [30.0]
     start, end = ls.pulses(t, np.array([0, 1, 0, 1]), active=1)
     assert start.tolist() == [10.0] and end.tolist() == [20.0]
+
+
+# ---------------------------------------------------------------- new PPG chain
+
+def reconfigure(recording, at_us, gap_drains=3, unreliable=False):
+    """A MAX30101 reconfiguration in the recording: the PPG drains from the first
+    one after ``at_us`` on lose ``gap_drains`` drains (no sample while the LEDs
+    are off), the rest start chain 1 (status bit 5 on its first packets, index
+    continuing with a jump). Returns (k1, k2): the first missing and the first
+    new-chain sample index."""
+    drains = sorted({(p["sample_index_ext"], p["sample_count"], p["t_anchor_us"])
+                     for p in recording["packets"] if p["channel_id"] in ls.PPG_SLOTS})
+    i = next(n for n, d in enumerate(drains) if d[2] > at_us)
+    k1, k2 = drains[i][0], drains[i + gap_drains][0]
+    kept = []
+    for p in recording["packets"]:
+        if p["channel_id"] in ls.PPG_SLOTS and p["sample_index_ext"] >= k1:
+            if p["sample_index_ext"] < k2:
+                continue
+            p["chain_id"] = 1
+            if unreliable:
+                p["disposition"] = "accepted_anchor_unreliable"
+            if p["sample_index_ext"] == k2:
+                p["status"] |= 1 << 5
+        kept.append(p)
+    recording["packets"] = kept
+    for key, (chain, index, value) in list(recording["samples"].items()):
+        if key[2] in ls.PPG_SLOTS:
+            chain, index, value = map(np.asarray, (chain, index, value))
+            keep = (index < k1) | (index >= k2)
+            chain = np.where(index >= k2, 1, chain)[keep]
+            recording["samples"][key] = (chain, index[keep], value[keep])
+    return k1, k2
+
+
+@pytest.fixture
+def chained(tmp_path):
+    spec, recording, _ = build(tmp_path)
+    k1, k2 = reconfigure(recording, spec.start_us + 70e6)
+    return spec, recording, k1, k2
+
+
+def test_new_chain_after_an_led_off_interval_continues_the_count(chained):
+    spec, recording, k1, k2 = chained
+    centres = np.delete(ppg_frames(spec), np.s_[k1:k2], axis=0)  # LEDs off 120 ms
+    result = analyse(recording, spec, centres=centres)
+    fm = result["frame_mapping"]
+    assert result["status"] == "evaluable", result["reasons"]
+    assert [c["chain"] for c in fm["chains"]] == [0, 1]
+    assert fm["chains"][1]["base_index"] == k2 and fm["chains"][1]["mismatch"] == 0
+    assert fm["passed"] is True and fm["mismatch"] == fm["ambiguous"] == 0
+    l_ecg, l_ppg = expected(spec)
+    assert abs(result["l_ppg_us"]["0xF1"]["mean_us"] - l_ppg) < 10
+    assert abs(result["offset"]["mean_us"] - (l_ecg - l_ppg)) < 10
+    chains = [r["ppg_chain"] for r in result["events"]]
+    assert {0, 1} <= set(chains) and chains.count(None) <= 1  # one may fall in the gap
+
+
+def test_new_chain_without_led_off_is_not_evaluable(chained):
+    spec, recording, _, _ = chained
+    result = analyse(recording, spec)  # light never stops: no evidence of a reconfiguration
+    assert result["status"] == "not_evaluable"
+    assert any("chain 1" in r and "LED-off" in r for r in result["reasons"])
+    assert result["frame_mapping"]["passed"] is None
+
+
+def test_new_chain_counted_one_frame_off_is_a_mismatch(chained):
+    spec, recording, k1, k2 = chained
+    # The light restarts one frame before the first sample of the new chain: the
+    # chain's count is one off (the LED-off interval is still 115 ms).
+    centres = np.delete(ppg_frames(spec), np.s_[k1:k2 - 1], axis=0)
+    result = analyse(recording, spec, centres=centres)
+    fm = result["frame_mapping"]
+    assert fm["chains"][0]["mismatch"] == 0
+    assert fm["chains"][1]["first_drain"]["verdict"] == "mismatch"
+    assert fm["passed"] is False
+
+
+def test_restart_darkness_must_follow_the_last_drain(chained):
+    spec, recording, k1, k2 = chained
+    # Dark for about 60 ms, but light again 12 ms after the last drain of chain 0.
+    centres = np.delete(ppg_frames(spec), np.s_[k1 - 10:k1 + 2], axis=0)
+    result = analyse(recording, spec, centres=centres)
+    assert any("chain 1" in r and "LED-off" in r for r in result["reasons"])
+    assert result["frame_mapping"]["passed"] is None
+
+
+def test_chain_without_a_reliable_drain_is_not_dropped(tmp_path):
+    spec, recording, _ = build(tmp_path)
+    k1, k2 = reconfigure(recording, spec.start_us + 70e6, unreliable=True)
+    centres = np.delete(ppg_frames(spec), np.s_[k1:k2], axis=0)
+    result = analyse(recording, spec, centres=centres)
+    assert any("chain 1" in r and "reliable anchor" in r for r in result["reasons"])
+    assert result["status"] == "not_evaluable"
+    assert result["frame_mapping"]["passed"] is None
+
+
+def test_stimulus_in_a_restart_gap_gets_no_ppg(tmp_path):
+    spec, recording, _ = build(tmp_path)
+    k1, k2 = reconfigure(recording, spec.start_us + 70e6, gap_drains=40)  # 1.6 s off
+    centres = np.delete(ppg_frames(spec), np.s_[k1:k2], axis=0)
+    result = analyse(recording, spec, centres=centres)
+    assert result["status"] == "evaluable", result["reasons"]
+    gap = [r for r in result["events"] if r["ppg_chain"] is None]
+    assert gap and all(r["offset_us"] is None and r["n_frames"] == 0 for r in gap)
+    l_ecg, l_ppg = expected(spec)
+    assert abs(result["offset"]["mean_us"] - (l_ecg - l_ppg)) < 10
+
+
+def test_intervals_are_cut_at_a6_blocks(base, monkeypatch):
+    spec, recording, _ = base
+    monkeypatch.setattr(sa, "A6_BLOCK_S", 30.0)
+    rows = analyse(recording, spec)["events"][1:-1]
+    short = [r for r in rows if r["n_frames"] < 190]  # about 200 frames per event
+    assert 3 <= len(short) <= 5                       # boundaries at 30, 60, 90, 120 s
+
+
+# ---------------------------------------------------------------- A11
+
+A11_BLOCK_S = 30.0  # 13 boundaries, same rules, shorter blocks (test speed)
+
+
+@pytest.fixture
+def short_blocks(monkeypatch):
+    monkeypatch.setitem(sa.A11, "block_s", A11_BLOCK_S)
+
+
+def build_a11(tmp_path, step_us, channel, drop_boundary=False):
+    marks = [3.0 + A11_BLOCK_S * k for k in range(13)]
+    if drop_boundary:
+        marks.pop(5)
+    steps = []
+    for k in range(1, 12, 2):  # anchors later by step_us in every high block
+        steps += [(3.0 + A11_BLOCK_S * k, step_us), (3.0 + A11_BLOCK_S * (k + 1), -step_us)]
+    end = 3.0 + A11_BLOCK_S * 12 + 4
+    extra = {"duration_s": end + 2, "events": tuple((2, t) for t in marks),
+             f"{channel}_anchor_steps": tuple(steps)}
+    spec = SessionSpec(stim_s=stim_times(end, start_s=1.5), **{**SPEC, **extra})
+    directory, _ = make_recording(tmp_path, spec, "a11")
+    return spec, si.load_recording(directory)
+
+
+@pytest.fixture
+def block_fits(monkeypatch):
+    """Records (lo, hi, channel, anchors) of every time-axis fit made for A11."""
+    calls, inside = [], []
+    original_axis, original_fit = ls._block_axis, si.fit_timebase
+
+    def axis(pool, lo, hi, *args):
+        inside.append((lo, hi))
+        try:
+            return original_axis(pool, lo, hi, *args)
+        finally:
+            inside.pop()
+
+    def fit(packets, *args, **kw):
+        if inside:
+            calls.append((*inside[-1], {p["channel_id"] for p in packets},
+                          [p["t_anchor_us"] for p in packets]))
+        return original_fit(packets, *args, **kw)
+
+    monkeypatch.setattr(ls, "_block_axis", axis)
+    monkeypatch.setattr(si, "fit_timebase", fit)
+    return calls
+
+
+def _a11_gate_ok(result):
+    gates = result["verdict"]["gates"]
+    base = (result["status"] == "evaluable"
+            and all(gates[g] is True for g in ("frame_mapping", "a3", "a9")))
+    return gates["a11"] is (result["a11"]["passed"] if base else None)
+
+
+@pytest.mark.parametrize("channel, step_us, sign, passed",
+                         [("ecg", 400.0, 1.0, False), ("ppg", 100.0, -1.0, True)])
+def test_a11_refits_each_block(tmp_path, short_blocks, block_fits, channel, step_us, sign,
+                               passed):
+    # A later ECG read moves the ECG samples later in a session of its own (offset
+    # up); a later PPG read moves the PPG samples later (offset down).
+    spec, recording = build_a11(tmp_path, step_us, channel)
+    result = analyse(recording, spec)
+    a11 = result["a11"]
+    assert a11["status"] == "evaluated", a11
+    assert len(a11["blocks"]) == 12 and len(a11["pair_diffs_us"]) == 6
+    assert a11["diff_us"] == pytest.approx(sign * step_us, abs=30)
+    assert a11["passed"] is passed
+    assert a11["residual_corrected"]["diff_us"] is not None
+    assert _a11_gate_ok(result)
+    # Every block has its own ECG and PPG fits, on anchors of that block only
+    # (a whole-run axis gives nearly the same PPG answer, so check the inputs).
+    blocks = {(lo, hi) for lo, hi, _, _ in block_fits}
+    assert len(blocks) == 12
+    for lo, hi, channels, anchors in block_fits:
+        assert anchors and lo <= min(anchors) and max(anchors) < hi
+    for block in blocks:
+        kinds = [ch for lo, hi, ch, _ in block_fits if (lo, hi) == block]
+        assert {"0xE1"} in kinds and any(ch <= set(ls.PPG_SLOTS) for ch in kinds)
+
+
+def test_a11_without_a_load_effect(tmp_path, short_blocks):
+    spec, recording = build_a11(tmp_path, 0.0, "ecg")
+    result = analyse(recording, spec)
+    assert result["a11"]["status"] == "evaluated"
+    assert abs(result["a11"]["diff_us"]) < 20
+    assert result["verdict"]["gates"]["a11"] is True and _a11_gate_ok(result)
+
+
+def test_a11_with_a_missing_boundary_is_not_evaluable(tmp_path, short_blocks):
+    spec, recording = build_a11(tmp_path, 100.0, "ecg", drop_boundary=True)
+    result = analyse(recording, spec)
+    assert result["a11"]["status"] == "not_evaluable"
+    assert result["verdict"]["gates"]["a11"] is None
+
+
+# ------------------------------------------------- slow light-off edge (2026-12-05)
+
+def test_frame_end_is_the_light_on_edge_plus_led_pw(tmp_path):
+    """A drain 350 us after the end of its frame, with light-off edges 200 us
+    late: the light-off edge is only 150 us from the anchor, but the frame end
+    (light-on edge + LED_PW) is 350 us away, so the drain matches; the
+    light-off margin is still reported."""
+    spec, recording, _ = build(tmp_path)
+    _ambiguous(recording, spec, 600, after_us=350)
+    result = ls.analyze(recording, capture(spec, stretch_us=200.0), stabilization_s=5.0)
+    fm = result["frame_mapping"]
+    assert result["led_pw_us"] == 411
+    assert fm["ambiguous"] == fm["mismatch"] == 0 and fm["passed"] is True
+    d1 = result["d1"]
+    assert d1["anchor_minus_last_frame_end_us"]["min_us"] == pytest.approx(350, abs=2)
+    assert d1["anchor_minus_last_light_off_us"]["min_us"] == pytest.approx(150, abs=2)
+    assert d1["width_us"]["0xF3"]["mean_us"] == pytest.approx(611, abs=1)
+
+
+def test_late_light_off_does_not_hide_an_ambiguous_drain(tmp_path):
+    """100 us after the frame end stays ambiguous however late the light-off
+    edge is."""
+    spec, recording, _ = build(tmp_path)
+    _ambiguous(recording, spec, 600)
+    result = ls.analyze(recording, capture(spec, stretch_us=400.0), stabilization_s=5.0)
+    fm = result["frame_mapping"]
+    assert fm["ambiguous"] == 1 and fm["passed"] is None
+    assert result["status"] == "not_evaluable"
+
+
+# ------------------------------------------------------ D1 glitch filter (2026-12-06)
+
+def test_deglitch_closes_short_gaps_then_drops_short_pulses():
+    start = np.array([0.0, 412.0, 1000.0, 5000.0])
+    end = np.array([411.0, 413.0, 1411.0, 5001.0])
+    s, e, counts = ls.deglitch(start, end, 20.0)
+    # 1 us gap after the first pulse: merged into 0-413; the isolated 1 us
+    # pulse at 5000 is dropped.
+    assert s.tolist() == [0.0, 1000.0] and e.tolist() == [413.0, 1411.0]
+    assert counts == {"gaps_closed": 1, "pulses_dropped": 1, "chatter_at": []}
+    s, e, counts = ls.deglitch(start[:0], end[:0], 20.0)
+    assert len(s) == 0 and counts == {"gaps_closed": 0, "pulses_dropped": 0,
+                                      "chatter_at": []}
+
+
+def test_deglitch_edge_cases():
+    # Two consecutive short gaps merge into one pulse; a gap or a pulse of
+    # exactly 20 us is kept.
+    s, e, c = ls.deglitch([0.0, 205.0, 410.0, 431.0, 2000.0],
+                          [200.0, 400.0, 411.0, 451.0, 2020.0], 20.0)
+    assert s.tolist() == [0.0, 431.0, 2000.0] and e.tolist() == [411.0, 451.0, 2020.0]
+    assert c == {"gaps_closed": 2, "pulses_dropped": 0, "chatter_at": []}
+    # Chatter: two 9 us pulses 2 us apart make a 20 us pulse with no solid part;
+    # it is dropped and listed.
+    s, e, c = ls.deglitch([0.0, 11.0, 1000.0], [9.0, 20.0, 1411.0], 20.0)
+    assert s.tolist() == [1000.0] and c["chatter_at"] == [0.0]
+    assert c["pulses_dropped"] == 1
+
+
+def _with_chatter(spec, t0_la):
+    cap = capture(spec)
+    t, v = cap["channels"]["D1"]
+    t = np.r_[t, t0_la + np.array([0.0, 9.0, 11.0, 20.0])]
+    v = np.r_[v, [0, 1, 0, 1]]
+    order = np.argsort(t, kind="stable")
+    cap["channels"]["D1"] = (t[order], v[order])
+    return cap
+
+
+def test_chatter_among_the_frames_is_not_evaluable(base):
+    spec, recording, _ = base
+    # 1200 us after the IR centre of frame 2000: dark, before the next frame.
+    t0 = float(to_la(ppg_frames(spec)[2000, 2] + D_US + 1200.0))
+    result = ls.analyze(recording, _with_chatter(spec, t0), stabilization_s=5.0)
+    g = result["d1"]["glitches"]
+    assert len(g["chatter_us"]) == 1 and g["chatter_near_frames"] == 1
+    assert result["status"] == "not_evaluable"
+    assert any("chatter" in r for r in result["reasons"])
+
+
+def test_chatter_long_before_the_first_frame_is_only_reported(base, clean):
+    """Chatter more than 20 ms before the first frame (an unpowered board,
+    2026-12-06) is dropped and listed; the run stays evaluable."""
+    spec, recording, _ = base
+    result = ls.analyze(recording, _with_chatter(spec, 1000.0), stabilization_s=5.0)
+    g = result["d1"]["glitches"]
+    assert len(g["chatter_us"]) == 1 and g["chatter_near_frames"] == 0
+    assert result["status"] == "evaluable"
+    assert result["frame_mapping"] == clean["frame_mapping"]
+
+
+def test_glitches_on_the_light_off_edge_are_filtered(tmp_path, base, clean):
+    """A 1 us pulse after every 500th light-off edge: filtered, the run is as
+    clean as without glitches and the count is reported."""
+    spec, recording, _ = base
+    result = ls.analyze(recording, capture(spec, glitch_every=500), stabilization_s=5.0)
+    assert result["status"] == "evaluable"
+    assert result["frame_mapping"] == clean["frame_mapping"]
+    g = result["d1"]["glitches"]
+    assert g["gaps_closed"] > 0 and g["raw_pulses"] == result["d1"]["pulses"] + g["gaps_closed"]
+
+
+def test_without_the_filter_glitches_break_the_frames(base, monkeypatch):
+    """Discriminates the filter: with ``glitch_us`` 0 the same capture has frames
+    without 3 pulses and is not evaluable."""
+    spec, recording, _ = base
+    monkeypatch.setitem(ls.LIMITS, "glitch_us", 0.0)
+    result = ls.analyze(recording, capture(spec, glitch_every=500), stabilization_s=5.0)
+    assert result["status"] == "not_evaluable"
+    assert any("without 3 pulses" in r for r in result["reasons"])

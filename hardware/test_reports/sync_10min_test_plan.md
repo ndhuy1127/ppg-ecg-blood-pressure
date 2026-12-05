@@ -916,8 +916,8 @@ Không đạt thì chưa làm loạt. Không dùng cách ghi ngắt quãng.
        `T_ANCHOR_US`. Ba gói này tính là một lần rút.
      - Tại `T_ANCHOR_US` đó, số khung quang D1 đã hoàn tất kể từ khung đầu tiên phải xác định
        **duy nhất** là N.
-     - Biên bất định khóa trước: khung có cạnh cuối của xung cuối cách `T_ANCHOR_US` dưới 300 µs
-       là khung mơ hồ. Nếu cả N và N ± 1 đều phù hợp thì lượt "không đánh giá được".
+     - Biên bất định khóa trước: khung có cuối khung (điểm 3 của quy tắc cài đặt: cạnh LED bật
+       của xung cuối cộng `LED_PW`) cách `T_ANCHOR_US` dưới 300 µs là khung mơ hồ. Nếu cả N và N ± 1 đều phù hợp thì lượt "không đánh giá được".
    - Khi lần rút đầu khớp, khung quang q ứng với mẫu k = q. **Không chọn ánh xạ theo offset đẹp
      nhất.**
    - **Áp phép đếm tích lũy cho mọi lần rút tiếp theo**, cùng biên bất định: số khung quang hoàn
@@ -934,9 +934,20 @@ Không đạt thì chưa làm loạt. Không dùng cách ghi ngắt quãng.
      - A5 **có thể phát hiện** trường hợp các lượt đã đo có ánh xạ khác nhau. Một lỗi hiếm có thể
        không xuất hiện trong 10 lượt: lỗi ở 1 % lần khởi động thì xác suất 10 lượt không gặp là
        khoảng 90 %. Vì vậy phép kiểm lần rút đầu là bắt buộc ở mọi lượt.
-     - Mỗi ngày xen kẽ khởi động nguội và khởi động ấm, thứ tự cố định: nguội, ấm, nguội, ấm,
-       nguội. Nguội là rút USB ít nhất 5 phút; ấm là lệnh reset qua USB. Ghi kiểu khởi động, thời
-       điểm mở cổng USB và `T_ANCHOR_US` của gói đầu.
+     - Mỗi ngày xen kẽ hai kiểu khởi động, thứ tự cố định: dài, ngắn, dài, ngắn, dài. Cả hai đều
+       rút USB rồi cắm lại (sửa 2026-12-05): **dài** là rút ít nhất 5 phút, **ngắn** là rút khoảng
+       10 s. Ghi kiểu khởi động, thời điểm mở cổng USB và `T_ANCHOR_US` của gói đầu.
+     - Bỏ khởi động bằng lệnh reset qua USB (sửa 2026-12-05). Lý do: buổi đo thật luôn bắt đầu
+       bằng cắm USB; reset qua USB chỉ khởi động lại ESP32, MAX30101 vẫn chạy, D1 chỉ tối 7–8 ms
+       (đo 2026-12-05), không qua quy tắc khung đầu ≥ 20 ms, và khoảng đó không phân biệt được
+       với một khung bị sót (khoảng tối thường giữa hai khung khoảng 2,4 ms, sót một khung thành
+       khoảng 7,4 ms). Giới hạn: không kiểm trường hợp chỉ ESP32 khởi động lại khi cảm biến còn
+       điện.
+     - Lượt ngắn đầu tiên phải cho thấy MAX30101 mất điện thật: D1 tối ≥ 20 ms trước khung đầu và
+       lần rút đầu khớp. Không thấy thì bỏ kiểu ngắn, chỉ dùng kiểu dài.
+     - Logger chạy trước rồi mới cắm bo, với `--wait-port-s` (chốt 2026-12-05): mở cổng ngay khi
+       COM4 hiện ra. Lần chạy logger bằng tay 1–2 s sau khi cổng hiện ra đã mất 10–13 gói ở khoảng
+       0,7 s thời gian thiết bị; A1 vẫn tính trên cả lượt.
      - Một lệch cố định giống nhau ở mọi lần khởi động chỉ triệt tiêu trong ΔPAT tuyến tính khi nó
        ổn định giữa các phiên. Với Δ(1/PAT²), xem giới hạn ở mục 11.6.
 4. **L_PPG.**
@@ -1021,12 +1032,30 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
 2. **Khung quang.**
    - Xung D1 cách xung trước lớn hơn 1,5·Δ thì mở khung mới. Mỗi khung phải đủ 3 xung; kiểm
      liên tục tới lần rút cần dùng cuối cùng. Xung bị cắt ở đầu hoặc cuối bản ghi bị bỏ.
+   - **Lọc xung nhiễu D1** (chốt 2026-12-06), làm trước mọi bước dùng D1: khoảng tối ngắn hơn
+     20 µs giữa hai xung sáng thì nối lại thành một xung (từ cạnh bật đầu tới cạnh tắt cuối),
+     sau đó bỏ xung sáng ngắn hơn 20 µs. Số khoảng đã nối và số xung đã bỏ ghi vào kết quả.
+     Lý do: lối ra 3DU với R_L 47 kΩ lên chậm qua ngưỡng logic, nhiễu làm nó cắt ngưỡng hai lần
+     và thêm một xung sáng khoảng 1 µs ngay sau cạnh tắt IR (đo 2026-12-06: 1 khung trong 1998,
+     khoảng 1 lần mỗi 10 s, đủ làm mọi lượt 10 phút "không đánh giá được"). Xung LED thật dài ít
+     nhất 69 µs (`LED_PW` mã 0) và cách nhau ít nhất 358 µs tối, nên ngưỡng 20 µs không chạm tới
+     xung thật.
+     Xung sau khi nối mà chỉ gồm các mảnh dưới 20 µs (rung) cũng bị bỏ và được liệt kê; nếu có
+     xung rung từ 20 ms trước khung đầu tới hết khung cuối thì lượt "không đánh giá được" (nó có
+     thể bù một khe thiếu hoặc cắt khoảng tối trước khung đầu). Ngày 2026-12-06 chỉ thấy rung
+     trên D1 thả nổi khi bo chưa có điện, 61 ms trước khung đầu.
    - **Khung đầu** là khung đầu tiên sau một khoảng tắt LED ≥ 20 ms trên D1. Đầu bản ghi chỉ tính là
      khoảng tối khi D1 ở mức 1 (không sáng) lúc bắt đầu ghi.
    - Thứ tự màu khe phải đúng xanh lá, đỏ, IR theo `0xD2`.
 3. **Gán khung.**
    - Lần rút đầu: phải có `FIRST_SAMPLE_INDEX` = 0 ở đủ ba khe, và chỉ một lần rút có chỉ số 0.
-   - Biên 300 µs hiểu là "dưới 300 µs": khung có cạnh cuối cách `T_ANCHOR_US` < 300 µs là mơ hồ.
+   - Biên 300 µs hiểu là "dưới 300 µs": khung có cuối khung cách `T_ANCHOR_US` < 300 µs là mơ hồ.
+   - **Cuối khung** (sửa 2026-12-05) là cạnh LED bật của xung cuối (khe IR) cộng `LED_PW`
+     (411 µs), không phải cạnh LED tắt đo trên D1. Cạnh tắt của phototransistor trễ thêm một
+     khoảng tăng theo R_L (đo 2026-12-05: khe IR rộng khoảng 455 µs với 10 kΩ, 538 µs với 47 kΩ,
+     599 µs với 100 kΩ), còn cạnh bật nhanh. Chỉ dùng cho phép đếm khung và kiểm mơ hồ; khoảng
+     tối trước khung đầu vẫn đo từ cạnh tắt (thận trọng hơn), và tâm xung để tính L_PPG vẫn là
+     trung điểm hai cạnh. Script báo cả khoảng mốc − cuối khung và mốc − cạnh tắt.
    - **Một lần rút mơ hồ ở bất kỳ vị trí nào** (không chỉ lần đầu) làm lượt "không đánh giá được".
    - Thiếu gói của một khe trong một lần rút, ba khe không cùng số đếm hoặc mốc, hoặc A1 có gói
      mất: thiếu bằng chứng, lượt "không đánh giá được".
@@ -1038,23 +1067,65 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
 6. **Cờ nhảy** tính trên cửa sổ 10 s theo trục `f_PPG`, ngưỡng 2,5 ms như bước 3.
 7. **Từ chối đầu vào.** Bản ghi ECG có bit `SAMP` (bản nghiên cứu là FIFO), hoặc metadata có khai
    latency, thì script dừng.
-8. **Chưa cài** (phải cài và test SYNTHETIC trước loạt xác nhận):
-   - A11: lượt có mốc mã 2 ra "không đánh giá được";
-   - nối đếm sau chuỗi mới (bit 5): lượt có chuỗi PPG thứ hai ra "không đánh giá được";
-   - phương án hai màu khi đầu thu không thấy khe xanh lá.
+8. **Chuỗi mới (bit 5).**
+   - Mọi chuỗi có mẫu hoặc gói PPG đều phải được kiểm. Chuỗi chỉ có gói mốc không tin cậy là
+     thiếu bằng chứng, lượt "không đánh giá được".
+   - Lần rút đầu của chuỗi xác định trên mọi gói đã giải mã. Gói đó phải có mốc tin cậy ở đủ ba
+     khe.
+   - Bằng chứng cấu hình lại là D1 tối ≥ 20 ms **tính từ lần rút cuối của chuỗi trước**, rồi có
+     khung đầu mới trước lần rút đầu của chuỗi.
+   - Khung q của chuỗi ứng với mẫu k0 + q, với k0 là `FIRST_SAMPLE_INDEX` của lần rút đầu. Mỗi
+     chuỗi chỉ dùng khung của mình, tới khung đầu của chuỗi sau.
+9. **Chia khoảng PPG theo sự kiện.**
+   - Khoảng của mỗi sự kiện được cắt ở biên chuỗi và ở biên khối A6 20 phút, tính từ sự kiện đầu
+     được phân tích.
+   - Sự kiện nằm giữa hai chuỗi (trong khoảng tắt LED) không có khung PPG, nên không có offset.
+10. **A11** (mục 11.7, phía PPG đo quang).
+    - Quy tắc mốc giữ như mục 11.7: 13 mốc, khoảng cách, bỏ 10 s, cửa sổ đáp ứng kết thúc trước
+      mốc kế.
+    - Mỗi khối khớp lại trục ECG (đường thẳng) và trục PPG chung (`segmented-10s`) chỉ trên mốc
+      trong khối.
+    - Offset của sự kiện = L_ECG trên trục khối − trung bình L_PPG xanh lá trên trục khối. Khoảng
+      PPG cắt ở biên khối.
+    - Chỉ khớp những chuỗi mà sự kiện của khối cần. Chuỗi cần mà khớp không hợp lệ thì khối không
+      có offset.
+    - A9 của ECG chấm theo từng loại tải, với pha theo trục khối.
+    - `residual_corrected` vẫn được báo, không phải tiêu chí.
+    - Cổng A11 chỉ chấm khi gán khung, A3 và A9 cùng đạt.
+11. **Chưa cài:** phương án hai màu khi đầu thu không thấy khe xanh lá.
+12. **R_L của 3DU** chốt 47 kΩ (2026-12-05), đo trên bàn cùng ngày với 3DU dán trên cửa sổ:
+
+    | R_L | Khe thấy | Khe xanh lá / IR rộng | Mốc − cạnh tắt IR, trung bình / thấp nhất (đánh giá cũ theo cạnh tắt) |
+    |---|---|---|---|
+    | 10 kΩ | đỏ, IR (mất xanh lá) | — / khoảng 455 µs | chưa đo |
+    | 33 kΩ | 3 (31 khung có 4 xung) | 313 / 500 µs | 338 / 310 µs |
+    | 47 kΩ | 3 | 422 / 538 µs | 308 / 283 µs |
+    | 100 kΩ | 3 | — / khoảng 599 µs | 253 µs; lần rút đầu mơ hồ theo cạnh tắt |
+
+    - 33 kΩ không chọn: theo cạnh tắt, biên thấp nhất chỉ hơn ngưỡng 300 µs 10 µs, và khe xanh lá
+      sát ngưỡng. Với 47 kΩ và cuối khung theo
+      điểm 3, mốc − cuối khung trung bình 391 µs, thấp nhất 363 µs (lượt reset 185 s,
+      2026-12-05).
+    - Trước mỗi lượt đo, lượt dò 5 phút phải đạt ở mọi cửa sổ 0,5 s: đủ 3 khe, không có khung
+      4 xung (sau bộ lọc xung nhiễu ở điểm 2), khe xanh lá rộng từ 380 µs và không trôi (sửa
+      2026-12-06). Độ rộng khe xanh lá đổi mạnh khi 3DU xê dịch: cùng 47 kΩ, sau một lần thay điện trở chỉ còn khoảng 110 µs và
+      608 khung 4 xung; ngày 2026-12-06, 3DU chỉ dán băng dính trôi từ 547 xuống 361 µs trong
+      khoảng 4 phút. Sau khi ép chặt, 3DU giữ 555–560 µs suốt 5 phút.
 
 #### Việc phải xong trước lượt xác nhận đầu tiên
 
 1. **Script** đọc bản ghi logic analyzer, ghép với bản ghi packet, tính bước 1–5. Viết và test
-   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05), trừ các phần ở mục 8 của
-   quy tắc cài đặt. Test SYNTHETIC:
+   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05), gồm cả A11 và nối chuỗi
+   bit 5; chỉ còn thiếu phương án hai màu (điểm 11 của quy tắc cài đặt). Test SYNTHETIC:
    - offset và L đúng đáp án, sai số < 10 µs;
    - dịch toàn bộ ánh xạ ± 1 khung mà giữ nguyên mọi tổng đếm: phép kiểm lần rút đầu bắt được;
    - lệch 1 khung trong 1 s rồi trở lại, trong cùng một cửa sổ 10 s: phép đối chiếu từng lần rút
      bắt được;
    - khung sát biên bất định: lượt ra "không đánh giá được", không tự chọn;
    - thiếu một cạnh D0 thì từ chối ghép.
-2. **Lượt thăm dò 2 phút**, không tính vào loạt. Ghi vào báo cáo bring-up.
+2. **Lượt thăm dò 2 phút**, không tính vào loạt. Ghi vào báo cáo bring-up. Xong 2026-12-06
+   (báo cáo bring-up mục 12.10): hai lượt khởi động nguội, lần rút đầu khớp, gán khung 5012/5012,
+   0 gói mất; lượt rút ngắn chứng minh MAX30101 mất điện.
    - Chỉnh R_L và chọn đầu thu.
    - Nhận dạng khe bằng cách đổi tạm dòng LED đỏ.
    - Đo độ rộng và tâm theo màu.
@@ -1066,3 +1137,6 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
   chứng (mục 11.1, 11.6).
 - Kết luận về ΔPAT dựa trên giả định trễ của bộ đo không đổi giữa ngày và tải, với gá và R_L cố
   định.
+- Cuối khung theo điểm 3 của quy tắc cài đặt dựa trên độ rộng `LED_PW` của datasheet và giả định
+  trễ cạnh bật của 3DU nhỏ. Hai giá trị này chưa đo bằng đầu thu nhanh độc lập; với 10 kΩ khe
+  IR rộng khoảng 455 µs, nên độ rộng thật không quá giá trị đó.

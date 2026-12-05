@@ -1014,3 +1014,94 @@ def test_raw_bin_can_be_read_while_it_grows(tmp_path):
     assert chunk < io.DEFAULT_BUFFER_SIZE
     assert [s for s in seen if s][0] == stream[:chunk]
     assert raw.read_bytes() == stream[:len(raw.read_bytes())]
+
+
+# ------------------------------------------- --wait-port-s (cold boot, 2026-12-05)
+
+def test_wait_open_serial_retries_until_the_port_appears():
+    import serial
+
+    calls = []
+
+    def opener(name, baudrate):
+        calls.append((name, baudrate))
+        if len(calls) < 4:
+            raise serial.SerialException("could not open port 'COM9'")
+        return "port"
+
+    port, info = packet_logger.wait_open_serial("COM9", 115200, 5.0, clock=fake_clock(0.005),
+                                                sleep=lambda s: None, opener=opener)
+    assert port == "port" and calls == [("COM9", 115200)] * 4
+    assert info["attempts"] == 4 and info["wait_s"] == 5.0 and info["waited_s"] < 0.1
+
+
+def test_wait_open_serial_gives_up_after_the_wait():
+    def opener(name, baudrate):
+        raise OSError("absent")
+
+    with pytest.raises(OSError, match="did not open within 0.05 s"):
+        packet_logger.wait_open_serial("COM9", 115200, 0.05, clock=fake_clock(0.01),
+                                       sleep=lambda s: None, opener=opener)
+
+
+def test_port_wait_and_first_byte_go_into_the_manifest(tmp_path):
+    generated = tmp_path / "generated"
+    simulate(SIM_CONFIG, "valid", generated)
+    stream = (generated / "stream.bin").read_bytes()
+    opened = []
+    info = {"wait_s": 300.0, "attempts": 7, "waited_s": 12.3,
+            "opened_utc": "2026-12-05T00:00:00+00:00"}
+    port = FakePort([b"", b"", stream])
+    real_read = port.read
+    sizes = []
+
+    def read(n):
+        sizes.append(n)
+        return real_read(n)
+    port.read = read
+
+    def opener():
+        opened.append(True)
+        return port, info
+    source = packet_logger.SerialSource(None, 1.0, "COM9", clock=fake_clock(0.01),
+                                        opener=opener)
+    assert not opened  # the port opens on the first read, after record() set up
+    manifest = record(source, tmp_path / "s", LOGGER_CONFIG,
+                      generated / "session_metadata.json", ROOT, "COM9")
+    wait = manifest["source"]["port_wait"]
+    assert wait["attempts"] == 7 and wait["waited_s"] == 12.3
+    assert 0 < wait["first_byte_after_open_s"] < 0.1  # two empty reads of the fake clock
+    assert opened == [True] and sizes[:3] == [1, 1, 1]  # one byte until the first
+
+
+def test_stop_while_waiting_for_the_port_ends_the_session(tmp_path):
+    stop = tmp_path / "stop"
+    calls = []
+
+    def opener(name, baud):
+        calls.append(name)
+        if len(calls) == 3:
+            stop.touch()
+        raise OSError("absent")
+    port, info = packet_logger.wait_open_serial(
+        "COM9", 115200, 60.0, clock=fake_clock(0.005), sleep=lambda s: None,
+        opener=opener, should_stop=stop.exists)
+    assert port is None and info["stopped"] and info["attempts"] == 3
+    source = packet_logger.SerialSource(None, 1.0, "COM9", clock=fake_clock(0.01),
+                                        opener=lambda: (None, info))
+    assert source.read(10) == b"" and source.stopped_by == "stop_file"
+    assert source.describe()["baudrate"] is None
+
+
+def test_serial_source_needs_port_or_opener():
+    with pytest.raises(ValueError):
+        packet_logger.SerialSource(None, 1.0, "COM9")
+    with pytest.raises(ValueError):
+        packet_logger.SerialSource(FakePort([]), 1.0, "COM9", opener=lambda: None)
+
+
+def test_cli_wait_port_needs_port(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["packet_logger.py", "record", "--source-file", "x.bin",
+                                      "--wait-port-s", "5", "--metadata", "m.json"])
+    with pytest.raises(SystemExit):
+        packet_logger.main()

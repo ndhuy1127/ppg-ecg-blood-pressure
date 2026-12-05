@@ -291,9 +291,19 @@ class SerialSource:
     be sent reliably to a child process on Windows; it is checked before every
     read, with or without bytes, and ends the session the same normal way
     (session app spec section 3.2, L1; added 2026-11-27).
+
+    With ``opener`` instead of ``port`` (``--wait-port-s``, cold boot) the port
+    is opened by the first ``read``, after ``record`` has made its files, so
+    nothing slow sits between the open and the first read; ``opener()`` returns
+    ``(port, port_wait info)``. Then reads ask for one byte until the first,
+    so ``first_byte_after_open_s`` is the time the first byte was seen. The
+    duration counts from the open.
     """
 
-    def __init__(self, port, duration_s, name, clock=time.monotonic, stop_file=None):
+    def __init__(self, port, duration_s, name, clock=time.monotonic, stop_file=None,
+                 opener=None):
+        if (port is None) == (opener is None):
+            raise ValueError("give either port or opener")
         if not duration_s > 0:
             raise ValueError("duration_s must be > 0")
         self.stop_file = None if stop_file is None else Path(stop_file)
@@ -301,18 +311,39 @@ class SerialSource:
             raise ValueError(f"Stop file {self.stop_file} exists already")
         self.port, self.name, self.clock = port, name, clock
         self.duration_s = duration_s
-        self.deadline = clock() + duration_s
+        self.opener = opener
         self.stopped_by = None
         self.on_idle = None  # called after each read timeout with no bytes
+        # With opener: how the port was waited for and opened (wait_open_serial).
+        self.port_wait = None
+        self.first_byte_after_open_s = None
+        self.opened_at = self.deadline = None
+        if port is not None:
+            self._opened()
+
+    def _opened(self):
+        self.opened_at = self.clock()
+        self.deadline = self.opened_at + self.duration_s
 
     def read(self, n):
+        if self.port is None:
+            if self.stopped_by is not None:
+                return b""
+            self.port, self.port_wait = self.opener()
+            if self.port is None:  # stop file while waiting for the port
+                self.stopped_by = "stop_file"
+                return b""
+            self._opened()
         try:
             while self.clock() < self.deadline:
                 if self.stop_file is not None and self.stop_file.exists():
                     self.stopped_by = "stop_file"
                     return b""
-                chunk = self.port.read(n)
+                first = self.opener is not None and self.first_byte_after_open_s is None
+                chunk = self.port.read(1 if first else n)
                 if chunk:
+                    if self.first_byte_after_open_s is None:
+                        self.first_byte_after_open_s = self.clock() - self.opened_at
                     return bytes(chunk)
                 if self.on_idle is not None:
                     self.on_idle()
@@ -330,10 +361,15 @@ class SerialSource:
     def describe(self):
         import serial
 
-        return {"kind": "serial", "name": self.name, "baudrate": self.port.baudrate,
-                "duration_s": self.duration_s, "stopped_by": self.stopped_by,
-                "stop_file": None if self.stop_file is None else str(self.stop_file),
-                "pyserial": serial.__version__}
+        baudrate = None if self.port is None else self.port.baudrate
+        out = {"kind": "serial", "name": self.name, "baudrate": baudrate,
+               "duration_s": self.duration_s, "stopped_by": self.stopped_by,
+               "stop_file": None if self.stop_file is None else str(self.stop_file),
+               "pyserial": serial.__version__}
+        if self.port_wait is not None:
+            out["port_wait"] = {**self.port_wait,
+                                "first_byte_after_open_s": self.first_byte_after_open_s}
+        return out
 
 
 def open_serial(name, baudrate, timeout_s=0.1, write_timeout_s=0.5):
@@ -355,6 +391,38 @@ def open_serial(name, baudrate, timeout_s=0.1, write_timeout_s=0.5):
     port.rts = False
     port.open()
     return port
+
+
+def wait_open_serial(name, baudrate, wait_s, clock=time.monotonic, sleep=time.sleep,
+                     poll_s=0.005, opener=None, should_stop=None):
+    """Open ``name`` as soon as it exists: retry ``opener`` (``open_serial``)
+    every ``poll_s`` until it succeeds or ``wait_s`` has passed (then the last
+    error is raised as OSError). For a cold boot (the board plugged in after the
+    logger starts), so that the first bytes are read within milliseconds of the
+    port appearing (decided 2026-12-05: a logger started by hand 1-2 s after
+    the port appeared lost packets at about 0.7 s of device time). Returns
+    ``(port, info)``: wait limit, attempts, seconds waited, UTC of the open.
+    ``should_stop()`` true before the open (the stop file) gives ``(None, info)``
+    with ``"stopped": True``."""
+    opener = open_serial if opener is None else opener
+    start, attempts = clock(), 0
+    while True:
+        if should_stop is not None and should_stop():
+            return None, {"wait_s": wait_s, "attempts": attempts,
+                          "waited_s": clock() - start, "opened_utc": None,
+                          "stopped": True}
+        attempts += 1
+        try:
+            port = opener(name, baudrate)
+        except OSError as exc:
+            if clock() - start >= wait_s:
+                raise OSError(f"{name} did not open within {wait_s:g} s "
+                              f"({attempts} attempts): {exc}") from exc
+            sleep(poll_s)
+            continue
+        return port, {"wait_s": wait_s, "attempts": attempts,
+                      "waited_s": clock() - start,
+                      "opened_utc": datetime.now(timezone.utc).isoformat()}
 
 
 def _lock_reminder(session_id, lock, output):
@@ -698,6 +766,10 @@ def main():
             command.add_argument("--stop-file", type=Path,
                                  help="End the recording when this file appears "
                                       "(another program stops it; must not exist yet)")
+            command.add_argument("--wait-port-s", type=float,
+                                 help="With --port: wait up to this long for the port "
+                                      "to appear and open it at once (cold boot: start "
+                                      "the logger, then plug the board in)")
             command.add_argument("--dc-window-s", type=float, default=10.0,
                                  help="Seconds of samples in each DC mean (default "
                                       "10, protocol 6.1)")
@@ -720,6 +792,9 @@ def main():
         parser.error("--commands needs --port")
     if args.command == "record" and args.stop_file is not None and args.port is None:
         parser.error("--stop-file needs --port")
+    wait_port_s = getattr(args, "wait_port_s", None)
+    if wait_port_s is not None and (args.port is None or not wait_port_s > 0):
+        parser.error("--wait-port-s needs --port and must be > 0")
     if args.command == "record" and (
         (args.dc_every_s is not None and not args.dc_every_s > 0)
         or not args.dc_window_s > 0
@@ -744,15 +819,29 @@ def main():
 
     try:
         if args.command == "record" and args.port is not None:
-            port = open_serial(args.port, args.baud)
-            try:
-                source = SerialSource(port, args.duration_s, args.port,
+            if wait_port_s is not None:
+                # record() makes its files first; the first read() then waits
+                # for the board and opens the port (SerialSource opener).
+                def opener():
+                    notify(f"Waiting up to {wait_port_s:g} s for {args.port}: plug "
+                           "the board in now")
+                    stop = args.stop_file
+                    return wait_open_serial(
+                        args.port, args.baud, wait_port_s,
+                        should_stop=None if stop is None else stop.exists)
+                source = SerialSource(None, args.duration_s, args.port,
+                                      stop_file=args.stop_file, opener=opener)
+            else:
+                source = SerialSource(open_serial(args.port, args.baud),
+                                      args.duration_s, args.port,
                                       stop_file=args.stop_file)
+            try:
                 summary = record(source, args.output, args.config, args.metadata,
                                  repo, args.port, commands=args.commands,
                                  **live, **ids)
             finally:
-                port.close()
+                if source.port is not None:
+                    source.port.close()
         elif args.command == "record":
             with args.source_file.open("rb") as source:
                 summary = record(source, args.output, args.config, args.metadata,

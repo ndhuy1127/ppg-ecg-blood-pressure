@@ -109,6 +109,13 @@ là hết phiên. CLI có hai nguồn:
   vì trên Windows không gửi Ctrl+C cho tiến trình con một cách tin cậy được. File được kiểm
   trước mỗi lần đọc, có byte hay không; thấy file thì kết thúc như hết `--duration-s`, với
   `stopped_by = "stop_file"`. File phải chưa có lúc bắt đầu; chỉ dùng với `--port`.
+- `--wait-port-s <giây>` (chốt 2026-12-05, cho khởi động nguội ở
+  [phép thử đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 11.9): chạy logger
+  trước, rồi mới cắm bo. Logger nạp sẵn các module, rồi thử mở cổng mỗi 5 ms tới khi mở được hoặc
+  hết số giây này (thì dừng với lỗi). Lý do: lần chạy logger bằng tay 1–2 s sau khi COM4 hiện ra
+  đã mất 10–13 gói ở khoảng 0,7 s thời gian thiết bị. Manifest thêm `source.port_wait = {wait_s,
+  attempts, waited_s, opened_utc, first_byte_after_open_s}`; không dùng cờ này thì `source` như
+  cũ. Chỉ dùng với `--port`. Chưa kiểm trên bo khi cắm nguội.
 - `--compress-tables` (thêm 2026-11-27): `packets.csv`, `samples.csv`, `rx_chunks.csv`,
   `t_rx_packets.csv` lưu thành `<tên>.gz` (gzip mức 6, header không tên và thời điểm 0, nên cùng
   nội dung thì cùng byte). `outputs_sha256` của manifest vẫn là SHA-256 của **nội dung chưa nén**;

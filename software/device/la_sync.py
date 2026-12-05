@@ -12,15 +12,23 @@ while an LED of the sensor shines). Steps of the plan:
    (edges of an earlier boot lie further out: the stimulus starts 2 s after a
    boot); otherwise the run is not evaluable;
 2. emission centres: midpoint of the falling (light on) and rising (light off)
-   D1 edges of each pulse; pulses are grouped into frames by the slot spacing,
+   D1 edges of each pulse, after the D1 glitch filter (decided 2026-12-06: a
+   dark gap under ``glitch_us`` between two light pulses is closed, then a light
+   pulse under ``glitch_us`` is dropped; counts in ``d1.glitches``); pulses are grouped into frames by the slot spacing,
    the slot is the position in the frame; the slot colours of ``0xD2`` must be
    green, red, IR (the two-colour fallback of the plan is not implemented);
 3. frame-to-sample mapping: the first frame of the run is the first after the
    last LED-off interval (>= 20 ms without light) before the first FIFO drain.
    Every drain (one ``FIRST_SAMPLE_INDEX``, ``SAMPLE_COUNT``, ``T_ANCHOR_US`` in
    all three slots) must see exactly ``FIRST_SAMPLE_INDEX + SAMPLE_COUNT``
-   completed frames; the first drain must start at index 0. A frame whose last
-   edge is under 300 us from the anchor is ambiguous: an ambiguous drain is
+   completed frames; the first drain must start at index 0. A new PPG chain
+   (status bit 5) continues the count only with evidence of a reconfiguration:
+   an LED-off interval after the last drain of the chain before and a new first
+   frame before its own first drain; then frame q of the chain is sample
+   ``k0 + q`` (k0: ``FIRST_SAMPLE_INDEX`` of its first drain). Without that
+   evidence the run is not evaluable. A frame whose end (light-on edge of its
+   last pulse plus ``LED_PW``, decided 2026-12-05) is under 300 us from the
+   anchor is ambiguous: an ambiguous drain is
    missing evidence, so the run is not evaluable. A count that differs is a
    deviation, confirmed only when the records are complete (no lost packet, no
    slot disagreement, no D1 problem). The mapping is never chosen by the best
@@ -35,12 +43,12 @@ while an LED of the sensor shines). Steps of the plan:
    mapping (otherwise the offsets are diagnostics).
 
 The run verdict has the gate layout of ``sync_analysis`` (so its ``a5`` reads
-it): A1, A2, A3, A9 (ECG only, plan 11.9), A10, the frame mapping, A4, and A6
-on a 120 min run. Not in this version: A11 (an A11 run is not evaluable) and the
-continuation after a new PPG chain (status bit 5): only the first chain is
-scored and a run with a later chain is not evaluable. Code and tests corrected
-2026-12-05 after the first 10 s diagnostic capture (L_PPG seen as a diagnostic;
-no offset or blood pressure seen). Pure functions apart from ``read_vcd``;
+it): A1, A2, A3, A9 (ECG only, plan 11.9), A10, the frame mapping, A4, A6 on
+a 120 min run and A11 on an A11 run (plan 11.7: each block refitted on its own
+anchors, see ``_a11``). Not in this version: the two-colour fallback. Code and
+tests corrected 2026-12-05 after the first 10 s diagnostic capture (L_PPG seen
+as a diagnostic; no offset or blood pressure seen); A11 and the chain
+continuation added the same day. Pure functions apart from ``read_vcd``;
 SYNTHETIC tests only verify code.
 """
 
@@ -51,6 +59,7 @@ import numpy as np
 from software.device import session_ingest as si
 from software.device import sync_analysis as sa
 from software.device.features import ecg_codes
+from software.device.max30101 import LED_PW_US, SLOT_SPACING_US
 
 VERSION = "la-sync-v1"
 ECG, PPG_SLOTS = sa.ECG, sa.PPG_SLOTS
@@ -62,6 +71,7 @@ LIMITS = {
     "unpaired_before_us": 1.5e6,   # step 1, no stray D0 edge this close to the run
     "unpaired_after_us": 0.5e6,
     "ambiguity_us": 300.0,         # step 3, locked before any measurement
+    "glitch_us": 20.0,             # step 2, D1 glitch filter (shortest LED_PW 69 us)
     "led_off_gap_us": 20_000.0,    # an interval without light before the first frame
     "jump_us": 2500.0,             # step 3, window flag
     "jump_window_s": 10.0,
@@ -73,6 +83,7 @@ LIMITS = {
 # first gaps of the candidate itself, so only gross misfits are dropped here;
 # the decision is the full fit with the 20 us rules.
 PREFILTER_GAPS, PREFILTER_US, MAX_RATE_ERROR = 8, 60.0, 0.01
+ECG_CLIP = (-(1 << 17), (1 << 17) - 1)
 
 
 class LaSyncError(ValueError):
@@ -146,6 +157,40 @@ def pulses(times, levels, active):
     on = np.nonzero((levels[1:] == active) & (levels[:-1] != active))[0] + 1
     on = on[on + 1 < len(levels)]
     return times[on], times[on + 1]
+
+
+def deglitch(start, end, min_us):
+    """D1 glitch filter (step 2, decided 2026-12-06). ``start``/``end``: light
+    pulses in time order. A dark gap shorter than ``min_us`` between two pulses is
+    closed (one pulse, from the first light-on to the last light-off edge), then
+    a pulse shorter than ``min_us`` is dropped. The 3DU output rises slowly
+    through the logic threshold after a pulse, so noise can cross it twice and
+    add a light pulse of about 1 us (seen 2026-12-06 at 47 kOhm); real pulses are
+    at least 69 us (LED_PW code 0) with at least 358 us of darkness between
+    slots. A merged pulse made only of raw pulses shorter than ``min_us`` (chatter
+    that adds up to ``min_us`` or more) is dropped too, and its light-on time is
+    listed in ``chatter_at``: ``analyze`` makes the run not evaluable if one lies
+    from ``led_off_gap_us`` before the first frame to the end of the last frame
+    (it could hide a missing slot or cut the darkness before the first frame;
+    seen 2026-12-06 only on the floating D1 of an unpowered board). Returns
+    ``(start, end, {"gaps_closed": n, "pulses_dropped": m, "chatter_at": [...]})``
+    (``pulses_dropped`` includes the chatter)."""
+    start, end = np.asarray(start, float), np.asarray(end, float)
+    if len(start) == 0:
+        return start, end, {"gaps_closed": 0, "pulses_dropped": 0, "chatter_at": []}
+    short_gap = (start[1:] - end[:-1]) < min_us
+    keep_start = np.r_[True, ~short_gap]
+    keep_end = np.r_[~short_gap, True]
+    # Merged pulse of each raw pulse, and whether any raw part reaches min_us.
+    group = np.cumsum(keep_start) - 1
+    solid = np.zeros(int(group[-1]) + 1, bool)
+    np.logical_or.at(solid, group, (end - start) >= min_us)
+    start, end = start[keep_start], end[keep_end]
+    wide = (end - start) >= min_us
+    keep = wide & solid
+    return start[keep], end[keep], {"gaps_closed": int(short_gap.sum()),
+                                    "pulses_dropped": int((~keep).sum()),
+                                    "chatter_at": start[wide & ~solid].tolist()}
 
 
 # ---------------------------------------------------------------- step 1: clock
@@ -244,11 +289,15 @@ def group_frames(start, spacing_us):
     return np.split(np.arange(len(start)), breaks)
 
 
-def session_frames(start, end, frames, first_drain_us, capture_start_us, dark_at_start):
-    """Index (into ``frames``) of the first frame of the run: the first frame
+def session_frames(start, end, frames, first_drain_us, capture_start_us, dark_at_start,
+                   after_us=None):
+    """Index (into ``frames``) of the first frame of a chain: the first frame
     after the last LED-off interval (>= ``led_off_gap_us`` without a pulse; the
     capture start counts only when D1 was dark there) that begins before the
-    first drain. None when there is no such interval before the first drain."""
+    chain's first drain. For a later chain the darkness counts only from
+    ``after_us`` (the last drain of the chain before): at least
+    ``led_off_gap_us`` without light after that drain. None when there is no
+    such interval."""
     gap = LIMITS["led_off_gap_us"]
     first = None
     previous_end = capture_start_us if dark_at_start else None
@@ -256,7 +305,8 @@ def session_frames(start, end, frames, first_drain_us, capture_start_us, dark_at
         s = start[members[0]]
         if s >= first_drain_us:
             break
-        if previous_end is not None and s - previous_end >= gap:
+        if previous_end is not None and s - (
+                previous_end if after_us is None else max(previous_end, after_us)) >= gap:
             first = i
         previous_end = end[members[-1]]
     return first
@@ -264,13 +314,17 @@ def session_frames(start, end, frames, first_drain_us, capture_start_us, dark_at
 
 # ---------------------------------------------------------------- step 3: drains
 
-def _drains(packets, sid, version, chain):
+def _drains(packets, sid, version, chain, accepted_only=True):
     """FIFO drains of one PPG chain: one per distinct (index, count, anchor) in
-    any slot, with the slots that carry it (a drain must be in all three)."""
+    any slot, with the slots that carry it (a drain must be in all three).
+    ``accepted_only`` False also takes packets with an unreliable anchor (to
+    find the identity of a chain's first drain, not to check it)."""
     seen = {}
     for p in packets:
         if ((p["session_id"], p["version"]) != (sid, version) or p["chain_id"] != chain
-                or p["channel_id"] not in PPG_SLOTS or p["disposition"] != "accepted"):
+                or p["channel_id"] not in PPG_SLOTS
+                or (p["disposition"] != "accepted" if accepted_only
+                    else not str(p["disposition"]).startswith("accepted"))):
             continue
         key = (p["sample_index_ext"], p["sample_count"], p["t_anchor_us"])
         seen.setdefault(key, set()).add(p["channel_id"])
@@ -279,15 +333,25 @@ def _drains(packets, sid, version, chain):
             for k, v in sorted(seen.items())]
 
 
-def _count_check(frame_end, drain):
-    """(n_lo, n_hi, verdict) of one drain: frames completed by anchor - 300 us
-    (inclusive) and before anchor + 300 us; a frame ending under 300 us from the
-    anchor makes them differ. "match", "ambiguous" or "mismatch"."""
+def _frame_end(frames, start, led_pw):
+    """End of each frame for the drain count and the ambiguity check: light-on
+    edge of its last pulse plus the LED pulse width ``LED_PW`` (decided
+    2026-12-05: the light-off edge of the phototransistor is late by an amount
+    that grows with the pull-up; the light-on edge is fast)."""
+    return np.array([start[f[-1]] + led_pw for f in frames], float)
+
+
+def _count_check(frame_end, drain, base=0):
+    """(n_lo, n_hi, verdict) of one drain: frames of the chain completed by
+    anchor - 300 us (inclusive) and before anchor + 300 us; a frame ending under
+    300 us from the anchor makes them differ. Expected count
+    ``FIRST_SAMPLE_INDEX + SAMPLE_COUNT - base`` (base: index of the chain's
+    first frame). "match", "ambiguous" or "mismatch"."""
     margin = LIMITS["ambiguity_us"]
     t = drain["t_anchor_us"]
     n_lo = int(np.searchsorted(frame_end, t - margin, side="right"))
     n_hi = int(np.searchsorted(frame_end, t + margin, side="left"))
-    expected = drain["first"] + drain["count"]
+    expected = drain["first"] + drain["count"] - base
     if n_lo == n_hi:
         return n_lo, n_hi, "match" if n_lo == expected else "mismatch"
     return n_lo, n_hi, "ambiguous" if n_lo <= expected <= n_hi else "mismatch"
@@ -347,6 +411,7 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     spacing = series[PPG_SLOTS[1]].slot_offset_us
     if spacing is None:
         raise LaSyncError("PPG slot spacing unknown (no 0xD2 LED_PW)")
+    led_pw = {SLOT_SPACING_US[c]: LED_PW_US[c] for c in SLOT_SPACING_US}[spacing]
     events = si.session_events(recording, session_index)
     stim = [e for e in events if e["code"] == STIM_CODE]
     channels = capture["channels"]
@@ -355,6 +420,7 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
             raise LaSyncError(f"Channel {name} not in the capture")
     result = {"method": VERSION, "limits": LIMITS, "session_id": sid,
               "timebase_model": si.PAIR_MODEL, "slot_spacing_us": spacing,
+              "led_pw_us": led_pw,
               "capture_end_us": capture["end_us"], "ingest_flags": ingest_flags}
     colours = tuple(series[k].name for k in PPG_SLOTS)
     result["slot_colours"] = list(colours)
@@ -393,88 +459,161 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     # Step 2: optical pulses and frames.
     d1_times, d1_levels = channels[d1]
     l_start, l_end = pulses(d1_times, d1_levels, active=0)
+    raw_pulses = len(l_start)
+    l_start, l_end, glitches = deglitch(l_start, l_end, LIMITS["glitch_us"])
     start, end = to_mcu(l_start), to_mcu(l_end)
     frames = group_frames(start, spacing)
-    result["d1"] = {"pulses": int(len(start)), "frames": len(frames)}
+    chatter = to_mcu(glitches.pop("chatter_at"))
+    glitches["chatter_us"] = chatter.tolist()
+    result["d1"] = {"pulses": int(len(start)), "frames": len(frames),
+                    "glitches": {"raw_pulses": int(raw_pulses), **glitches}}
+    if frames:
+        lo = start[frames[0][0]] - LIMITS["led_off_gap_us"]
+        hi = end[frames[-1][-1]]
+        near = int(np.sum((chatter >= lo) & (chatter <= hi)))
+        result["d1"]["glitches"]["chatter_near_frames"] = near
+        if near:
+            reasons.append(f"D1: {near} chatter pulses (made only of pulses under "
+                           f"{LIMITS['glitch_us']:g} us) between {LIMITS['led_off_gap_us'] / 1e3:g} ms "
+                           "before the first frame and the end of the last frame")
     if not frames:
         reasons.append("D1: no light pulse")
         return finish()
 
-    # Step 3: frame-to-sample mapping on the first PPG chain.
+    # Step 3: frame-to-sample mapping, chain by chain (a new chain, status bit 5,
+    # continues the count only after an LED-off interval and a new first frame).
     green = series[PPG_SLOTS[0]]
-    known = np.isfinite(green.t_us)
-    chain = int(green.chain[known][0]) if known.any() else int(green.chain[0])
-    if len(np.unique(green.chain)) > 1:
-        reasons.append("new PPG chain (bit 5): continuation is not implemented")
-    drains = _drains(packets, sid, version, chain)
-    if not drains:
-        raise LaSyncError("No PPG drain in the first chain")
+    # Every chain with a PPG sample or packet must be checked; its first drain is
+    # identified on all decoded packets (an unreliable anchor included), and
+    # checked on the packets with an accepted anchor only.
+    required = {int(c) for key in PPG_SLOTS for c in np.unique(series[key].chain)}
+    required |= {int(p["chain_id"]) for p in packets
+                 if p["channel_id"] in PPG_SLOTS and p["chain_id"] is not None}
+    identity = {c: _drains(packets, sid, version, c, accepted_only=False) for c in required}
+    identity = {c: d for c, d in identity.items() if d}
+    if not identity:
+        raise LaSyncError("No PPG drain in the session")
+    chain_drains = {c: _drains(packets, sid, version, c) for c in identity}
+    order = sorted(identity, key=lambda c: identity[c][0]["t_anchor_us"])
+    for c in sorted(required - set(identity)):
+        reasons.append(f"PPG chain {c}: samples without a decoded drain (missing evidence)")
+    all_drains = [d for c in order for d in chain_drains[c]]
     period = (float(np.median(np.diff([start[f[0]] for f in frames])))
               if len(frames) > 1 else None)
     result["d1"]["frame_period_us"] = period
     sizes = np.array([len(f) for f in frames])
     result["d1"]["pulses_per_frame"] = {int(n): int(c) for n, c in
                                         zip(*np.unique(sizes, return_counts=True))}
-    full_end = np.array([end[f[-1]] for f in frames if len(f) == 3])
-    since = []
-    for d in drains:
-        i = int(np.searchsorted(full_end, d["t_anchor_us"], side="right")) - 1
-        if i >= 0 and d["t_anchor_us"] - full_end[i] < (period or np.inf):
-            since.append(d["t_anchor_us"] - full_end[i])
-    result["d1"]["anchor_minus_last_frame_end_us"] = _stats(since)
-    first_frame = session_frames(start, end, frames, drains[0]["t_anchor_us"],
-                                 float(to_mcu(0.0)), dark_at_start=int(d1_levels[0]) == 1)
-    if first_frame is None:
-        reasons.append("D1: no LED-off interval before the first drain (capture must "
-                       "start before the reset)")
-        result["d1"].update(_pulse_stats(frames, start, end, spacing))
-        if clock["status"] == "partial":
-            result["diagnostic"] = _relative_mapping(timebase, chain, frames, start, end,
-                                                     spacing, drains)
-        return finish()
-    run_frames = frames[first_frame:]
-    result["d1"].update(_pulse_stats(run_frames, start, end, spacing))
-    k_max = int(green.index[green.chain == chain].max())
-    needed = max(drains[-1]["first"] + drains[-1]["count"], k_max + 1)
-    check_frames = run_frames[:needed]
-    bad_size = [i for i, f in enumerate(check_frames) if len(f) != 3]
-    f_start = np.array([start[f[0]] for f in check_frames])
-    gaps = np.nonzero(np.diff(f_start) > 1.5 * (period or np.inf))[0]
-    result["d1"]["run_frames_checked"] = len(check_frames)
-    if len(check_frames) < needed:
-        reasons.append(f"D1: {len(check_frames)} frames in the run, samples and drains "
-                       f"need {needed}")
-    if bad_size:
-        reasons.append(f"D1: {len(bad_size)} frames without 3 pulses (first at frame "
-                       f"{bad_size[0]})")
-    if len(gaps):
-        reasons.append(f"D1: {len(gaps)} gaps in the frames (first after frame {gaps[0]})")
-    frame_end = np.array([end[f[-1]] for f in run_frames])
-    checks = []
-    for d in drains:
-        n_lo, n_hi, verdict = _count_check(frame_end, d)
-        checks.append({"t_anchor_us": d["t_anchor_us"], "first": d["first"],
-                       "expected": d["first"] + d["count"], "n_lo": n_lo, "n_hi": n_hi,
-                       "verdict": verdict, "slots": d["slots"]})
-    first = checks[0]
-    first_ok = (drains[0]["first"] == 0 and drains[0]["slots_agree"]
-                and sum(d["first"] == 0 for d in drains) == 1)
-    disagree = [c for c, d in zip(checks, drains) if not d["slots_agree"]]
-    fm = {"first_drain": first, "first_drain_packets_ok": first_ok, "drains": len(checks),
-          "match": sum(c["verdict"] == "match" for c in checks),
-          "ambiguous": sum(c["verdict"] == "ambiguous" for c in checks),
-          "mismatch": sum(c["verdict"] == "mismatch" for c in checks),
-          "slots_disagree": len(disagree),
-          "mismatches": [c for c in checks if c["verdict"] == "mismatch"],
-          "ambiguous_drains": [c for c in checks if c["verdict"] == "ambiguous"],
-          "disagreeing_drains": disagree[:50]}
-    if not first_ok:
-        reasons.append("first drain: the three slots do not share one FIRST_SAMPLE_INDEX "
-                       "0, SAMPLE_COUNT and T_ANCHOR_US")
-    if disagree:
-        reasons.append(f"{len(disagree)} drains not in all three slots (missing evidence)")
+    full = [f for f in frames if len(f) == 3]
+    for name, full_end in (
+            ("anchor_minus_last_frame_end_us", _frame_end(full, start, led_pw)),
+            ("anchor_minus_last_light_off_us", np.array([end[f[-1]] for f in full]))):
+        since = []
+        for d in all_drains:
+            i = int(np.searchsorted(full_end, d["t_anchor_us"], side="right")) - 1
+            if i >= 0 and d["t_anchor_us"] - full_end[i] < (period or np.inf):
+                since.append(d["t_anchor_us"] - full_end[i])
+        result["d1"][name] = _stats(since)
+    capture_start, dark = float(to_mcu(0.0)), int(d1_levels[0]) == 1
     a1 = sa._a1(decode, session)
     result["a1"] = a1
+    chain_out, checks, usable = [], [], []   # usable: (k, chain, frame members)
+    # Pass 1: the first frame of every chain (a later chain after darkness that
+    # follows the last drain of the chain before).
+    firsts, after = [], None
+    for pos, c in enumerate(order):
+        ff = session_frames(start, end, frames, identity[c][0]["t_anchor_us"],
+                            capture_start, dark, after)
+        if ff is None and pos == 0:
+            reasons.append("D1: no LED-off interval before the first drain (capture must "
+                           "start before the reset)")
+            result["d1"].update(_pulse_stats(frames, start, end, spacing))
+            if clock["status"] == "partial":
+                result["diagnostic"] = _relative_mapping(timebase, c, frames, start, end,
+                                                         spacing, led_pw, chain_drains[c])
+            return finish()
+        if ff is None:
+            reasons.append(f"PPG chain {c} (bit 5): no LED-off interval of "
+                           f"{LIMITS['led_off_gap_us'] / 1e3:g} ms after the last drain of "
+                           "the chain before and new first frame before its first drain, so "
+                           "no evidence of a reconfiguration; the rest of the run is not "
+                           "evaluable")
+            break
+        firsts.append(ff)
+        after = identity[c][-1]["t_anchor_us"]
+    # Pass 2: each chain on its own frames (up to the next chain's first frame).
+    checked = 0
+    for pos, first_frame in enumerate(firsts):
+        c = order[pos]
+        dr = chain_drains[c]
+        base = identity[c][0]["first"]
+        label = "" if pos == 0 else f" (chain {c})"
+        if not dr:
+            reasons.append(f"PPG chain {c}: no drain with a reliable anchor (missing "
+                           "evidence)")
+            continue
+        run = frames[first_frame:firsts[pos + 1] if pos + 1 < len(firsts) else None]
+        if pos == 0:
+            result["d1"].update(_pulse_stats(run, start, end, spacing))
+        k_max = int(green.index[green.chain == c].max()) if np.any(green.chain == c)             else dr[-1]["first"] + dr[-1]["count"] - 1
+        needed = max(dr[-1]["first"] + dr[-1]["count"], k_max + 1) - base
+        check = run[:needed]
+        checked += len(check)
+        bad_size = [i for i, f in enumerate(check) if len(f) != 3]
+        f_start = np.array([start[f[0]] for f in check])
+        gaps = np.nonzero(np.diff(f_start) > 1.5 * (period or np.inf))[0]
+        if len(check) < needed:
+            reasons.append(f"D1: {len(check)} frames in the chain, samples and drains need "
+                           f"{needed}{label}")
+        if bad_size:
+            reasons.append(f"D1: {len(bad_size)} frames without 3 pulses (first at frame "
+                           f"{bad_size[0]}){label}")
+        if len(gaps):
+            reasons.append(f"D1: {len(gaps)} gaps in the frames (first after frame "
+                           f"{gaps[0]}){label}")
+        frame_end = _frame_end(run, start, led_pw)
+        mine = []
+        for d in dr:
+            n_lo, n_hi, verdict = _count_check(frame_end, d, base)
+            mine.append({"chain": c, "t_anchor_us": d["t_anchor_us"], "first": d["first"],
+                         "expected": d["first"] + d["count"] - base, "n_lo": n_lo,
+                         "n_hi": n_hi, "verdict": verdict, "slots": d["slots"],
+                         "slots_agree": d["slots_agree"]})
+        head = identity[c][0]
+        first_ok = ((dr[0]["first"], dr[0]["count"], dr[0]["t_anchor_us"])
+                    == (head["first"], head["count"], head["t_anchor_us"])
+                    and dr[0]["slots_agree"]
+                    and (pos > 0 or (base == 0 and sum(d["first"] == 0 for d in dr) == 1)))
+        if not first_ok:
+            reasons.append(
+                "first drain: the three slots do not share one FIRST_SAMPLE_INDEX 0, "
+                "SAMPLE_COUNT and T_ANCHOR_US with an accepted anchor" if pos == 0 else
+                f"first drain of chain {c}: not in all three slots with an accepted anchor")
+        chain_out.append({"chain": c, "base_index": base, "first_frame": first_frame,
+                          "first_drain": mine[0], "first_drain_packets_ok": first_ok,
+                          "drains": len(mine),
+                          "match": sum(m["verdict"] == "match" for m in mine),
+                          "ambiguous": sum(m["verdict"] == "ambiguous" for m in mine),
+                          "mismatch": sum(m["verdict"] == "mismatch" for m in mine)})
+        checks += mine
+        usable += [(base + q, c, f) for q, f in enumerate(run[:k_max + 1 - base])
+                   if len(f) == 3]
+    result["d1"]["run_frames_checked"] = checked
+    disagree = [m for m in checks if not m["slots_agree"]]
+    if not chain_out:
+        return finish()
+    fm = {"first_drain": chain_out[0]["first_drain"],
+          "first_drain_packets_ok": chain_out[0]["first_drain_packets_ok"],
+          "chains": chain_out, "drains": len(checks),
+          "match": sum(m["verdict"] == "match" for m in checks),
+          "ambiguous": sum(m["verdict"] == "ambiguous" for m in checks),
+          "mismatch": sum(m["verdict"] == "mismatch" for m in checks),
+          "slots_disagree": len(disagree),
+          "mismatches": [m for m in checks if m["verdict"] == "mismatch"],
+          "ambiguous_drains": [m for m in checks if m["verdict"] == "ambiguous"],
+          "disagreeing_drains": disagree[:50]}
+    if disagree:
+        reasons.append(f"{len(disagree)} drains not in all three slots (missing evidence)")
     if not a1["passed"]:
         reasons.append("A1: lost packets, AFE FIFO overflow or decode errors")
     if fm["ambiguous"]:
@@ -487,26 +626,29 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
         fm["passed"] = True if complete else None
     result["frame_mapping"] = fm
 
-    # Step 4: L_PPG per slot on the shared PPG axis.
-    fit = sa._fit_at(timebase, PPG_SLOTS[0], chain)
-    if fit is None or fit.get("nominal_rate") or fit.get("segment_problem"):
-        reasons.append("PPG time axis not valid for the first chain")
-        return finish()
-    usable = [(q, f) for q, f in enumerate(run_frames[:k_max + 1]) if len(f) == 3]
-    k = np.array([q for q, _ in usable], float)
-    t_axis = np.asarray(si.timebase_at(fit, k), float)
-    l_slot = {PPG_SLOTS[j]: t_axis + j * spacing
-              - np.array([(start[f[j]] + end[f[j]]) / 2 for _, f in usable])
-              for j in range(3)}
+    # Step 4: L_PPG per slot on the shared PPG axis of each chain.
+    k = np.array([u[0] for u in usable], float)
+    f_chain = np.array([u[1] for u in usable], int)
+    t_axis = np.full(len(usable), np.nan)
+    for c in np.unique(f_chain):
+        fit = sa._fit_at(timebase, PPG_SLOTS[0], int(c))
+        if fit is None or fit.get("nominal_rate") or fit.get("segment_problem"):
+            reasons.append(f"PPG time axis not valid for chain {int(c)}")
+            return finish()
+        mask = f_chain == c
+        t_axis[mask] = si.timebase_at(fit, k[mask])
+    centre = {key: np.array([(start[u[2][j]] + end[u[2][j]]) / 2 for u in usable])
+              for j, key in enumerate(PPG_SLOTS)}
+    l_slot = {key: t_axis + j * spacing - centre[key] for j, key in enumerate(PPG_SLOTS)}
     result["l_ppg_us"] = {key: _stats(v) for key, v in l_slot.items()}
     green_l = l_slot[PPG_SLOTS[0]]
-    result["jump_flags"] = _jumps(t_axis, green_l)
-    result["pe_check"] = _pe_check(t_axis, green_l)
+    result["jump_flags"] = _jumps(t_axis, green_l, f_chain)
+    result["pe_check"] = _pe_check(t_axis, green_l, f_chain)
 
     # Step 5: offset per event.
     rows = []
     if clock["status"] == "ok" and len(t_axis):
-        rows = _event_rows(series, timebase, stim, d0_centre, t_axis, green_l,
+        rows = _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, f_chain,
                            stabilization_s)
     used = [r for r in rows if r["offset_us"] is not None]
     result["offset_scope"] = "confirmatory" if fm["passed"] is True else "diagnostic"
@@ -523,42 +665,81 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     result["a10"] = sa.a10.check(packets)
     analysed = [e["t_us"] for e in stim if rows and e["t_us"] >= rows[0]["t_event_us"]]
     result["a6"] = sa._a6(used, analysed)
-    marks = [e for e in events if e["code"] == BOUNDARY_CODE]
-    result["a11"] = ({"status": "not_implemented"} if marks
-                     else {"status": "not_an_a11_run"})
-    if marks:
-        reasons.append("A11 run: optical A11 is not implemented in this version")
+    frames_info = {"k": k, "chain": f_chain, "centre_green": centre[PPG_SLOTS[0]]}
+    result["a11"] = _a11(events, stim, rows, d0_centre, packets, series, frames_info,
+                         timebase)
     result["events"] = rows
     return finish()
 
 
-def _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, stabilization_s):
+def _chain_spans(t_axis, f_chain):
+    return {int(c): (float(t_axis[f_chain == c].min()), float(t_axis[f_chain == c].max()))
+            for c in np.unique(f_chain)}
+
+
+def _chain_of(t, spans):
+    """The PPG chain whose frames span ``t``; before the first or after the last
+    chain, that chain; None for an event between two chains (in a restart gap:
+    no PPG frames for it). An event's interval is cut at the chain boundaries
+    (plan 11.9 step 5)."""
+    for c, (lo, hi) in spans.items():
+        if lo <= t <= hi:
+            return c
+    first = min(spans, key=lambda c: spans[c][0])
+    last = max(spans, key=lambda c: spans[c][1])
+    if t < spans[first][0]:
+        return first
+    if t > spans[last][1]:
+        return last
+    return None
+
+
+def _green_in(t_axis, green_l, f_chain, chain, lo, hi, last):
+    """Green L of the frames of ``chain`` in [lo, hi); the last frame of the
+    analysis (``last``) belongs to the interval that ends there. No chain
+    (event in a restart gap): no frame."""
+    if chain is None:
+        return 0, None
+    inside = (f_chain == chain) & (t_axis >= lo) & (
+        (t_axis < hi) | ((t_axis == last) & (hi >= last)))
+    return int(inside.sum()), (float(green_l[inside].mean()) if inside.any() else None)
+
+
+def _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, f_chain,
+                stabilization_s):
     """Per stimulus event after the warm-up: L_ECG from the D0 centre, the
-    green L_PPG of the frames in its interval and the offset."""
+    green L_PPG of the frames in its interval (midpoints between all code 3
+    events, cut at the ends of the analysis, at the PPG chain boundaries and at
+    the 20 min A6 blocks from the first analysed event) and the offset."""
     ecg = series[ECG]
     values = ecg_codes(ecg.value)[0].astype(float)
     te = np.array([e["t_us"] for e in stim], float)
     bounds = np.concatenate([[-np.inf], (te[1:] + te[:-1]) / 2, [np.inf]])
     lo_all = te[0] + stabilization_s * 1e6
-    hi_all = t_axis[-1]
+    hi_all = float(np.max(t_axis))
+    spans = _chain_spans(t_axis, f_chain)
+    analysed = te[te >= lo_all]
+    a6_start, a6_width = (analysed[0] if len(analysed) else lo_all), sa.A6_BLOCK_S * 1e6
     rows = []
     for i, e in enumerate(stim):
         if e["t_us"] < lo_all:
             continue
         r = sa.event_response(ecg.t_us, values, ecg.chain, ecg.index, e["t_us"], "ecg",
-                              (-(1 << 17), (1 << 17) - 1))
+                              ECG_CLIP)
         near = sa._nearest(ecg.t_us, e["t_us"])
         fit = sa._fit_at(timebase, ECG, int(ecg.chain[near]))
+        chain = _chain_of(e["t_us"], spans)
         row = {"event_ordinal": e["event_ordinal"], "t_event_us": e["t_us"],
-               "ecg_status": r["status"],
+               "ecg_status": r["status"], "ppg_chain": chain,
                "d0_centre_minus_te_us": float(d0_centre[i] - e["t_us"]),
                "ecg_phase": None if fit is None else float(sa._phase(e["t_us"], fit))}
         row["l_ecg_us"] = (r["center_us"] - float(d0_centre[i])
                            if r["status"] == "ok" else None)
-        lo, hi = max(bounds[i], lo_all), min(bounds[i + 1], hi_all)
-        inside = (t_axis >= lo) & ((t_axis < hi) | ((t_axis == hi_all) & (hi == hi_all)))
-        row["n_frames"] = int(inside.sum())
-        row["l_ppg_green_us"] = float(green_l[inside].mean()) if inside.any() else None
+        block = a6_start + np.floor((e["t_us"] - a6_start) / a6_width) * a6_width
+        lo = max(bounds[i], lo_all, block)
+        hi = min(bounds[i + 1], hi_all, block + a6_width)
+        row["n_frames"], row["l_ppg_green_us"] = _green_in(t_axis, green_l, f_chain, chain,
+                                                           lo, hi, hi_all)
         row["offset_us"] = (row["l_ecg_us"] - row["l_ppg_green_us"]
                             if row["l_ecg_us"] is not None
                             and row["l_ppg_green_us"] is not None else None)
@@ -573,44 +754,187 @@ def _count(rows):
     return dict(sorted(out.items()))
 
 
-def _jumps(t_axis, l_green):
-    """10 s windows from the first frame whose mean L changes >= 2.5 ms from the
-    previous window (a trigger for the per-drain check, not a verdict)."""
-    if not len(t_axis):
-        return []
-    w = np.floor((t_axis - t_axis[0]) / (LIMITS["jump_window_s"] * 1e6)).astype(int)
-    means = [float(l_green[w == i].mean()) if np.any(w == i) else None
-             for i in range(w.max() + 1)]
-    return [{"window": i, "change_us": means[i] - means[i - 1]}
-            for i in range(1, len(means))
-            if None not in (means[i], means[i - 1])
-            and abs(means[i] - means[i - 1]) >= LIMITS["jump_us"]]
+def _jumps(t_axis, l_green, f_chain):
+    """10 s windows from the first frame of each chain whose mean L changes
+    >= 2.5 ms from the previous window (a trigger for the per-drain check, not
+    a verdict)."""
+    out = []
+    for c in np.unique(f_chain):
+        t, y = t_axis[f_chain == c], l_green[f_chain == c]
+        w = np.floor((t - t[0]) / (LIMITS["jump_window_s"] * 1e6)).astype(int)
+        means = [float(y[w == i].mean()) if np.any(w == i) else None
+                 for i in range(w.max() + 1)]
+        out += [{"chain": int(c), "window": i, "change_us": means[i] - means[i - 1]}
+                for i in range(1, len(means))
+                if None not in (means[i], means[i - 1])
+                and abs(means[i] - means[i - 1]) >= LIMITS["jump_us"]]
+    return out
 
 
-def _pe_check(t_axis, l_green):
+def _pe_check(t_axis, l_green, f_chain):
     """Section 9 PE statistic, measured optically: the residual of the PPG axis
     against the emission centres is L minus its run median; per complete 30 s
-    block its median; the largest |block median| must be <= 0.2 ms. Needs two
-    complete blocks."""
+    block (blocks from the first frame of each chain) its median; the largest
+    |block median| must be <= 0.2 ms. Needs two complete blocks."""
     if not len(t_axis):
         return {"passed": None, "complete_blocks": 0}
     width = LIMITS["pe_block_s"] * 1e6
-    b = np.floor((t_axis - t_axis[0]) / width).astype(int)
-    complete = [i for i in np.unique(b) if t_axis[0] + (i + 1) * width <= t_axis[-1]]
-    if len(complete) < 2:
-        return {"passed": None, "complete_blocks": len(complete)}
     residual = l_green - np.median(l_green)
-    medians = np.array([np.median(residual[b == i]) for i in complete])
+    medians = []
+    for c in np.unique(f_chain):
+        t, y = t_axis[f_chain == c], residual[f_chain == c]
+        b = np.floor((t - t[0]) / width).astype(int)
+        medians += [float(np.median(y[b == i])) for i in np.unique(b)
+                    if t[0] + (i + 1) * width <= t[-1]]
+    if len(medians) < 2:
+        return {"passed": None, "complete_blocks": len(medians)}
     worst = float(np.max(np.abs(medians)))
-    return {"complete_blocks": len(complete), "max_abs_block_median_us": worst,
+    return {"complete_blocks": len(medians), "max_abs_block_median_us": worst,
             "passed": worst <= LIMITS["pe_block_us"]}
+
+
+def _block_axis(pool, lo, hi, fs_nominal_hz, model):
+    """Time axis fitted with ``model`` to the anchors in [lo, hi) only; None
+    when it is not valid (as ``sync_analysis._block_refit``)."""
+    fit = si.fit_timebase([p for p in pool if lo <= p["t_anchor_us"] < hi],
+                          fs_nominal_hz, model)
+    if fit is None or fit["nominal_rate"] or fit.get("segment_problem"):
+        return None
+    return fit
+
+
+def _a11(events, stim, rows, d0_centre, packets, series, frames, timebase):
+    """A11 on an A11 run (code 2 boundaries), plan 11.7 with the optical PPG of
+    11.9. Same boundary rules as ``sync_analysis._a11`` (13 marks, spacing,
+    10 s guard, response window before the next mark). Each block is a session
+    of its own: the ECG axis (line) and the shared PPG axis (segmented-10s) are
+    refitted to the anchors of the block only; per event, L_ECG on the block
+    ECG axis (input centre from D0) minus the mean green L_PPG of the frames in
+    its interval on the block PPG axis (intervals cut at the block ends and the
+    chain boundaries). Only the chains that an event of the block needs are
+    fitted; one without a valid fit leaves the block without offset. A9 of the
+    ECG per load with block-fit phases; A9 failed or a block without offset: not
+    evaluable. Passes when |high - normal| <= 0.3 ms. ``residual_corrected``
+    (run-axis offsets plus the block's mean ECG minus PPG anchor residual) is
+    reported, not a criterion."""
+    marks = [e["t_us"] for e in events if e["code"] == BOUNDARY_CODE]
+    if not marks:
+        return {"status": "not_an_a11_run"}
+    spec = sa.A11
+    if len(marks) != spec["boundaries"]:
+        return {"status": "not_evaluable",
+                "reason": f"{len(marks)} boundaries, not {spec['boundaries']}"}
+    gaps = np.diff(marks) / 1e6
+    if np.any(np.abs(gaps - spec["block_s"]) > spec["spacing_tolerance_s"]):
+        return {"status": "not_evaluable", "reason": "boundary spacing off",
+                "spacing_s": gaps.tolist()}
+    if not rows:
+        return {"status": "not_evaluable", "reason": "no analysed event"}
+    by_chain = {}
+    for p in packets:
+        if (p["channel_id"] in (ECG, *PPG_SLOTS) and p["chain_id"] is not None
+                and p["disposition"] == "accepted"):
+            by_chain.setdefault((p["channel_id"], p["chain_id"]), []).append(p)
+    ecg = series[ECG]
+    ecg_values = ecg_codes(ecg.value)[0].astype(float)
+    ppg_model = si.chain_model(si.PAIR_MODEL, PPG_SLOTS[0])
+    ecg_model = si.chain_model(si.PAIR_MODEL, ECG)
+    te = np.array([e["t_us"] for e in stim], float)
+    bounds = np.concatenate([[-np.inf], (te[1:] + te[:-1]) / 2, [np.inf]])
+    index_of = {e["event_ordinal"]: i for i, e in enumerate(stim)}
+    k, f_chain, centre = frames["k"], frames["chain"], frames["centre_green"]
+    residuals = sa._anchor_residuals(packets, timebase)
+    offsets = {"normal": [], "high": []}
+    phases = {"normal": [], "high": []}
+    corrected = {"normal": [], "high": []}
+    per_block = []
+    for b in range(spec["boundaries"] - 1):
+        lo, hi = marks[b] + spec["guard_s"] * 1e6, marks[b + 1]
+        load = "normal" if b % 2 == 0 else "high"
+        last = hi - sa.EDGE["post_us"][1]
+        inside = [r for r in rows if lo <= r["t_event_us"] < last]
+        # Report only (plan 11.7): run-axis offsets shifted by the block's mean
+        # ECG anchor residual minus its mean PPG anchor residual.
+        shift = []
+        for key in (ECG, PPG_SLOTS[0]):
+            pts = residuals[key]
+            sel = pts[(pts[:, 0] >= lo) & (pts[:, 0] < hi), 1] if len(pts) else pts
+            shift.append(float(sel.mean()) if len(sel) else None)
+        if None not in shift:
+            corrected[load] += [r["offset_us"] + shift[0] - shift[1] for r in inside
+                                if r["offset_us"] is not None]
+        ppg_t, ppg_axes, ecg_axes = np.full(len(k), np.nan), {}, {}
+        values, block_phases, valid = [], [], True
+        for r in inside:
+            i = index_of[r["event_ordinal"]]
+            pc = r["ppg_chain"]
+            if pc is None:
+                continue  # stimulus in a restart gap: no PPG frames
+            if pc not in ppg_axes:
+                pool = (si.shared_ppg_packets(by_chain, pc)
+                        or by_chain.get((PPG_SLOTS[0], pc), []))
+                fit = _block_axis(pool, lo, hi, series[PPG_SLOTS[0]].fs_nominal_hz,
+                                  ppg_model)
+                ppg_axes[pc] = fit
+                if fit is not None:
+                    mask = f_chain == pc
+                    ppg_t[mask] = si.timebase_at(fit, k[mask])
+            c = int(ecg.chain[sa._nearest(ecg.t_us, r["t_event_us"])])
+            if c not in ecg_axes:
+                fit = _block_axis(by_chain.get((ECG, c), []), lo, hi, ecg.fs_nominal_hz,
+                                  ecg_model)
+                if fit is None:
+                    ecg_axes[c] = None
+                else:
+                    mask = ecg.chain == c
+                    order = np.argsort(ecg.index[mask], kind="stable")
+                    ix = ecg.index[mask][order]
+                    ecg_axes[c] = (fit, si.timebase_at(fit, ix), ecg_values[mask][order],
+                                   ecg.chain[mask][order], ix)
+            if ppg_axes[pc] is None or ecg_axes[c] is None:
+                valid = False  # a chain that an event of the block needs has no valid fit
+                break
+            fit, t, x, ch, ix = ecg_axes[c]
+            resp = sa.event_response(t, x, ch, ix, r["t_event_us"], "ecg", ECG_CLIP)
+            known = np.isfinite(ppg_t)
+            _, l_ppg = _green_in(ppg_t[known], (ppg_t - centre)[known], f_chain[known], pc,
+                                 max(bounds[i], lo), min(bounds[i + 1], hi), np.inf)
+            if resp["status"] != "ok" or l_ppg is None:
+                continue
+            values.append(resp["center_us"] - float(d0_centre[i]) - l_ppg)
+            block_phases.append(float(sa._phase(r["t_event_us"], fit)))
+        if not valid:
+            values, block_phases = [], []
+        offsets[load] += values
+        phases[load] += block_phases
+        per_block.append({"block": b, "load": load, "n": len(inside), "n_used": len(values),
+                          "valid_fit": valid, "anchor_shift_ecg_us": shift[0],
+                          "anchor_shift_ppg_us": shift[1],
+                          "offset_us": float(np.mean(values)) if values else None})
+    a9 = {load: sa.phase_coverage(p) for load, p in phases.items()}
+    if any(c["passed"] is not True for c in a9.values()):
+        return {"status": "not_evaluable", "reason": "A9 (ECG) failed for a load type",
+                "a9": a9, "blocks": per_block}
+    if any(b["offset_us"] is None for b in per_block):
+        return {"status": "not_evaluable", "reason": "a block has no refitted offset",
+                "a9": a9, "blocks": per_block}
+    means = {load: float(np.mean(v)) for load, v in offsets.items()}
+    diff = means["high"] - means["normal"]
+    pairs = [per_block[i + 1]["offset_us"] - per_block[i]["offset_us"]
+             for i in range(0, len(per_block) - 1, 2)]
+    side = {load: float(np.mean(v)) if v else None for load, v in corrected.items()}
+    side_diff = None if None in side.values() else side["high"] - side["normal"]
+    return {"status": "evaluated", "offset_us": means, "diff_us": diff,
+            "passed": abs(diff) <= sa.LIMITS["a11_diff_us"], "pair_diffs_us": pairs,
+            "residual_corrected": {"offset_us": side, "diff_us": side_diff},
+            "blocks": per_block, "a9": a9}
 
 
 def _verdict(result):
     """Gates in the layout of ``sync_analysis._verdict``: A1, A2, A3, A9 (ECG),
     A10, the frame mapping and A4 (scored only on a passed mapping, A3 and A9),
-    A6 and A11 when the run is one of those. A not evaluable measurement leaves
-    every gate it touches open (None)."""
+    A6 and A11 when the run is one of those (same condition). A not evaluable
+    measurement leaves every gate it touches open (None)."""
     if "frame_mapping" not in result or "offset" not in result:
         return {"gates": {}, "failed": [], "not_evaluable": ["measurement"],
                 "run_passed": False, "a8": "not_evaluable", "needs_other_runs": ["a5"]}
@@ -624,8 +948,8 @@ def _verdict(result):
     gates["a4"] = None if half is None or not base_ok else half <= LIMITS["a4_half_ci_us"]
     if result["a6"]["status"] in ("evaluated", "not_evaluable"):
         gates["a6"] = result["a6"].get("passed") if base_ok else None
-    if result["a11"]["status"] != "not_an_a11_run":
-        gates["a11"] = None
+    if result["a11"]["status"] in ("evaluated", "not_evaluable"):
+        gates["a11"] = result["a11"].get("passed") if base_ok else None
     failed = [k for k, v in gates.items() if v is False]
     open_ = [k for k, v in gates.items() if v is None]
     return {"gates": gates, "failed": failed, "not_evaluable": open_,
@@ -633,7 +957,7 @@ def _verdict(result):
             "needs_other_runs": ["a5"] + ([] if "a6" in gates else ["a6"])}
 
 
-def _relative_mapping(timebase, chain, frames, start, end, spacing, drains):
+def _relative_mapping(timebase, chain, frames, start, end, spacing, led_pw, drains):
     """Diagnostic for a capture that misses the boot (probe runs). For every
     drain inside the capture, ``c = FIRST_SAMPLE_INDEX + SAMPLE_COUNT - n``, with
     n the three-pulse frames of the capture completed by ``T_ANCHOR_US`` (no
@@ -644,7 +968,7 @@ def _relative_mapping(timebase, chain, frames, start, end, spacing, drains):
     fit = sa._fit_at(timebase, PPG_SLOTS[0], chain)
     if fit is None or not full:
         return None
-    frame_end = np.array([end[f[-1]] for f in full])
+    frame_end = _frame_end(full, start, led_pw)
     cs = []
     for d in drains:
         n = int(np.searchsorted(frame_end, d["t_anchor_us"], side="right"))
