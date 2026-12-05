@@ -1005,10 +1005,49 @@ Các điều chỉnh:
   - Mọi lượt đều được báo.
   - Chỉ chuyển sang nhánh đổi mốc 11.8 khi bản FIFO trượt một tiêu chí thiết bị.
 
+#### Quy tắc cài đặt `la-sync-v1` (chốt 2026-12-05, trước mọi lần xem offset)
+
+Script `scripts/analyze_la_sync.py` (`software/device/la_sync.py`). Các quy tắc dưới đây làm rõ
+bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào của mục 9, 11.2 và 11.9.
+
+1. **Ghép đồng hồ.**
+   - Mỗi `T_e` mã 3 ghép đúng một cạnh lên D0, theo thứ tự. Ứng viên căn đầu được lọc thô: 8
+     khoảng đầu khớp trong 60 µs, sau khi quy đổi tỉ lệ ước từ chính ứng viên; tỉ lệ lệch tối đa
+     1 %. Sau đó áp đúng quy tắc ± 20 µs và phần dư ≤ 20 µs của bước 1.
+   - Có hơn một cách căn đạt thì từ chối ghép.
+   - **Cạnh D0 thừa** (không ghép được) nằm trong khoảng từ 1,5 s trước `T_e` đầu tới 0,5 s sau
+     `T_e` cuối của phiên thì từ chối ghép. Cạnh xa hơn (ví dụ của lần khởi động trước) bỏ qua.
+   - Lưu hệ số chính xác, chiều ppm và phần dư của từng cặp.
+2. **Khung quang.**
+   - Xung D1 cách xung trước lớn hơn 1,5·Δ thì mở khung mới. Mỗi khung phải đủ 3 xung; kiểm
+     liên tục tới lần rút cần dùng cuối cùng. Xung bị cắt ở đầu hoặc cuối bản ghi bị bỏ.
+   - **Khung đầu** là khung đầu tiên sau một khoảng tắt LED ≥ 20 ms trên D1. Đầu bản ghi chỉ tính là
+     khoảng tối khi D1 ở mức 1 (không sáng) lúc bắt đầu ghi.
+   - Thứ tự màu khe phải đúng xanh lá, đỏ, IR theo `0xD2`.
+3. **Gán khung.**
+   - Lần rút đầu: phải có `FIRST_SAMPLE_INDEX` = 0 ở đủ ba khe, và chỉ một lần rút có chỉ số 0.
+   - Biên 300 µs hiểu là "dưới 300 µs": khung có cạnh cuối cách `T_ANCHOR_US` < 300 µs là mơ hồ.
+   - **Một lần rút mơ hồ ở bất kỳ vị trí nào** (không chỉ lần đầu) làm lượt "không đánh giá được".
+   - Thiếu gói của một khe trong một lần rút, ba khe không cùng số đếm hoặc mốc, hoặc A1 có gói
+     mất: thiếu bằng chứng, lượt "không đánh giá được".
+   - Chỉ kết luận **lỗi thiết bị** khi bản ghi đủ (A1 đạt, đủ khe) và có lần rút lệch số đếm.
+4. **Phạm vi của offset.** Offset và A4 chỉ được chấm khi gán khung đạt, A3 đạt và A9 (ECG) đạt.
+   Ngược lại các số L và offset chỉ là chẩn đoán, không tính vào loạt.
+5. **Thay lượt `PE`.** Phần dư = L_PPG xanh lá − trung vị của lượt. Lấy trung vị phần dư trong
+   từng khối 30 s đủ; cần ít nhất 2 khối đủ; đạt khi max |trung vị khối| ≤ 0,2 ms.
+6. **Cờ nhảy** tính trên cửa sổ 10 s theo trục `f_PPG`, ngưỡng 2,5 ms như bước 3.
+7. **Từ chối đầu vào.** Bản ghi ECG có bit `SAMP` (bản nghiên cứu là FIFO), hoặc metadata có khai
+   latency, thì script dừng.
+8. **Chưa cài** (phải cài và test SYNTHETIC trước loạt xác nhận):
+   - A11: lượt có mốc mã 2 ra "không đánh giá được";
+   - nối đếm sau chuỗi mới (bit 5): lượt có chuỗi PPG thứ hai ra "không đánh giá được";
+   - phương án hai màu khi đầu thu không thấy khe xanh lá.
+
 #### Việc phải xong trước lượt xác nhận đầu tiên
 
 1. **Script** đọc bản ghi logic analyzer, ghép với bản ghi packet, tính bước 1–5. Viết và test
-   xong trước khi xem dữ liệu thật. Test SYNTHETIC:
+   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05), trừ các phần ở mục 8 của
+   quy tắc cài đặt. Test SYNTHETIC:
    - offset và L đúng đáp án, sai số < 10 µs;
    - dịch toàn bộ ánh xạ ± 1 khung mà giữ nguyên mọi tổng đếm: phép kiểm lần rút đầu bắt được;
    - lệch 1 khung trong 1 s rồi trở lại, trong cùng một cửa sổ 10 s: phép đối chiếu từng lần rút
