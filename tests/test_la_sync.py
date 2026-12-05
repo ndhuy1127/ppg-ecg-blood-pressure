@@ -17,7 +17,7 @@ The light is emitted ``D_US`` later than its generator time, as the D0 edge
 comes ``D_US`` after ``T_e``: both channels carry the same physical shift, the
 mapping removes it from both, and the offset does not depend on it.
 
-Cases of plan section 11.9 (and of the review of 2026-12-05): answers under
+Cases of plan section 11.9 (and its implementation rules of 2026-12-05): answers under
 10 us; a count-preserving global +-1 frame shift caught by the first drain; a
 one-frame slip for 1 s inside one 10 s window caught per drain (and missed by
 the window flag); an ambiguous first or later drain gives "not evaluable"; a
