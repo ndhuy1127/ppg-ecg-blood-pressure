@@ -747,8 +747,9 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     result["a2"] = sa._a2(timebase)
     result["a3"] = sa._a3(timebase, si.PAIR_MODEL)
     result["a10"] = sa.a10.check(packets)
-    analysed = [e["t_us"] for e in stim if rows and e["t_us"] >= rows[0]["t_event_us"]]
-    result["a6"] = sa._a6(used, analysed)
+    # A6 blocks are measured from the first code 3 event of the session (all
+    # events, amended 2026-12-06), the same origin as the interval cuts.
+    result["a6"] = sa._a6(used, [e["t_us"] for e in stim])
     frames_info = {"k": k, "chain": f_chain, "centre_green": centre[PPG_SLOTS[0]]}
     result["a11"] = _a11(events, stim, rows, d0_centre, packets, series, frames_info,
                          timebase)
@@ -794,7 +795,8 @@ def _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, f_chain,
     """Per stimulus event after the warm-up: L_ECG from the D0 centre, the
     green L_PPG of the frames in its interval (midpoints between all code 3
     events, cut at the ends of the analysis, at the PPG chain boundaries and at
-    the 20 min A6 blocks from the first analysed event) and the offset."""
+    the A6 blocks, from ``sa.a6_origin`` of all code 3 events) and the
+    offset."""
     ecg = series[ECG]
     values = ecg_codes(ecg.value)[0].astype(float)
     te = np.array([e["t_us"] for e in stim], float)
@@ -803,7 +805,7 @@ def _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, f_chain,
     hi_all = float(np.max(t_axis))
     spans = _chain_spans(t_axis, f_chain)
     analysed = te[te >= lo_all]
-    a6_start, a6_width = (analysed[0] if len(analysed) else lo_all), sa.A6_BLOCK_S * 1e6
+    a6_start, a6_width = sa.a6_origin(te), sa.A6_BLOCK_S * 1e6
     rows = []
     for i, e in enumerate(stim):
         if e["t_us"] < lo_all:

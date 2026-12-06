@@ -74,6 +74,38 @@ def test_latencies_and_offset_match_the_generator(clean):
     assert result["verdict"]["run_passed"] is True
 
 
+def _a6_rows(n_s, offset_of):
+    stim = [1e6 * (5 + i) for i in range(n_s)]
+    used = [{"t_event_us": t, "offset_us": offset_of((t - stim[0]) / 1e6)}
+            for t in stim if t - stim[0] >= 60e6]
+    return used, stim
+
+
+def test_a6_three_blocks_after_the_warm_up():
+    # Offset 0.6 ms higher in the first 10 min, flat after: A6 passes and the
+    # warm-up is only reported (amended 2026-12-06).
+    used, stim = _a6_rows(4205, lambda s: 30_000.0 + (600.0 if s < 600 else 0.0))
+    a6 = sa._a6(used, stim)
+    assert a6["status"] == "evaluated" and a6["passed"] is True
+    assert a6["range_us"] == pytest.approx(0.0)
+    assert a6["block_events"] == [1200, 1200, 1200]
+    assert a6["warmup_minus_block1_us"] == pytest.approx(600.0)
+
+
+def test_a6_drift_after_the_warm_up_fails():
+    used, stim = _a6_rows(4205, lambda s: 30_000.0 + 0.2 * max(s - 600, 0))  # 0.2 us/s
+    a6 = sa._a6(used, stim)
+    assert a6["status"] == "evaluated" and a6["passed"] is False
+    assert a6["range_us"] == pytest.approx(480.0, abs=1)
+
+
+def test_a6_needs_the_last_block_covered():
+    used, stim = _a6_rows(4190, lambda s: 30_000.0)   # ends 10 s short of 4200 s
+    assert sa._a6(used, stim)["status"] == "short_run"
+    used, stim = _a6_rows(4200, lambda s: 30_000.0)   # last event at 4199 s
+    assert sa._a6(used, stim)["status"] == "evaluated"
+
+
 def test_ecg_ringing_of_an_ideal_low_pass_keeps_the_centre(tmp_path):
     spec = SessionSpec(duration_s=152, stim_s=stim_times(150), stim_ecg_lowpass_hz=40.96,
                        **BASE)

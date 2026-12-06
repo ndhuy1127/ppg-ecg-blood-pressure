@@ -185,8 +185,8 @@ kiểm tra độc lập cho ánh xạ đó.
    mục 9 so offset giữa các lần khởi động, và ΔPAT của nghiên cứu so các phiên khác ngày).
 5. Lưu: file packet nhị phân thô, file `t_rx` của PC, metadata JSON, sơ đồ đấu nối,
    SHA-256 của từng file, commit firmware và commit script phân tích.
-6. **Một lần chạy 120 phút có kích thích** (thêm 2026-11-11), bằng buổi đo dài nhất, cho tiêu
-   chí A6. Lần chạy này tách khỏi phép thử nhiệt và lần chạy cả hệ 120 phút của bring-up, vì
+6. **Một lần chạy dài có kích thích** (thêm 2026-11-11) cho tiêu chí A6. Bản đầu là 120 phút,
+   bằng buổi đo dài nhất; sửa 2026-12-06 thành khoảng 72 phút chạy pin (A6 ở mục 9). Lần chạy này tách khỏi phép thử nhiệt và lần chạy cả hệ 120 phút của bring-up, vì
    LED ngoài che cửa sổ cảm biến.
 
 ## 5. Phân tích
@@ -268,8 +268,8 @@ j · Δ cho khe PPG, **không** trừ L; metadata phải để
 - A1 cộng packet thiếu của **mọi** kênh trong phiên, kể cả packet sự kiện; A2 và A3 chấm từng
   chuỗi (chuỗi dưới hai mốc thì "không đánh giá được"). A5 cần 10 lượt khác nhau (theo SHA-256 của
   raw và `SESSION_ID`), 5 lượt mỗi ngày trong hai ngày UTC, mỗi lượt đạt A1, A4, A9. A6 và A11 chỉ
-  được chấm khi A3 và A9 đạt; A6 dùng sáu khối 20 phút cố định tính từ xung kích thích đầu tiên
-  được phân tích.
+  được chấm khi A3 và A9 đạt; A6 dùng ba khối 20 phút cố định từ 600 s sau sự kiện mã 3 đầu tiên
+  của phiên (sửa 2026-12-06; bản trước: sáu khối tính từ xung đầu tiên được phân tích).
 - **A9**: pha của `T_e` trên lưới mẫu của từng kênh, `frac((T_e − a − j·Δ) / b)` với đường
   thẳng của chuỗi chứa sự kiện; báo thêm L trung bình theo từng ô pha.
 - **A3** không đạt với đường thẳng: phân tích lại **cả loạt** bằng mô hình theo đoạn (mục 9,
@@ -335,7 +335,7 @@ là đề xuất kỹ thuật, **chưa có nguồn**; căn cứ ghi ở cuối m
 | A3 | Mô hình thời gian tuyến tính | Phần dư của hồi quy mốc theo chỉ số mẫu, lấy trung vị theo khối 10 s, không vượt ± 0,2 ms trong cả lần đo, cho từng kênh (ECG dùng mốc `SAMP`) | Một đường thẳng cho cả bản ghi chỉ dùng được khi tốc độ không trôi trong lúc ghi |
 | A4 | Độ bất định của offset ECG–PPG trong một lần đo | Nửa độ rộng CI 95 % của `L_ECG,SAMP − L_PPG` ≤ 0,15 ms. Offset ước lượng bằng **trung bình** qua các sự kiện, gộp ba khe PPG sau khi cộng Δ; CI lấy bằng bootstrap theo sự kiện | Đủ nhỏ để A5 phân biệt được các lần khởi động; phép tính ở dưới |
 | A5 | Offset lặp lại giữa các lần khởi động | Giá trị lớn nhất trừ nhỏ nhất của offset qua **10 lần** (5 lần ngày thứ nhất, 5 lần vào một ngày khác, bo tắt nguồn giữa hai ngày) ≤ 0,3 ms | Bảo vệ ΔPAT giữa các phiên khác ngày; phép tính ở dưới |
-| A6 | Offset không trôi trong buổi đo dài | Lần chạy 120 phút: chia thành sáu khối 20 phút, offset của từng khối; giá trị lớn nhất trừ nhỏ nhất ≤ 0,4 ms. Lần 10 phút chỉ báo độ dốc của offset theo thời gian kèm CI, không có ngưỡng | Buổi đo dài tới 120 phút; trôi cộng thẳng vào ΔPAT giữa các lần cuff. Trong 10 phút, nhiễu của phép đo lớn hơn mức trôi cần bắt |
+| A6 | Offset không trôi trong buổi đo dài | **Sửa 2026-12-06:** lượt khoảng 72 phút chạy pin; ba khối 20 phút cố định, nửa mở, từ phút 10 tới phút 70 tính từ sự kiện mã 3 đầu tiên (600–1800, 1800–3000, 3000–4200 s); offset của từng khối, lớn nhất trừ nhỏ nhất ≤ 0,4 ms. Lượt phải có sự kiện tới giây cuối của khối 3, nếu không thì "không đánh giá được". 10 phút làm ấm chỉ báo cáo (trung bình, chênh so với khối 1, số sự kiện mỗi khối, độ dốc theo phút kèm CI). Bản trước: lượt 120 phút, sáu khối. Lần 10 phút chỉ báo độ dốc kèm CI, không có ngưỡng | Buổi đo dài tới 120 phút; trôi cộng thẳng vào ΔPAT giữa các lần cuff. Trong 10 phút, nhiễu của phép đo lớn hơn mức trôi cần bắt. Lý do sửa: ECG trên bàn phải chạy pin (cắm sạc thì nhiễu 50 Hz, A9 trượt), pin chỉ đủ khoảng 70–80 phút. Phút 70–120 của buổi đo không được kiểm |
 | A7 | Jitter theo sự kiện | **Chỉ báo cáo, không phải tiêu chí đạt/không đạt:** độ lệch chuẩn của (thời điểm đáp ứng − mốc sự kiện) từng kênh | Giá trị kỳ vọng do lượng tử một chu kỳ mẫu (chu kỳ / √12): 0,56 ms với ECG, 1,44 ms với một khe PPG. Lớn hơn hẳn thì tìm nguyên nhân |
 | A8 | Độ trễ ECG so với thiết kế | \|`L_ECG,SAMP` − 32,558 ms\| ≤ 0,98 ms, với `L_ECG,SAMP` đo theo **tâm xung** (xem dưới) | Nửa chu kỳ mẫu ECG: lệch cố định một mẫu (1,953 ms) phải bị bắt. Giá trị 32,558 ms theo mục 3 |
 | A9 | Độ phủ pha của kích thích | Chia chu kỳ mẫu của mỗi kênh thành 10 ô pha; mỗi ô có ít nhất 5 % số sự kiện (kỳ vọng 10 %) | Chỉ khi pha phủ đều thì ước lượng qua các sự kiện mới có độ phân giải dưới một mẫu |
@@ -346,7 +346,7 @@ Cách đọc (với cấu hình không có `SAMP`, dùng tiêu chí và cách đ
   giá được", không tính là đạt; khởi động lại (`SESSION_ID` mới là dãy độ lệch mới) rồi đo lại.
 - **A3 không đạt** với một đường thẳng: dùng hồi quy theo đoạn 60 s rồi xét lại A3–A6 với mô
   hình đó. Mô hình nào đạt thì đó là mô hình **bắt buộc** khi dựng thời gian cho dữ liệu buổi
-  đo, kể cả buổi 120 phút.
+  đo, kể cả buổi 120 phút (dù A6 chỉ kiểm tới phút 70, sửa 2026-12-06).
 
 **Mô hình theo đoạn (chốt 2026-11-21, trước mọi lần đo).** Cài ở
 `software/device/session_ingest.py` (`fit_timebase(..., model="segmented-60s")`,
@@ -364,7 +364,7 @@ Cách đọc (với cấu hình không có `SAMP`, dùng tiêu chí và cách đ
 
 Quy tắc chọn mô hình (một lần cho **cả loạt** kiểm định, không chọn từng lượt):
 
-- Mọi lượt của loạt kiểm định (10 lượt A5, lượt 120 phút cho A6, lượt A11) phân tích trước bằng
+- Mọi lượt của loạt kiểm định (10 lượt A5, lượt dài cho A6, lượt A11) phân tích trước bằng
   đường thẳng. Chỉ khi có ít nhất một lượt có A3 **không đạt** (không tính "không đánh giá
   được") thì phân tích lại **mọi** lượt của loạt bằng `segmented-60s`, và mọi tiêu chí phải đạt
   với cùng mô hình đó. Không chọn mô hình theo A4–A6 hay A11. A5 từ chối 10 lượt không cùng một
@@ -420,7 +420,8 @@ giữ nguyên để đối chiếu; với PPG, đoạn dưới đây thay nó.
   tục như mô hình 60 s ở trên, nút cách nhau round(10 s × 200) = 2 000 mẫu, cùng điều kiện hợp lệ:
   mỗi đoạn ít nhất 3 mốc trải ít nhất nửa đoạn, độ dốc dương; đoạn cuối ngắn hơn 5 s gộp vào đoạn
   trước). Ba khe PPG dùng chung một trục với khoảng cách khe như cũ. Cặp này cố định cho **cả loạt**
-  kiểm định (10 lượt A5, lượt 120 phút, lượt A11) và cho dữ liệu buổi đo; không đổi theo từng lượt.
+  kiểm định (10 lượt A5, lượt dài cho A6, lượt A11) và cho dữ liệu buổi đo; không đổi theo từng
+  lượt.
 - **A3 của PPG: sửa đổi riêng, ghi sau lượt chọn, áp cho các lượt từ nay.** Quy tắc duyệt trước
   lượt chỉ là thống kê *chọn mô hình* (khối 30 s); việc đổi *tiêu chí* A3 của PPG sang khối 30 s
   quyết định sau khi đã thấy lượt đó. Theo A3 gốc (khối 10 s) đoạn 10 s **không đạt** (234 µs); theo
@@ -554,11 +555,13 @@ Phân tích dùng ΔPAT: trung vị PAT của một cửa sổ trừ trung vị 
 | ΔPAT giữa hai cửa sổ | Ngẫu nhiên | Sai số chuẩn khoảng 0,8 ms | √2 × 0,56 ms, nếu hai cửa sổ độc lập |
 | Offset ECG–PPG, phần không đổi | Hệ thống, cố định | Triệt tiêu trong ΔPAT | Chỉ ảnh hưởng PAT tuyệt đối và khoảng PAT hợp lệ 80–400 ms; có thể tới 5 ms (mục 9) |
 | Offset đổi giữa các lần khởi động | Hệ thống, giữa phiên | Tối đa 0,3 ms | A5 |
-| Offset trôi trong buổi đo | Hệ thống, trong phiên | Tối đa 0,4 ms trong 120 phút | A6 |
+| Offset trôi trong buổi đo | Hệ thống, trong phiên | Tối đa 0,4 ms từ phút 10 tới phút 70; phút 70–120 chưa kiểm (sửa 2026-12-06) | A6 |
 
 - Đây là ước lượng theo các giả định ghi trong bảng, **không phải cận trên đã chứng minh**. Nếu
   A5 và A6 đạt thì sai số hệ thống của ΔPAT giữa hai phiên do thiết bị vào khoảng 0,5–0,7 ms
-  (0,7 ms nếu hai phần cộng thẳng). Phần này **không giảm** khi lấy trung bình nhiều nhịp.
+  (0,7 ms nếu hai phần cộng thẳng), chỉ cho các cửa sổ PAT từ phút 10 tới phút 70 sau khi cắm USB
+  (sửa 2026-12-06). Cửa sổ 30 s trước lần bơm cuff đầu tiên phải bắt đầu ít nhất 10 phút sau lúc
+  cắm USB, tức mốc cuff đầu tiên ít nhất 10 phút 30 s sau lúc cắm. Phần này **không giảm** khi lấy trung bình nhiều nhịp.
 - Bảng chưa gồm: độ trễ đọc FIFO của kênh PPG; pha lấy mẫu của MAX30101 đổi sau mỗi lần khởi
   động; lỗi gán khe; và sự dịch mốc do bộ lọc khi hình dạng sóng đổi.
 - **Chưa quy được các con số này ra mmHg.** Độ nhạy của PAT theo huyết áp ở quần thể và vị trí
@@ -600,7 +603,7 @@ công cụ đo trên bàn và quy tắc đổi mốc khóa trước ở mục 11
 | A4 | Offset là `L_ECG,FIFO − L_PPG`; ngưỡng giữ 0,15 ms |
 | A7 | Giữ: chỉ báo cáo |
 | A8 | **Không đánh giá được.** Không có giá trị dự báo độc lập cho `L_ECG,FIFO`: 31,555 ms chỉ là trễ bộ lọc, phần từ lúc lấy mẫu tới lúc đọc FIFO chưa đo được khi không có `SAMP` hay oscilloscope. Báo giá trị `L_ECG,FIFO` đo được để tham khảo |
-| **A10 (mới)** | **Phần dư mốc từng packet ECG.** Với mỗi packet, dự đoán mốc của mẫu cuối bằng hồi quy tuyến tính mốc theo chỉ số trên các packet hợp lệ trong **10 s ngay trước** packet đó (chỉ dùng quá khứ). \|mốc đo − mốc dự đoán\| > **0,5 ms** (hai phía) thì gắn cờ packet, cắt chuỗi, và chỉ tính tiếp sau khi có lại 10 s hợp lệ. **Đạt khi 0 lần vượt** trong mọi lần đo xác nhận (10 lần của A5, lần 120 phút của A6, lần đo A11) |
+| **A10 (mới)** | **Phần dư mốc từng packet ECG.** Với mỗi packet, dự đoán mốc của mẫu cuối bằng hồi quy tuyến tính mốc theo chỉ số trên các packet hợp lệ trong **10 s ngay trước** packet đó (chỉ dùng quá khứ). \|mốc đo − mốc dự đoán\| > **0,5 ms** (hai phía) thì gắn cờ packet, cắt chuỗi, và chỉ tính tiếp sau khi có lại 10 s hợp lệ. **Đạt khi 0 lần vượt** trong mọi lần đo xác nhận (10 lần của A5, toàn bộ lượt xác nhận A6 kể cả giai đoạn làm ấm, lần đo A11; sửa câu chữ 2026-12-06) |
 | **A11 (mới)** | **Offset theo tải.** Một lần chạy 24 phút, luân phiên khối 2 phút tải thường và tải cao theo lịch cố định (thường, cao, thường, cao…; 6 khối mỗi loại). Offset ECG–PPG tính riêng cho từng loại tải. **Đạt khi** \|offset tải cao − offset tải thường\| ≤ 0,3 ms |
 
 Căn cứ của ngưỡng (đề xuất kỹ thuật, chưa có nguồn):
@@ -1002,7 +1005,16 @@ Không đạt thì chưa làm loạt. Không dùng cách ghi ngắt quãng.
 Giữ nguyên các ngưỡng của mục 9 và 11.2:
 - **A4:** nửa độ rộng CI ≤ 0,15 ms.
 - **A5:** khoảng biến thiên ≤ 0,3 ms trên 10 lượt (5 lượt mỗi ngày, hai ngày).
-- **A6:** lượt 120 phút, đủ sáu khối 20 phút sau làm ấm, khoảng biến thiên ≤ 0,4 ms.
+- **A6 (sửa 2026-12-06, trước lượt A6; lúc sửa đã thấy lượt chạy thử bộ ghi 120 phút cắm sạc và
+  bốn lượt 10 phút đầu của loạt):** lượt khoảng 72 phút chạy pin, khởi động nguội kiểu dài như
+  loạt, logger ghi 4320 s. Ba khối 20 phút nửa mở 600–1800, 1800–3000, 3000–4200 s tính từ sự
+  kiện mã 3 đầu tiên của phiên (cùng gốc cho chấm điểm và cho chỗ cắt khoảng PPG); khoảng biến
+  thiên ≤ 0,4 ms. Ổn định 60 s vẫn áp cho các phân tích khác. Không có sự kiện tới giây cuối của
+  khối 3 thì A6 "không đánh giá được" và không thay được lượt này trong điều kiện đạt của cấu hình
+  FIFO. Báo thêm: thời gian từ lúc cắm USB tới sự kiện mã 3 đầu tiên, trung bình 60–600 s và chênh
+  so với khối 1, số sự kiện mỗi khối, độ dốc theo phút kèm CI. Lượt chạy thử bộ ghi 120 phút
+  (cắm sạc, chỉ 463 sự kiện, chỉ chẩn đoán) gợi ý offset phẳng sau 20 phút đầu, nhưng không chứng
+  minh phút 70–120.
 - **A11:** chênh lệch theo tải ≤ 0,3 ms. Giữ mục 11.7: 10 phút làm ấm, 13 mốc mã 2, bỏ 10 s
   chuyển tải cho cả hai kênh, khớp lại **cả hai trục** trong từng khối, A9 của ECG chấm riêng
   từng tải.

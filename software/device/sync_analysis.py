@@ -47,7 +47,9 @@ BOOT_B, BOOT_SEED, BLOCK_S = 2000, 20261121, 60.0
 LIMITS = {"a2_ecg_ppm": 1000.0, "a2_ppg_fraction": 0.03, "a3_us": 200.0,
           "a4_half_ci_us": 150.0, "a5_range_us": 300.0, "a6_range_us": 400.0,
           "a9_bin_fraction": 0.05, "a11_diff_us": 300.0}
-A6_BLOCK_S, A6_BLOCKS = 1200.0, 6
+# A6 (amended 2026-12-06): three 20-min blocks from 600 s after the first code 3
+# event, i.e. minutes 10-70 of a battery run (was six blocks over 120 min).
+A6_BLOCK_S, A6_BLOCKS, A6_WARMUP_S = 1200.0, 3, 600.0
 A11 = {"boundaries": 13, "block_s": 120.0, "spacing_tolerance_s": 2.0, "guard_s": 10.0}
 
 
@@ -421,30 +423,50 @@ def _slope(t, y):
     return float(np.polyfit(x, y, 1)[0]), (float(lo), float(hi))
 
 
+def a6_origin(stim_times):
+    """Start of the first A6 block: ``A6_WARMUP_S`` after the first code 3 event
+    of the session (all events, before any stabilization cut)."""
+    return min(stim_times) + A6_WARMUP_S * 1e6
+
+
 def _a6(used, stim_times):
-    """Six fixed 20-min blocks from the first analysed stimulus (plan 9, A6),
-    judged only when the stimulus spans all of them; a shorter run reports the
-    offset slope with its CI (no threshold)."""
+    """A6 (plan 9 and 11.9, amended 2026-12-06): ``A6_BLOCKS`` fixed half-open
+    blocks of ``A6_BLOCK_S`` from ``a6_origin`` (600-1800, 1800-3000,
+    3000-4200 s after the first code 3 event), judged only when the stimulus
+    covers the last block (an event at or after its last second); range of the
+    block means <= 0.4 ms. ``stim_times``: every code 3 event of the session.
+    The warm-up (events before the origin) is reported, not judged: its mean,
+    its difference from block 1, and the events per block. A shorter run
+    reports the offset slope with its CI (no threshold); a run meant for A6
+    without the full coverage is not evaluable (plan)."""
     t = np.array([r["t_event_us"] for r in used], float)
     y = np.array([r["offset_us"] for r in used], float)
     slope, ci = _slope(t, y) if len(used) else (None, None)
     if not stim_times:
         return {"status": "not_evaluable"}
-    start = min(stim_times)
-    span_s = (max(stim_times) - start) / 1e6
-    if span_s < A6_BLOCKS * A6_BLOCK_S - 2.0:
+    first, start = min(stim_times), a6_origin(stim_times)
+    width = A6_BLOCK_S * 1e6
+    span_s = (max(stim_times) - first) / 1e6
+    if max(stim_times) < start + A6_BLOCKS * width - 1e6:
         return {"status": "short_run", "span_s": span_s, "slope_us_per_min": slope,
                 "slope_ci": ci}
-    block = np.floor((t - start) / (A6_BLOCK_S * 1e6)).astype(int)
+    block = np.floor((t - start) / width).astype(int)
     means = [float(y[block == b].mean()) if np.any(block == b) else None
              for b in range(A6_BLOCKS)]
+    counts = [int(np.sum(block == b)) for b in range(A6_BLOCKS)]
+    warm = y[t < start]
+    warm_mean = float(warm.mean()) if len(warm) else None
+    out = {"block_means_us": means, "block_events": counts,
+           "warmup_mean_us": warm_mean, "warmup_events": int(len(warm)),
+           "warmup_minus_block1_us": (warm_mean - means[0]
+                                      if warm_mean is not None and means[0] is not None
+                                      else None),
+           "slope_us_per_min": slope, "slope_ci": ci}
     if any(m is None for m in means):
-        return {"status": "not_evaluable", "reason": "a 20-min block has no event",
-                "block_means_us": means}
+        return {"status": "not_evaluable", "reason": "a 20-min block has no event", **out}
     spread = max(means) - min(means)
-    return {"status": "evaluated", "block_means_us": means, "range_us": spread,
-            "passed": spread <= LIMITS["a6_range_us"], "slope_us_per_min": slope,
-            "slope_ci": ci}
+    return {"status": "evaluated", "range_us": spread,
+            "passed": spread <= LIMITS["a6_range_us"], **out}
 
 
 def _anchor_residuals(packets, timebase):
