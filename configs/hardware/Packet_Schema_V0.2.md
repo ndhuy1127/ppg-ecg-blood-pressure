@@ -236,6 +236,31 @@ bắt đầu giữa phiên vẫn nhận được trong vòng 10 s.
 > (INT2B tắt), vì mỗi sườn của xung `SAMP` ở INT2B làm bật `PLLINT` trên bo này (báo cáo
 > bring-up mục 9.4); `afe_config` của `0xE1` ghi giá trị đó. Mục 7.1 vẫn áp dụng cho bo xuất
 > được `SAMP`.
+>
+> **Độ trễ cho mốc FIFO (chốt 2026-12-06, trước lượt xác nhận đầu tiên của kế hoạch đo đồng bộ
+> mục 11.9).**
+> - Phép đo đồng bộ trên bàn (`sync_analysis`, `la_sync`): `latency_l_us` của `0xE1` và
+>   `0xF1`–`0xF3` để null; công cụ từ chối nếu có giá trị.
+> - Buổi đo nghiên cứu: `latency_l_us` của `0xE1` và `0xF1` để null kèm lý do, nên PAT không được
+>   tính (`pat:upstream_delay_unknown`), cho tới khi cấu hình FIFO đạt loạt xác nhận (A1–A6, A9,
+>   A10, A11). Sau khi đạt mới ghi giá trị.
+> - Cách tính, khóa trước lượt xác nhận đầu tiên: trong mỗi lượt của 10 lượt A5, lấy trung bình
+>   L_ECG,FIFO và trung bình L_PPG khe xanh lá trên **cùng tập sự kiện có offset** (không dùng hai
+>   bản tóm tắt riêng của từng kênh, vì chúng tính trên hai tập sự kiện khác nhau); rồi lấy trung
+>   bình đều theo lượt cho từng kênh và làm tròn một lần tới 1 µs. Hiệu hai hằng số trước khi làm
+>   tròn bằng offset trung bình của A5. `0xF2`, `0xF3` ghi trung bình quang của chính khe đó theo
+>   cùng cách, chỉ để báo cáo.
+> - L_PPG,j đo bằng mốc quang đã gồm khoảng cách khe (`t′_j = f_PPG(k) + (j − 1)·Δ`), còn ingest
+>   cộng (j − 1)·Δ rồi trừ L_j, nên L_j ghi đúng như đo, không cộng hay trừ Δ thêm lần nào.
+> - `latency_source` ghi: kế hoạch đo đồng bộ mục 11.9, `la-sync-v2`, danh sách lượt, SHA-256 của
+>   file kết quả và đầu thu quang đã dùng. Nếu khe xanh lá không đo trực tiếp được (phương án
+>   đỏ/IR của mục 11.9), `0xF1` để null.
+> - Giá trị chỉ dùng cho đúng bộ đã đo: bo, bản build firmware (ELF SHA-256), thanh ghi thu (gồm
+>   `LED_PW`, dải ADC, dòng LED), chế độ mốc FIFO và mô hình trục thời gian của phân tích. Đổi một
+>   thứ trong đó thì để null lại tới khi đo lại.
+> - L là hằng số theo kênh nên triệt tiêu trong ΔPAT khi hai phiên dùng cùng giá trị; biến thiên
+>   giữa các lần khởi động vẫn còn và do A5 kiểm. PAT tuyệt đối vẫn chưa kiểm chứng (kế hoạch mục
+>   11.1). `latency_samp_l_us`, `latency_samp_source` không dùng.
 
 Đã duyệt ngày 2026-10-24: bật xung `SAMP` của MAX30001 **luôn** và dùng làm
 mốc thời gian ECG; chốt thời điểm cạnh bằng MCPWM capture của ESP32-S3; sửa V0.2 (chưa
@@ -416,7 +441,9 @@ trên chip thật ở bring-up.
 - Kênh ECG `0xE1` (mục 7): `afe_config` ghi thêm `EN_INT2`, `SAMP_IT`, `CLR_SAMP`,
   cách chốt cạnh (MCPWM capture) và chân; độ trễ hiệu dụng ghi **theo nguồn mốc**:
   `latency_l_us` cho mốc đọc FIFO và một khóa mới cho mốc `SAMP` (ví dụ
-  `latency_samp_l_us`, kèm nguồn), nên validator metadata phải cập nhật cùng đợt.
+  `latency_samp_l_us`, kèm nguồn), nên validator metadata phải cập nhật cùng đợt. Với
+  breakout v2 (không có `SAMP`), giá trị `latency_l_us` của `0xE1` và PPG theo ghi chú đầu mục 7
+  (chốt 2026-12-06).
 - Manifest và `decode.json` ghi version schema **theo từng phiên** (`packet-v0.1`
   hoặc `packet-v0.2`), không ghi cứng `packet-v0.1`, và chép `device_info` theo từng
   `SESSION_ID` khi một raw có nhiều lần khởi động lại. Bản sao metadata đầu vào giữ

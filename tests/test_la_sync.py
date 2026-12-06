@@ -719,6 +719,39 @@ def test_chatter_long_before_the_first_frame_is_only_reported(base, clean):
     assert result["frame_mapping"] == clean["frame_mapping"]
 
 
+def test_chatter_among_earlier_boot_frames_is_only_reported(base, clean):
+    """Chatter between the frames of an earlier boot (pulse groups long before
+    the run's first frame) is not near the run (fixed 2026-12-06: the window
+    began at the first pulse group of the capture)."""
+    spec, recording, _ = base
+    t0 = float(to_la(LA_ORIGIN_US + 50_000 + 5004.0 * 10 + 3000.0))
+    result = ls.analyze(recording, _with_chatter(spec, t0), stabilization_s=5.0)
+    g = result["d1"]["glitches"]
+    assert len(g["chatter_us"]) == 1 and g["chatter_near_frames"] == 0
+    assert result["status"] == "evaluable"
+    assert result["frame_mapping"] == clean["frame_mapping"]
+
+
+def test_chatter_just_before_the_first_frame_of_the_run_is_not_evaluable(base):
+    spec, recording, _ = base
+    first = ppg_frames(spec)[0, 0] + D_US - HALF_PW
+    t0 = float(to_la(first - 10_000.0))   # 10 ms before: inside the 20 ms window
+    result = ls.analyze(recording, _with_chatter(spec, t0), stabilization_s=5.0)
+    assert result["d1"]["glitches"]["chatter_near_frames"] == 1
+    assert result["status"] == "not_evaluable"
+
+
+def test_chatter_between_the_last_frame_and_the_last_anchor_is_not_evaluable(base):
+    """The drain check sees frames up to the last anchor, so chatter there
+    counts even after the last frame the sample count needs."""
+    spec, recording, _ = base
+    last_anchor = max(ppg_drain_packets(recording))
+    t0 = float(to_la(last_anchor - 100.0 + D_US))
+    result = ls.analyze(recording, _with_chatter(spec, t0), stabilization_s=5.0)
+    assert result["d1"]["glitches"]["chatter_near_frames"] == 1
+    assert result["status"] == "not_evaluable"
+
+
 def test_glitches_on_the_light_off_edge_are_filtered(tmp_path, base, clean):
     """A 1 us pulse after every 500th light-off edge: filtered, the run is as
     clean as without glitches and the count is reported."""

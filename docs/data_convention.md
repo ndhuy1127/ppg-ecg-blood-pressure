@@ -82,7 +82,9 @@ trục thời gian ECG đường thẳng, PPG theo đoạn 10 s; v1 vẫn chạy
   mục 7). Không có `0xD2` hoặc `LED_PW` đổi trong phiên thì không cộng và gắn cờ
   `slot_offset_unknown`.
 - L là null thì thời gian không trừ L, kênh mang cờ `latency_unknown`, và PAT không được tính
-  (`pat:upstream_delay_unknown`).
+  (`pat:upstream_delay_unknown`). Với mốc FIFO, L của ECG và PPG chỉ được ghi sau khi loạt xác
+  nhận của kế hoạch đo đồng bộ mục 11.9 đạt (Packet Schema V0.2, ghi chú đầu mục 7, chốt
+  2026-12-06).
 - `timebase.csv`: `device_session_id, channel, chain_id, n_anchors, a_us, b_us, fs_hz,
   residual_sd_us, residual_block_max_us, anchor_source, nominal_rate, latency_l_us`. Chuỗi chỉ có
   một mốc dùng tốc độ danh định (`nominal_rate = True`, cờ `single_anchor_nominal_rate`).

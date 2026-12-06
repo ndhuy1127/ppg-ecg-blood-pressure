@@ -704,8 +704,10 @@ phải cận trên đã chứng minh.
 - ~~Đưa A10 vào `device_session.py` để áp quy tắc 11.4~~ (xong 2026-11-21,
   `device-features-v2`): cờ `ecg:timing_unverified`, `ecg:afe_error`, cửa sổ có cờ không tính
   PAT ([pipeline thiết bị](../../docs/protocol/device_session_pipeline.md) mục 3.4).
-- Sửa Packet Schema V0.2 mục 7 và metadata (`latency_l_us`, `latency_source` cho mốc FIFO) cho
-  khớp.
+- ~~Sửa Packet Schema V0.2 mục 7 và metadata (`latency_l_us`, `latency_source` cho mốc FIFO) cho
+  khớp.~~ (xong 2026-12-06, ghi chú đầu mục 7 của Packet Schema V0.2): đo trên bàn để null; buổi
+  đo nghiên cứu để null (không tính PAT) tới khi loạt xác nhận đạt, sau đó ghi trung bình L_ECG,FIFO
+  và L_PPG xanh lá trên cùng tập sự kiện có offset của 10 lượt A5.
 - ~~Nếu ProtoCentral trả lời có cách bật `SAMP` trên bo v2
   ([issue #2](https://github.com/Protocentral/protocentral_max30001/issues/2)), quay lại tiêu chí
   mục 9 gốc và đo lại.~~ Thay bằng mục 11.8 (2026-11-23): nhóm tự tìm ra cách lấy `SAMP`
@@ -1061,7 +1063,11 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
      nhất 69 µs (`LED_PW` mã 0) và cách nhau ít nhất 358 µs tối, nên ngưỡng 20 µs không chạm tới
      xung thật.
      Xung sau khi nối mà chỉ gồm các mảnh dưới 20 µs (rung) cũng bị bỏ và được liệt kê; nếu có
-     xung rung từ 20 ms trước khung đầu tới hết khung cuối thì lượt "không đánh giá được" (nó có
+     xung rung từ 20 ms trước khung đầu **của lượt** (khung đầu sau khoảng tắt LED, điểm 3) tới hết
+     khung cuối được dùng để kiểm (khung cuối được đếm hoặc mốc của lần rút cuối cộng 300 µs, lấy cái
+     muộn hơn) thì lượt "không đánh giá được" (sửa lỗi code 2026-12-06, phát hiện sau khi đã thấy kết
+     quả lượt xác nhận 1: code lấy nhóm xung đầu tiên của bản ghi, ở khởi động dài là nhiễu của D1
+     thả nổi lúc bo mất điện, cách lượt hàng phút; nó có
      thể bù một khe thiếu hoặc cắt khoảng tối trước khung đầu). Ngày 2026-12-06 chỉ thấy rung
      trên D1 thả nổi khi bo chưa có điện, 61 ms trước khung đầu.
    - **Khung đầu** là khung đầu tiên sau một khoảng tắt LED ≥ 20 ms trên D1. Đầu bản ghi chỉ tính là

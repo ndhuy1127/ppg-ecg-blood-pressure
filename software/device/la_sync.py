@@ -187,7 +187,10 @@ def deglitch(start, end, min_us):
     slots. A merged pulse made only of raw pulses shorter than ``min_us`` (chatter
     that adds up to ``min_us`` or more) is dropped too, and its light-on time is
     listed in ``chatter_at``: ``analyze`` makes the run not evaluable if one lies
-    from ``led_off_gap_us`` before the first frame to the end of the last frame
+    from ``led_off_gap_us`` before the first frame of the run (step 3, after the
+    LED-off interval; not the first pulse group of the capture, fixed 2026-12-06)
+    to the end of the last frame used by the checks (the later of the last
+    checked frame and the last drain anchor plus ``ambiguity_us``)
     (it could hide a missing slot or cut the darkness before the first frame;
     seen 2026-12-06 only on the floating D1 of an unpowered board). Returns
     ``(start, end, {"gaps_closed": n, "pulses_dropped": m, "chatter_at": [...]})``
@@ -538,15 +541,6 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     glitches["chatter_us"] = chatter.tolist()
     result["d1"] = {"pulses": int(len(start)), "frames": len(frames),
                     "glitches": {"raw_pulses": int(raw_pulses), **glitches}}
-    if frames:
-        lo = start[frames[0][0]] - LIMITS["led_off_gap_us"]
-        hi = end[frames[-1][-1]]
-        near = int(np.sum((chatter >= lo) & (chatter <= hi)))
-        result["d1"]["glitches"]["chatter_near_frames"] = near
-        if near:
-            reasons.append(f"D1: {near} chatter pulses (made only of pulses under "
-                           f"{LIMITS['glitch_us']:g} us) between {LIMITS['led_off_gap_us'] / 1e3:g} ms "
-                           "before the first frame and the end of the last frame")
     if not frames:
         reasons.append("D1: no light pulse")
         return finish()
@@ -613,7 +607,7 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
         firsts.append(ff)
         after = identity[c][-1]["t_anchor_us"]
     # Pass 2: each chain on its own frames (up to the next chain's first frame).
-    checked = 0
+    checked, last_end = 0, -np.inf
     for pos, first_frame in enumerate(firsts):
         c = order[pos]
         dr = chain_drains[c]
@@ -630,6 +624,11 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
         needed = max(dr[-1]["first"] + dr[-1]["count"], k_max + 1) - base
         check = run[:needed]
         checked += len(check)
+        if check:
+            last_end = max(last_end, float(end[check[-1][-1]]))
+        # The drain check counts frames up to each anchor (plus the ambiguity
+        # band), possibly beyond run[:needed].
+        last_end = max(last_end, float(dr[-1]["t_anchor_us"]) + LIMITS["ambiguity_us"])
         bad_size = [i for i, f in enumerate(check) if len(f) != 3]
         f_start = np.array([start[f[0]] for f in check])
         gaps = np.nonzero(np.diff(f_start) > 1.5 * (period or np.inf))[0]
@@ -670,6 +669,20 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
         usable += [(base + q, c, f) for q, f in enumerate(run[:k_max + 1 - base])
                    if len(f) == 3]
     result["d1"]["run_frames_checked"] = checked
+    # Chatter from led_off_gap_us before the run's first frame to the end of the
+    # last frame used by the checks (fixed 2026-12-06: the window began at the first pulse
+    # group of the capture, which on a long cold start is noise of the floating
+    # D1 of the unpowered board, minutes before the run).
+    if firsts:
+        lo = start[frames[firsts[0]][0]] - LIMITS["led_off_gap_us"]
+        hi = last_end if np.isfinite(last_end) else end[frames[-1][-1]]
+        near = int(np.sum((chatter >= lo) & (chatter <= hi)))
+        result["d1"]["glitches"]["chatter_near_frames"] = near
+        if near:
+            reasons.append(f"D1: {near} chatter pulses (made only of pulses under "
+                           f"{LIMITS['glitch_us']:g} us) between {LIMITS['led_off_gap_us'] / 1e3:g} ms "
+                           "before the first frame of the run and the end of the last frame "
+                           "used by the checks")
     disagree = [m for m in checks if not m["slots_agree"]]
     if not chain_out:
         return finish()
