@@ -1,4 +1,4 @@
-"""ECG-PPG offset with an external optical reference (la-sync-v1).
+"""ECG-PPG offset with an external optical reference (la-sync-v2).
 
 Implements hardware/test_reports/sync_10min_test_plan.md section 11.9 (approved
 2026-12-04): a logic analyzer records GPIO6 (D0, the common stimulus that also
@@ -6,11 +6,20 @@ drives the ECG input) and a phototransistor at the MAX30101 window (D1, low
 while an LED of the sensor shines). Steps of the plan:
 
 1. clock mapping: the rising D0 edges are paired one-to-one, in order, with the
-   ``0xC1`` code 3 events of the session; ``T_e = a + b t_LA`` by least squares;
-   consecutive gaps (after the slope) and residuals within 20 us, and no
-   unpaired D0 edge from 1.5 s before the first event to 0.5 s after the last
-   (edges of an earlier boot lie further out: the stimulus starts 2 s after a
-   boot); otherwise the run is not evaluable;
+   ``0xC1`` code 3 events of the session; ``T_e = f(t_LA)``, a continuous
+   piecewise-linear least-squares fit with knots every ``clock_knot_s`` of
+   ``T_e`` from the first paired event (placed on t_LA by interpolation between
+   the pairs; a last knot under half a spacing before the last event is
+   dropped, so the final segment spans 0.5-1.5 spacings and a run up to 1.5
+   spacings is one line; the end segments extrapolate); every pair kept, residuals within
+   ``clock_residual_us`` and consecutive gaps ``dT_e - df(t_LA)`` within
+   ``clock_gap_us``, and no unpaired D0 edge from 1.5 s before the first event
+   to 0.5 s after the last (edges of an earlier boot lie further out: the
+   stimulus starts 2 s after a boot); otherwise the run is not evaluable.
+   Pairs over 20 us are listed in ``clock.excursions``. Changed 2026-12-06
+   (la-sync-v2) from one line with 20 us limits: on the 120 min recorder trial
+   the clock rate drifted 0.2 ppm, mostly while the board warmed up (one line:
+   190 us), and lone events were 15-26 us late;
 2. emission centres: midpoint of the falling (light on) and rising (light off)
    D1 edges of each pulse, after the D1 glitch filter (decided 2026-12-06: a
    dark gap under ``glitch_us`` between two light pulses is closed, then a light
@@ -61,13 +70,15 @@ from software.device import sync_analysis as sa
 from software.device.features import ecg_codes
 from software.device.max30101 import LED_PW_US, SLOT_SPACING_US
 
-VERSION = "la-sync-v1"
+VERSION = "la-sync-v2"
 ECG, PPG_SLOTS = sa.ECG, sa.PPG_SLOTS
 STIM_CODE, BOUNDARY_CODE = sa.STIM_CODE, sa.BOUNDARY_CODE
 COLOURS = ("green", "red", "ir")
 LIMITS = {
-    "clock_residual_us": 20.0,     # step 1, quality of the measurement
-    "clock_gap_us": 20.0,          # step 1, consecutive gaps after the slope
+    "clock_residual_us": 50.0,     # step 1, quality of the measurement (2026-12-06)
+    "clock_gap_us": 30.0,          # step 1, consecutive gaps after the map (2026-12-06)
+    "clock_knot_s": 300.0,         # step 1, spline knot spacing on T_e (2026-12-06)
+    "clock_report_us": 20.0,       # step 1, pairs listed in clock.excursions
     "unpaired_before_us": 1.5e6,   # step 1, no stray D0 edge this close to the run
     "unpaired_after_us": 0.5e6,
     "ambiguity_us": 300.0,         # step 3, locked before any measurement
@@ -81,7 +92,13 @@ LIMITS = {
 }
 # Candidate alignments before the full fit: the clock ratio is estimated on the
 # first gaps of the candidate itself, so only gross misfits are dropped here;
-# the decision is the full fit with the 20 us rules.
+# the decision is the full fit with the step 1 limits. Bound (2026-12-06): on
+# an alignment that passes step 1, the first 8 gaps lie on one segment of slope
+# b with errors g_i = ds_i - b dl_i, |g_i| <= G (30 us), and sum g_i is the
+# difference of two residuals, |sum g| <= 2 R (100 us); the prefilter error
+# dl_i sum(g) / sum(dl) - g_i is then at most G + 2 R / 8 = 42.5 us for gaps of
+# equal length (stimulus gaps are 1 s within a few ms), under the 60 us here,
+# so the prefilter drops no eligible alignment.
 PREFILTER_GAPS, PREFILTER_US, MAX_RATE_ERROR = 8, 60.0, 0.01
 ECG_CLIP = (-(1 << 17), (1 << 17) - 1)
 
@@ -217,13 +234,49 @@ def _candidates(long_, short):
     return out
 
 
+def clock_eval(model, t_la):
+    """MCU time of LA times on the piecewise-linear map ``model`` (its
+    ``knots_la_us`` and ``knots_mcu_us``); the end segments extrapolate."""
+    xk = np.asarray(model["knots_la_us"], float)
+    yk = np.asarray(model["knots_mcu_us"], float)
+    t = np.asarray(t_la, float)
+    slope = np.diff(yk) / np.diff(xk)
+    i = np.clip(np.searchsorted(xk, t, side="right") - 1, 0, len(slope) - 1)
+    return yk[i] + slope[i] * (t - xk[i])
+
+
+def clock_fit(x, y):
+    """Continuous piecewise-linear least squares of ``y`` (MCU) on ``x`` (LA),
+    knots every ``clock_knot_s`` of ``y`` from ``y[0]`` (placed on ``x`` by
+    interpolation between the pairs); a last knot under half a spacing before
+    ``y[-1]`` is dropped, so a short final segment cannot absorb the last
+    events. Returns the model: knots on both clocks, from ``x[0]`` to
+    ``x[-1]``."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    step = LIMITS["clock_knot_s"] * 1e6
+    ky = np.arange(y[0] + step, y[-1], step)
+    if len(ky) and y[-1] - ky[-1] < step / 2:
+        ky = ky[:-1]
+    kx = np.interp(ky, y, x)
+    xk = np.r_[x[0], kx, x[-1]]
+
+    def basis(t):  # seconds from x[0]: conditioned columns
+        s = (t - x[0]) * 1e-6
+        return np.column_stack([np.ones_like(s), s]
+                               + [np.maximum(s - (k - x[0]) * 1e-6, 0.0) for k in kx])
+    coef, *_ = np.linalg.lstsq(basis(x), y - y[0], rcond=None)
+    yk = basis(xk) @ coef + y[0]
+    return {"knots_la_us": xk.tolist(), "knots_mcu_us": yk.tolist()}
+
+
 def _accept(x, y):
-    a, b = _fit(x, y)
-    residual = y - (a + b * x)
-    gaps = np.diff(y) - b * np.diff(x)
+    model = clock_fit(x, y)
+    mapped = clock_eval(model, x)
+    residual = y - mapped
+    gaps = np.diff(y) - np.diff(mapped)
     ok = (np.max(np.abs(residual)) <= LIMITS["clock_residual_us"]
           and np.max(np.abs(gaps)) <= LIMITS["clock_gap_us"])
-    return ok, a, b, residual, gaps
+    return ok, model, residual, gaps
 
 
 def map_clock(d0_rise_us, event_us):
@@ -231,8 +284,11 @@ def map_clock(d0_rise_us, event_us):
 
     ``status`` "ok"; "partial" (every edge of a short capture paired to a
     contiguous part of the events: diagnostics only); or why it failed. When
-    paired: ``a``, ``b`` (``T_e = a + b t_LA``; also as exact strings), the
-    residual per pair, ``first_edge`` and ``first_event``."""
+    paired: the map (``knots_la_us``, ``knots_mcu_us``: evaluate with
+    ``clock_eval``), slopes per segment, ``b_mean`` (with ``a``, ``b`` and exact
+    strings when the map is one line), the residual per pair, the pairs over
+    ``clock_report_us`` (residual or gap to the pair before), ``first_edge``
+    and ``first_event``."""
     rise = np.asarray(d0_rise_us, float)
     ev = np.asarray(event_us, float)
     if len(ev) < 3 or len(rise) < 3:
@@ -240,33 +296,48 @@ def map_clock(d0_rise_us, event_us):
                 "n_edges": int(len(rise))}
     found = []
     for s in _candidates(rise, ev):
-        ok, a, b, residual, gaps = _accept(rise[s:s + len(ev)], ev)
+        ok, model, residual, gaps = _accept(rise[s:s + len(ev)], ev)
         if ok:
-            found.append((s, 0, a, b, residual, gaps))
+            found.append((s, 0, model, residual, gaps))
     partial = False
     if not found:
         for s in _candidates(ev, rise):
-            ok, a, b, residual, gaps = _accept(rise, ev[s:s + len(rise)])
+            ok, model, residual, gaps = _accept(rise, ev[s:s + len(rise)])
             if ok:
-                found.append((0, s, a, b, residual, gaps))
+                found.append((0, s, model, residual, gaps))
                 partial = True
     if not found:
         return {"status": "no_alignment", "n_edges": int(len(rise)),
                 "n_events": int(len(ev))}
     if len(found) > 1:
         return {"status": "alignment_not_unique", "n_candidates": len(found)}
-    s, e0, a, b, residual, gaps = found[0]
+    s, e0, model, residual, gaps = found[0]
     n = len(residual)
-    out = {"status": "partial" if partial else "ok", "a": a, "b": b,
-           "a_exact": repr(a), "b_exact": repr(b),
-           "mcu_per_la_ppm": (b - 1) * 1e6, "la_rate_vs_mcu_ppm": (1 / b - 1) * 1e6,
+    xk, yk = np.array(model["knots_la_us"]), np.array(model["knots_mcu_us"])
+    slopes = np.diff(yk) / np.diff(xk)
+    b_mean = float((yk[-1] - yk[0]) / (xk[-1] - xk[0]))
+    te = ev[e0:e0 + n]
+    report = LIMITS["clock_report_us"]
+    big = np.abs(residual) > report
+    big[1:] |= np.abs(gaps) > report
+    out = {"status": "partial" if partial else "ok", **model,
+           "n_segments": int(len(slopes)), "segment_mcu_per_la_ppm": ((slopes - 1) * 1e6).tolist(),
+           "b_mean": b_mean,
+           "mcu_per_la_ppm": (b_mean - 1) * 1e6, "la_rate_vs_mcu_ppm": (1 / b_mean - 1) * 1e6,
            "first_edge": int(s), "first_event": int(e0), "n_paired": int(n),
            "residual_max_us": float(np.max(np.abs(residual))),
            "residual_sd_us": float(np.std(residual, ddof=1)) if n > 2 else None,
-           "gap_max_us": float(np.max(np.abs(gaps))),
-           "residuals": [[float(t), float(r)] for t, r in zip(ev[e0:e0 + n], residual)]}
+           "gap_max_us": float(np.max(np.abs(gaps))) if len(gaps) else 0.0,
+           "excursions": [{"t_event_us": float(te[i]), "residual_us": float(residual[i]),
+                           "gap_us": float(gaps[i - 1]) if i else None}
+                          for i in np.flatnonzero(big)],
+           "residuals": [[float(t), float(r)] for t, r in zip(te, residual)]}
+    if len(slopes) == 1:
+        b = float(slopes[0])
+        a = float(yk[0] - b * xk[0])
+        out.update(a=a, b=b, a_exact=repr(a), b_exact=repr(b))
     if not partial:
-        mapped = a + b * rise
+        mapped = clock_eval(out, rise)
         stray = np.ones(len(rise), bool)
         stray[s:s + n] = False
         near = stray & (mapped >= ev[0] - LIMITS["unpaired_before_us"]) & (
@@ -446,13 +517,13 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
                        "(diagnostics only)")
 
     def to_mcu(t_la):
-        return clock["a"] + clock["b"] * np.asarray(t_la, float)
+        return clock_eval(clock, t_la)
 
     paired = slice(clock["first_edge"], clock["first_edge"] + clock["n_paired"])
     paired_stim = stim[clock["first_event"]:clock["first_event"] + clock["n_paired"]]
-    d0_centre = to_mcu((d0_rise[paired] + d0_fall[paired]) / 2)
+    d0_centre = (to_mcu(d0_rise[paired]) + to_mcu(d0_fall[paired])) / 2
     te_paired = np.array([e["t_us"] for e in paired_stim], float)
-    result["d0"] = {"width_us": _stats((d0_fall - d0_rise)[paired] * clock["b"]),
+    result["d0"] = {"width_us": _stats(to_mcu(d0_fall[paired]) - to_mcu(d0_rise[paired])),
                     "centre_minus_te_plus_half_width_us": _stats(
                         d0_centre - (te_paired + sa.WIDTH_US / 2))}
 

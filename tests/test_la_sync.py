@@ -1,4 +1,4 @@
-"""Optical sync analysis (la-sync-v1) on SYNTHETIC recordings and captures.
+"""Optical sync analysis (la-sync-v2) on SYNTHETIC recordings and captures.
 
 The recording comes from the synthetic session generator (known anchor latency
 and jitter). The logic-analyzer capture is built here from the same truth: D0
@@ -21,8 +21,10 @@ Cases of plan section 11.9 (and its implementation rules of 2026-12-05): answers
 10 us; a count-preserving global +-1 frame shift caught by the first drain; a
 one-frame slip for 1 s inside one 10 s window caught per drain (and missed by
 the window flag); an ambiguous first or later drain gives "not evaluable"; a
-missing D0 pulse, a missing last pulse, a stray D0 pulse near the run and a D0
-residual over 20 us refuse the clock mapping; a drain missing in one slot is
+missing D0 pulse, a missing last pulse, a stray D0 pulse near the run and a
+lone event displaced 45 us refuse the clock mapping, a lone 25 us displacement
+is kept and listed, and a 120 min clock-rate drift is followed by the spline
+(2026-12-06); a drain missing in one slot is
 missing evidence, not a device fault; a rejected ECG event keeps its own
 frames; a new PPG chain (bit 5) continues the count after an LED-off interval,
 is not evaluable without one, and a new chain counted one frame off is a
@@ -255,13 +257,81 @@ def test_clock_mapping_refusals(base, case):
         stim = np.sort(np.append(stim, stim[0] - 600_000))
     else:
         stim = stim.copy()
-        stim[50] += 25.0
+        stim[50] += 45.0
     result = analyse(recording, spec, stim_us=stim)
     assert result["status"] == "not_evaluable"
     expected_status = "unpaired_edges" if case == "stray_near" else "no_alignment"
     assert result["clock"]["status"] == expected_status
     assert "frame_mapping" not in result
     assert result["verdict"]["run_passed"] is False
+
+
+def test_lone_late_edge_under_the_gap_limit_is_kept_and_listed(base, clean):
+    spec, recording, _ = base
+    stim = np.array(spec.stim_s) * 1e6 + spec.start_us + D_US
+    stim[50] += 25.0
+    result = analyse(recording, spec, stim_us=stim)
+    clock = result["clock"]
+    assert clock["status"] == "ok" and clock["n_paired"] == len(stim)
+    assert len(clock["excursions"]) in (1, 2)
+    assert {round(e["t_event_us"]) for e in clock["excursions"]} >= {
+        round(clock["residuals"][50][0])}
+    assert result["frame_mapping"] == clean["frame_mapping"]
+
+
+def _drifting_pairs(n=7500, warm_ppm=0.2, tau_s=600.0, late=()):
+    """Events 1 s apart over n s; the LA runs at -58.4 ppm against the MCU and
+    the rate settles by warm_ppm with time constant tau_s (the board warming up,
+    2026-12-06). ``late``: (index, us) events stamped late."""
+    te = 2e6 + 1_000_000.0 * np.arange(n) + np.linspace(0, 900, n)
+    s = (te - te[0]) * 1e-6
+    rate = -58.4e-6 - warm_ppm * 1e-6 * (1 - np.exp(-s / tau_s))
+    dt = np.diff(te)
+    t_la = 5e6 + np.r_[0.0, np.cumsum(dt * (1 - rate[1:]))]
+    te = te.copy()
+    for i, us in late:
+        te[i] += us
+    return t_la, te
+
+
+def test_spline_follows_a_slow_rate_drift_that_one_line_cannot(monkeypatch):
+    t_la, te = _drifting_pairs()
+    clock = ls.map_clock(t_la, te)
+    assert clock["status"] == "ok" and clock["n_segments"] == 25
+    assert clock["residual_max_us"] < 5 and "a" not in clock
+    assert np.allclose(ls.clock_eval(clock, t_la), te, atol=5)
+    monkeypatch.setitem(ls.LIMITS, "clock_knot_s", 1e9)  # one line
+    assert ls.map_clock(t_la, te)["status"] == "no_alignment"
+
+
+def test_spline_still_refuses_a_step_and_lists_lone_late_events():
+    t_la, te = _drifting_pairs(late=((3000, 25.0),))
+    clock = ls.map_clock(t_la, te)
+    assert clock["status"] == "ok"
+    assert [round(e["t_event_us"]) for e in clock["excursions"]][:1] == [round(te[3000])]
+    # A 40 us timestamp step from event 4000 on: the gap rule refuses it.
+    t_la, te = _drifting_pairs()
+    te[4000:] += 40.0
+    assert ls.map_clock(t_la, te)["status"] == "no_alignment"
+
+
+def test_short_final_segment_is_merged_and_a_late_last_event_is_seen():
+    """301 pairs 1 s apart, only the last event 25 us late: without the merge
+    a knot just before it would absorb the delay and bend the extrapolation."""
+    t_la = 1_000_000.0 * np.arange(301)
+    te = t_la * (1 + 50e-6) + 7.0
+    te[-1] += 25.0
+    clock = ls.map_clock(t_la, te)
+    assert clock["status"] == "ok" and clock["n_segments"] == 1
+    assert any(abs(e["t_event_us"] - te[-1]) < 1 for e in clock["excursions"])
+    ten_ms = ls.clock_eval(clock, t_la[-1] + 10_000) - ls.clock_eval(clock, t_la[-1])
+    assert abs(ten_ms - 10_000 * (1 + 50e-6)) < 0.01
+
+
+def test_clock_eval_is_continuous_and_extrapolates_the_end_segments():
+    model = {"knots_la_us": [0.0, 10.0, 30.0], "knots_mcu_us": [100.0, 120.0, 130.0]}
+    got = ls.clock_eval(model, [-5.0, 0.0, 5.0, 10.0, 20.0, 30.0, 40.0])
+    assert got.tolist() == [90.0, 100.0, 110.0, 120.0, 125.0, 130.0, 135.0]
 
 
 def test_clock_accepts_a_large_rate_error(base):

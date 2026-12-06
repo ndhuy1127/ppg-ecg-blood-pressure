@@ -886,12 +886,27 @@ Không đạt thì chưa làm loạt. Không dùng cách ghi ngắt quãng.
 
 #### Đại lượng đo
 
-1. **Đổi đồng hồ.** Ghép một–một từng cạnh lên D0 với sự kiện `0xC1` mã 3 trong cùng phiên.
-   - Kiểm thứ tự, và khoảng cách giữa hai cạnh liền nhau, **sau khi quy đổi độ dốc hai đồng
-     hồ**, khớp với khoảng cách giữa hai `T_e` liền nhau trong ± 20 µs.
-   - Hồi quy tuyến tính `T_e` theo thời điểm trên logic analyzer, trên cả lượt.
-   - `max |phần dư|` ≤ 20 µs thì phép ghép đạt; vượt thì lượt "không đánh giá được". Đây là ngưỡng
+1. **Đổi đồng hồ** (sửa 2026-12-06). Ghép một–một từng cạnh lên D0 với sự kiện `0xC1` mã 3
+   trong cùng phiên.
+   - Hồi quy `T_e` theo thời điểm trên logic analyzer bằng **đường gấp khúc liên tục**, bình
+     phương tối thiểu, điểm gãy cách nhau 300 s theo `T_e` tính từ sự kiện ghép đầu tiên, đặt lên
+     trục logic analyzer bằng nội suy giữa các cặp. Điểm gãy cuối cách sự kiện cuối dưới 150 s
+     thì bỏ, nên đoạn cuối dài 150–450 s và lượt không quá 450 s là một đường thẳng. Ngoài hai đầu
+     dùng đoạn đầu và đoạn cuối. Giữ mọi cặp, không loại điểm nào.
+   - Kiểm thứ tự, và khoảng cách giữa hai cạnh liền nhau **sau khi quy đổi qua đường hồi quy**
+     khớp với khoảng cách giữa hai `T_e` liền nhau trong ± 30 µs, kể cả qua điểm gãy.
+   - `max |phần dư|` ≤ 50 µs thì phép ghép đạt; vượt thì lượt "không đánh giá được". Đây là ngưỡng
      chất lượng của phép đo, không phải tiêu chí thiết bị.
+   - Liệt kê mọi cặp có phần dư hoặc khoảng cách vượt 20 µs, kèm thời điểm và khối tải.
+   - Lý do sửa: lượt chạy thử bộ ghi 120 phút (2026-12-06) ghép đủ và duy nhất 7492 cặp, nhưng
+     tốc độ hai đồng hồ trôi từ −58,41 tới −58,63 ppm, phần lớn trong lúc bo ấm lên. Một đường
+     thẳng cho phần dư 190 µs; đường gấp khúc 1200 s còn 83 µs ở 20 phút đầu; 300 s còn 24,9 µs.
+     Vài sự kiện lẻ trễ 15–26 µs (4/7492 vượt 20 µs, ngoài lúc chạy tải) nên ngưỡng khoảng cách
+     là 30 µs. Lượt 120 phút cho A6 không thể đạt quy tắc một đường thẳng 20 µs cũ. Khoảng
+     300 s chọn trên chính lượt này; phương pháp đóng băng từ đây và được kiểm lại trên một lượt
+     khởi động nguội độc lập. Kết quả A6/A11 báo kèm độ nhạy khi đổi sang 600 s (chỉ báo cáo).
+   - Đường gấp khúc vẫn có thể hấp thụ một độ lệch chậm của `T_e` như thể trôi đồng hồ; phép ghép
+     chỉ bắt được bước nhảy và sự kiện lẻ.
    - Báo độ dốc, phần dư theo thời gian và theo tải. Trễ cố định giữa lúc ghi GPIO và lúc đọc
      `esp_timer` đi vào hệ số chặn.
 2. **Tâm phát sáng.**
@@ -1016,7 +1031,7 @@ Các điều chỉnh:
   - Mọi lượt đều được báo.
   - Chỉ chuyển sang nhánh đổi mốc 11.8 khi bản FIFO trượt một tiêu chí thiết bị.
 
-#### Quy tắc cài đặt `la-sync-v1` (chốt 2026-12-05, trước mọi lần xem offset)
+#### Quy tắc cài đặt `la-sync-v2` (chốt 2026-12-05, trước mọi lần xem offset; bước 1 sửa 2026-12-06)
 
 Script `scripts/analyze_la_sync.py` (`software/device/la_sync.py`). Các quy tắc dưới đây làm rõ
 bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào của mục 9, 11.2 và 11.9.
@@ -1024,11 +1039,16 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
 1. **Ghép đồng hồ.**
    - Mỗi `T_e` mã 3 ghép đúng một cạnh lên D0, theo thứ tự. Ứng viên căn đầu được lọc thô: 8
      khoảng đầu khớp trong 60 µs, sau khi quy đổi tỉ lệ ước từ chính ứng viên; tỉ lệ lệch tối đa
-     1 %. Sau đó áp đúng quy tắc ± 20 µs và phần dư ≤ 20 µs của bước 1.
+     1 %. Lọc thô không bỏ cách căn nào đạt bước 1 (sửa 2026-12-06): trên một cách căn đạt, 8
+     khoảng đầu nằm trên một đoạn, sai số từng khoảng tối đa 30 µs và tổng sai số là hiệu hai
+     phần dư (tối đa 100 µs), nên sai số lọc thô tối đa 30 + 100/8 = 42,5 µs < 60 µs với khoảng
+     kích thích đều 1 s. Sau đó áp đường gấp khúc 300 s, quy tắc ± 30 µs và phần dư ≤ 50 µs của bước 1.
    - Có hơn một cách căn đạt thì từ chối ghép.
    - **Cạnh D0 thừa** (không ghép được) nằm trong khoảng từ 1,5 s trước `T_e` đầu tới 0,5 s sau
      `T_e` cuối của phiên thì từ chối ghép. Cạnh xa hơn (ví dụ của lần khởi động trước) bỏ qua.
-   - Lưu hệ số chính xác, chiều ppm và phần dư của từng cặp.
+   - Lưu các điểm gãy trên cả hai đồng hồ, ppm của từng đoạn, phần dư của từng cặp và các cặp
+     vượt 20 µs. Mọi phép quy đổi (D0, D1, đầu bản ghi) dùng cùng một đường; độ rộng D0 là hiệu
+     và tâm D0 là trung bình của hai cạnh đã quy đổi.
 2. **Khung quang.**
    - Xung D1 cách xung trước lớn hơn 1,5·Δ thì mở khung mới. Mỗi khung phải đủ 3 xung; kiểm
      liên tục tới lần rút cần dùng cuối cùng. Xung bị cắt ở đầu hoặc cuối bản ghi bị bỏ.
@@ -1115,7 +1135,8 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
 #### Việc phải xong trước lượt xác nhận đầu tiên
 
 1. **Script** đọc bản ghi logic analyzer, ghép với bản ghi packet, tính bước 1–5. Viết và test
-   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05), gồm cả A11 và nối chuỗi
+   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05; bản `la-sync-v2` 2026-12-06
+   chỉ đổi bước 1), gồm cả A11 và nối chuỗi
    bit 5; chỉ còn thiếu phương án hai màu (điểm 11 của quy tắc cài đặt). Test SYNTHETIC:
    - offset và L đúng đáp án, sai số < 10 µs;
    - dịch toàn bộ ánh xạ ± 1 khung mà giữ nguyên mọi tổng đếm: phép kiểm lần rút đầu bắt được;
@@ -1129,7 +1150,8 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
    - Chỉnh R_L và chọn đầu thu.
    - Nhận dạng khe bằng cách đổi tạm dòng LED đỏ.
    - Đo độ rộng và tâm theo màu.
-3. **Chạy thử bộ ghi 120 phút** có tải, như ở phần bố trí.
+3. **Chạy thử bộ ghi 120 phút** có tải, như ở phần bố trí. Xong 2026-12-06 (báo cáo bring-up mục
+   12.11): đạt cả bốn tiêu chí; dẫn tới sửa bước 1 (`la-sync-v2`).
 
 **Giới hạn.**
 - Phép đo chỉ cho thời điểm phát sáng tại D1. Thời điểm tích phân hiệu dụng của photodiode

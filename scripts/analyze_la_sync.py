@@ -1,4 +1,4 @@
-"""Analyse a sync run with the optical reference (la-sync-v1, plan section 11.9).
+"""Analyse a sync run with the optical reference (la-sync-v2, plan section 11.9).
 
 Inputs: one logger recording (verified against its manifest) and the sigrok VCD
 of the logic analyzer (D0 = GPIO6, D1 = phototransistor at the MAX30101
