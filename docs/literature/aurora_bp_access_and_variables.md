@@ -1,6 +1,6 @@
 # Aurora-BP: truy cập, điều khoản và đối sánh biến
 
-Ngày đọc các trang: 2026-11-25. Chỉ đọc trang công khai (README/tài liệu GitHub, trang Zenodo, tóm tắt bài báo); không tải dữ liệu, không đăng ký, không gửi biểu mẫu. Nội dung các trang được lấy qua công cụ tóm tắt trang web nên các điều khoản cần được đối chiếu lại với file PDF DUA gốc trước khi cam kết.
+Ngày đọc các trang: 2026-11-25. Chỉ đọc trang công khai (README/tài liệu GitHub, trang Zenodo, tóm tắt bài báo); không tải dữ liệu, không đăng ký, không gửi biểu mẫu. Nội dung các trang được lấy qua công cụ tóm tắt trang web nên các điều khoản cần được đối chiếu lại với file PDF DUA gốc trước khi cam kết. **Cập nhật 2026-12-06:** đã đọc toàn văn PDF DUA gốc; mục 2 viết lại theo văn bản này.
 
 ## 1. Nguồn và cách truy cập
 
@@ -24,27 +24,56 @@ Cách truy cập (theo trang Zenodo, https://zenodo.org/doi/10.5281/zenodo.19099
 
 ## 2. Điều khoản chính của DUA
 
-Nguồn: bản tóm tắt điều khoản trên https://zenodo.org/doi/10.5281/zenodo.19099166 (nội dung của file `DataUseAgreement_AuroraBPStudyData.pdf`) và ý chính trong https://github.com/microsoft/aurorabp-sample-data.
+Nguồn: **toàn văn file `DataUseAgreement_AuroraBPStudyData.pdf`**, đọc ngày 2026-12-06 (2 trang;
+MD5 `c5ec9979ee8e3ea89c2c2d0d231bcfdf`, khớp MD5 Zenodo ghi cho file). Chỉ tải file DUA, không tải
+file dữ liệu nào. Văn bản DUA không ghi số phiên bản hay ngày. Ký hiệu mục dưới đây theo đúng văn bản
+(i.A–K, ii.a–e, iii.a–d). Không lưu bản PDF vào kho mã: ii.e cấm chia sẻ cả "this agreement" cho bên
+thứ ba khi chưa có đồng ý của Microsoft; ai cần đọc thì tự tải từ Zenodo.
 
-Được phép:
-- Chỉ dùng cho nghiên cứu; không phát triển sản phẩm, không thương mại hóa.
-- Chỉ nhà nghiên cứu chính (PI) của bên nhận và người dưới sự giám sát trực tiếp của PI được dùng dữ liệu.
-- Được công bố kết quả nếu không đưa vào phần đáng kể của dữ liệu, không có thông tin mật của Microsoft hay dữ liệu cá nhân, và có trích dẫn Aurora-BP Study (và bài báo nguồn khi phù hợp).
+**Các bên và cách chấp nhận.** Thỏa thuận giữa Microsoft và "Recipient" (bên nhận dữ liệu). Văn bản
+đặt nghĩa vụ cho Recipient và "Recipient Principal Investigator" (PI). **Không có khối chữ ký**:
+câu cuối trang 2 ghi bên nhận đồng ý bị ràng buộc khi tải, truy cập hoặc dùng dữ liệu. Văn bản không
+định nghĩa Recipient là cá nhân hay cơ quan.
+
+Được phép (mục i):
+- i.A: chỉ dùng cho nghiên cứu; không phát triển sản phẩm, không thương mại hóa.
+- i.B: chỉ PI và người dưới sự giám sát trực tiếp của PI dùng dữ liệu.
+- i.K: PI được công bố kết quả nếu (i) không đưa phần đáng kể của dữ liệu vào bài, (ii) không có
+  thông tin mật của Microsoft hay dữ liệu cá nhân, (iii) có trích dẫn Aurora-BP Study kèm bài báo nguồn
+  khi phù hợp. Không có yêu cầu gửi bài cho Microsoft xem trước.
 
 Bị cấm:
-- Chuyển giao/phân phối cho nhà nghiên cứu khác (kể cả trong cùng cơ quan) hoặc bên thứ ba khi chưa có văn bản đồng ý của Microsoft; người khác phải tự lấy quyền truy cập.
-- Cố xác định danh tính hoặc liên hệ người tham gia, tái dựng thông tin cá nhân, dịch ngược dữ liệu.
-- Kết hợp (join) dữ liệu với nguồn dữ liệu khác (README GitHub và DUA cùng nêu điều này).
-- PI không được dùng dữ liệu để xây dựng phần mềm phục vụ chẩn đoán.
-- Dùng tên/logo Microsoft trong quảng bá khi chưa có đồng ý bằng văn bản; dùng sai phạm vi thỏa thuận; vi phạm pháp luật.
+- i.C và ii.e: chuyển giao, phân phối dữ liệu cho nhà nghiên cứu khác ở cùng cơ quan hoặc bên thứ ba
+  khi chưa có văn bản đồng ý của Microsoft (i.C có câu "trừ khi thỏa thuận này quy định khác", tức
+  người dưới sự giám sát trực tiếp của PI ở i.B).
+- i.F: PI không dùng dữ liệu để xây phần mềm dùng cho mục đích chẩn đoán.
+- i.G và ii.c: xác định danh tính, liên hệ người tham gia, tái dựng thông tin cá nhân; dịch ngược dữ
+  liệu.
+- **ii.b: kết hợp (join) dữ liệu với nguồn dữ liệu khác.** Văn bản không định nghĩa "join".
+- i.H, iii.b: dùng tên, logo, nhãn hiệu Microsoft trong quảng bá hoặc theo cách gợi ý Microsoft
+  bảo trợ.
+- ii.a, ii.d, iii.a, iii.c: dùng ngoài phạm vi, trái luật; sửa thông báo bản quyền; đưa dữ liệu vào
+  chương trình độc hại.
+- iii.d: phân phối dữ liệu hoặc sản phẩm dẫn xuất của dữ liệu theo giấy phép buộc công bố mã nguồn
+  (kiểu copyleft).
 
-Bảo mật: phải duy trì biện pháp hành chính, kỹ thuật, vật lý để bảo vệ tính bí mật, và theo thực hành tốt về lưu trữ/sử dụng dữ liệu (ví dụ hướng dẫn bảo mật dbGaP của NIH) áp dụng cho cả dữ liệu dẫn xuất ("any resulting data").
+Bảo mật (i.D, i.E): duy trì biện pháp hành chính, kỹ thuật, vật lý; theo thực hành tốt khi nhận, lưu
+và dùng "Data and Resultant Data" (ví dụ hướng dẫn bảo mật dbGaP của NIH). "Resultant Data" (dữ liệu
+dẫn xuất) chỉ xuất hiện ở điều này và không được định nghĩa.
 
-Dữ liệu/mã dẫn xuất: DUA không cấm công bố mã. Tuy nhiên điều khoản cấm chuyển giao dữ liệu và bảng kết quả chứa phần đáng kể của dữ liệu; đặc trưng dẫn xuất ở mức từng bản ghi có nguy cơ bị coi là "dữ liệu" nên chưa nên chia sẻ khi chưa có đồng ý của Microsoft. Đây là suy luận từ điều khoản, không phải câu chữ của DUA; cần hỏi để chắc chắn.
+Dữ liệu và mã dẫn xuất: **văn bản không có điều nào cho phép hay cấm riêng việc chia sẻ đặc trưng,
+mô hình hay mã.** Điều chắc chắn: dữ liệu dẫn xuất phải được bảo vệ như dữ liệu (i.E); bài công bố
+không chứa phần đáng kể của dữ liệu (i.K). Nhóm coi đặc trưng ở mức từng bản ghi là dữ liệu, không
+chia sẻ; mã không chứa dữ liệu thì công bố được (suy luận, không phải câu chữ của DUA).
 
-Đạo đức: DUA có điều khoản yêu cầu, khi cần thiết, xác nhận việc sử dụng đã được hội đồng đạo đức (IRB hoặc tương đương) chấp thuận theo các quy định Hoa Kỳ (45 CFR Part 46; 21 CFR Parts 50 và 56) (https://zenodo.org/doi/10.5281/zenodo.19099166). Không rõ DUA có yêu cầu giấy xác nhận miễn xét duyệt cụ thể cho dữ liệu đã khử định danh hay không.
+Đạo đức (i.I, i.J): tuân thủ luật hiện hành, kể cả hướng dẫn NIH nếu áp dụng; Recipient và PI cam
+đoan rằng, **"where necessary"**, điều kiện dùng dữ liệu đã được IRB hoặc cơ quan tương đương của bên
+nhận chấp thuận theo luật hiện hành, kể cả 45 CFR Part 46 và/hoặc 21 CFR Parts 50, 56. DUA không đòi
+nộp giấy tờ nào cho Microsoft, cũng không nói rõ khi nào là "cần thiết".
 
-Khác: dữ liệu cung cấp "nguyên trạng", Microsoft không bảo đảm độ chính xác/tính sẵn có và không hỗ trợ; mức bồi thường tối đa theo DUA là 5 USD (cùng nguồn).
+Không có trong văn bản: thời hạn, chấm dứt, thời gian lưu giữ, nghĩa vụ xóa dữ liệu, luật áp dụng.
+
+Khác: dữ liệu cấp "AS-IS", không bảo đảm; bồi thường trực tiếp tối đa 5 USD.
 
 ## 3. Mô tả dữ liệu
 
@@ -137,9 +166,9 @@ Chú ý khi dùng: nếu kế hoạch của nhóm có so sánh hoặc huấn luy
 Ngày đọc các trang: 2026-11-25.
 
 1. ~~Quy trình truy cập thực tế~~: đã kiểm ngày 2026-12-01 (mục 1): tải thẳng, không biểu mẫu, không đăng nhập; mỗi người dùng phải tự lấy quyền truy cập.
-2. Ai ký DUA, có cần chữ ký cơ quan chủ quản hay không: trang chỉ nêu việc chấp nhận bằng hành vi tải/sử dụng và vai trò PI; chưa rõ. Cần đọc PDF DUA gốc.
+2. ~~Ai ký DUA~~: đã đọc PDF gốc ngày 2026-12-06 (mục 2): không có khối chữ ký, chấp nhận bằng việc tải, truy cập hoặc dùng; không đòi chữ ký cơ quan. Văn bản không định nghĩa Recipient là cá nhân hay cơ quan, nên người tải phải là PI hoặc người dưới sự giám sát trực tiếp của PI, sau khi PI đồng ý chịu trách nhiệm.
 3. Điều khoản "không kết hợp dữ liệu" có cấm dùng chung với PulseDB hoặc dữ liệu của nhóm trong cùng một mô hình không; và điều khoản "không xây phần mềm chẩn đoán" ảnh hưởng đến mục tiêu ước lượng huyết áp thế nào.
-4. DUA có yêu cầu giấy chấp thuận/miễn xét duyệt của hội đồng đạo đức bên nhận không (điều khoản J nêu "khi cần thiết", theo quy định Hoa Kỳ).
-5. Có được chia sẻ đặc trưng dẫn xuất hoặc mã ở mức bản ghi không (cần đồng ý bằng văn bản theo điều khoản chuyển giao).
+4. Giấy đạo đức (i.J): DUA chỉ có lời cam đoan "where necessary", không đòi nộp giấy. Còn mở: theo quy định của trường, phân tích dữ liệu công khai đã khử định danh có cần văn bản miễn xét duyệt không (cùng câu hỏi với đơn CAS-BP).
+5. Đặc trưng dẫn xuất và mã: DUA không có điều riêng (mục 2). Nhóm không chia sẻ đặc trưng mức bản ghi; muốn chia sẻ thì xin văn bản đồng ý của Microsoft.
 6. Số người, số phiên, số cặp có đủ ECG + PPG + tham chiếu (mục 5), đơn vị và quy ước của `date_time`, định nghĩa điểm mốc của rPAT, bước sóng/màu kênh PPG, cấu hình dẫn ECG: chỉ biết sau khi có dữ liệu hoặc đọc đầy đủ docs/README.md và bài báo.
 7. Một số trang chỉ đọc được qua bản tóm tắt tự động; bài báo IEEE (https://ieeexplore.ieee.org/document/9721156) chưa đọc toàn văn; số liệu 1125 người lấy từ bản tóm tắt tìm kiếm của trang Microsoft Research.

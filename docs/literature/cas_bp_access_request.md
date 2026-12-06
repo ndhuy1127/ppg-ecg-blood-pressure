@@ -11,9 +11,9 @@
 
 | Thành phần | Ai làm | Ghi chú |
 | --- | --- | --- |
-| Mẫu đơn PDF trang 1: thông tin PI (họ tên, chức danh, cơ quan, email, địa chỉ) | Thầy | PI phải là thầy: DUA chỉ cho PI và người dưới sự hướng dẫn trực tiếp của PI dùng dữ liệu |
-| Mẫu đơn trang 2: người cùng nghiên cứu (họ tên, chức danh, cơ quan, email, **chữ ký**) | Huy, Linh, Đức&nbsp;Anh | Ghi đủ cả nhóm ngay từ đầu: người không có tên không được giữ hay xem dữ liệu, và thêm người sau phải xin duyệt lại. Mỗi người tự ký |
-| Mẫu đơn trang 3: DUA mục A–K và lời xác nhận của PI (tên, chữ ký, ngày) | Thầy | Thầy ký là xác nhận đã đọc đề cương và thông tin người cùng nghiên cứu là đúng |
+| Mẫu đơn PDF trang 1, nửa trên: thông tin PI (họ tên, chức danh, cơ quan, email, địa chỉ) | Thầy | PI phải là thầy: DUA chỉ cho PI và người dưới sự hướng dẫn trực tiếp của PI dùng dữ liệu |
+| Mẫu đơn trang 1, nửa dưới (5 khối): người cùng nghiên cứu (họ tên, chức danh, cơ quan, email, **chữ ký**) | Huy, Linh, Đức&nbsp;Anh | Ghi đủ cả nhóm ngay từ đầu: người không có tên không được giữ hay xem dữ liệu, và thêm người sau phải xin duyệt lại. Mỗi người tự ký |
+| Mẫu đơn trang 2: DUA mục A–K, lời xác nhận của PI (tên, chữ ký, ngày) và mục Attachments. Trang 3 chỉ là ghi chú nơi gửi | Thầy | Thầy ký là xác nhận đã đọc đề cương và thông tin người cùng nghiên cứu là đúng |
 | Đề cương nghiên cứu (research protocol), 2–3 trang tiếng Anh | Huy soạn, thầy duyệt | Mục 4 của file này. **Dữ liệu chỉ được dùng trong phạm vi đề cương**, nên mọi phân tích dự định phải có trong đó |
 | CV của PI | Thầy | Mẫu đơn nhấn mạnh hai file đính kèm là đề cương và CV của PI |
 | Văn bản miễn xét duyệt đạo đức của cơ quan (nếu có) | Thầy | Không bắt buộc trong mẫu, nhưng mẫu nói quá trình duyệt có thể cần xét duyệt đạo đức; thầy đã gợi ý xin văn bản này |
@@ -21,7 +21,7 @@
 
 ## 2. Các điều khoản DUA cần lưu ý cho thiết kế
 
-Tóm tắt mẫu đơn trang 3 và README:
+Tóm tắt mẫu đơn trang 2 và README:
 
 | Mục | Nội dung | Hệ quả cho nhóm |
 | --- | --- | --- |
@@ -178,4 +178,4 @@ xét duyệt (mục 4.8), biến thời gian của baseline static và các đ�
 - Thầy đồng ý đứng tên PI và duyệt đề cương.
 - Mỗi người có tên kiểm máy mình bật được mã hóa ổ đĩa trước khi nhận dữ liệu.
 - Tên hội đồng đạo đức của nghiên cứu gốc (mục 4.8).
-- Chữ ký của Huy, Linh, Đức Anh trên trang 2 và của thầy trên trang 3.
+- Chữ ký của Huy, Linh, Đức Anh ở nửa dưới trang 1 và của thầy ở trang 2.
