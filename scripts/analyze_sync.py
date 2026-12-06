@@ -95,8 +95,11 @@ def run(recording_dir, output, session_index=0, raw_root=None,
 def run_a5(run_paths, output, raw_root=None):
     json_path, _ = check_output(output, raw_root)
     runs = [json.loads(Path(p).read_text(encoding="utf-8")) for p in run_paths]
-    dates = [(r["provenance"].get("pc_start_time_utc") or "")[:10] for r in runs]
-    identities = [(r["provenance"].get("raw_sha256"), r.get("session_id")) for r in runs]
+    # Reports of analyze_sync keep these in "provenance", those of
+    # analyze_la_sync (plan 11.9) in "inputs".
+    src = [r.get("provenance") or r.get("inputs") or {} for r in runs]
+    dates = [(s.get("pc_start_time_utc") or "")[:10] for s in src]
+    identities = [(s.get("raw_sha256"), r.get("session_id")) for s, r in zip(src, runs)]
     result = sa.a5(runs, dates, identities)
     result["runs"] = [str(p) for p in run_paths]
     result["dates"] = dates

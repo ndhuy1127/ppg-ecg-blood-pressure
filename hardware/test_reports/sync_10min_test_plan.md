@@ -505,6 +505,74 @@ giữ nguyên để đối chiếu; với PPG, đoạn dưới đây thay nó.
   của từng chuỗi; `scripts/analyze_sync.py` và phép gộp A5 dùng cặp mô hình; khóa cấu hình ở
   `scripts/run_rq1_analysis.py` cập nhật cùng lúc.
 
+**Sửa đổi 2026-12-06: trục thời gian ECG theo đoạn (chốt sau khi đã thấy năm lượt xác nhận ngày 1
+và lượt A6, trước lượt dùng để chọn).** Đoạn này thay quy tắc "ECG giữ đường thẳng" của sửa đổi
+2026-11-26. Trục PPG `segmented-10s` giữ nguyên.
+
+- **Lý do.** Lượt A6 chạy pin, khởi động nguội (báo cáo bring-up mục 12.13): A3 của ECG với một
+  đường thẳng là 469 µs. Tốc độ ECG so với đồng hồ MCU đổi khoảng 0,85 ppm trong 30 phút đầu
+  (−5,18 ppm ở phút 0–10, −6,0 ppm từ phút 30). Buổi đo thật cũng khởi động nguội và dài tới 120
+  phút, nên đường thẳng không dùng được cho dữ liệu buổi đo. Lượt 10 phút không bắt được vì đường
+  thẳng ngắn tự bám theo. Lựa chọn 2026-11-26 dựa trên một lượt 20 phút với bo đã ấm (38 µs).
+- **Công khai.** Sửa đổi này làm sau khi đã thấy A3 và offset của năm lượt ngày 1 và lượt A6.
+  Kết quả theo cặp cũ giữ nguyên trong báo cáo. Ứng viên và thứ tự cố định trước lượt chọn; không
+  chọn theo A4–A6 hay A11.
+- **Ứng viên, xét theo thứ tự:**
+  1. `segmented-300s`: hàm tuyến tính từng đoạn liên tục như mô hình 60 s, nút cách nhau
+     round(300 s × 512) = 153 600 mẫu;
+  2. `segmented-60s-cut`: như trên, nút cách nhau 30 720 mẫu.
+
+  Cả hai dùng quy tắc cắt và gộp của trục PPG 10 s (chốt 2026-11-27) với bước bằng độ dài đoạn,
+  để chịu được khoảng trống mốc ở đầu bản ghi. Dung sai khoảng trống giữ đúng 16 mẫu như cài đặt
+  (một gói ECG; giới hạn chặn đoạn không có mốc, không phải sai số đo): cắt khi khoảng trống dài hơn
+  153 616 hoặc 30 736 mẫu. Không dùng 10 s cho ECG: nút dày hơn khối thì A3
+  gần như mất tác dụng. A2 vẫn dùng đường thẳng.
+- **A3 của ECG** giữ nguyên: trung vị phần dư theo khối 10 s, ± 0,2 ms, trên cả lượt, phần dư
+  lấy quanh hàm gấp khúc; báo kèm A3 của đường thẳng.
+- **Lượt chọn:**
+  - khởi động nguội kiểu dài (bo rút USB ít nhất 5 phút), laptop chạy pin, firmware và bố trí như
+    loạt; logger ghi ít nhất 2 400 s (phủ giai đoạn tốc độ đổi ở lượt A6);
+  - lượt chọn không tính vào loạt;
+  - chỉ chấm mốc ECG bằng `scripts/select_ecg_timebase.py`: không phân tích đáp ứng kích thích,
+    không tính offset, không xem D0/D1;
+  - lượt chỉ dùng được khi bản ghi có đúng một phiên thiết bị (khởi động nguội, logger chờ cổng
+    trước khi cắm) với đúng một chuỗi ECG, tốc độ danh định ECG 512 Hz, mốc trải ít nhất 2 400 s
+    và không có khoảng trống giữa hai mốc liên tiếp quá 10 s (để thấy được giai đoạn làm ấm);
+    không thì làm lại.
+- **Quy tắc chọn:** lấy ứng viên đầu tiên hợp lệ (không có `segment_problem`) và có A3 của ECG
+  ≤ 0,2 ms. Cả hai trượt thì cấu hình FIFO không đạt (mục 11, "Cách đọc"), theo nhánh của mục 11.8.
+- **Áp dụng cho cả loạt** với một cặp mô hình duy nhất:
+  - năm lượt ngày 1 phân tích lại bằng cặp được chọn; đây là bằng chứng hồi cứu, báo cả kết quả
+    theo cặp cũ;
+  - năm lượt ngày 2, lượt A6 chạy lại và lượt A11 phân tích bằng cặp được chọn;
+  - lượt A6 ngày 2026-12-06 chỉ báo cáo. Nó vẫn "không đánh giá được" vì có xung rung D1, nên phải
+    chạy lại;
+  - dữ liệu buổi đo: `device_session_v2.json` ghi cặp được chọn.
+
+  Ngày 2 chạy trước khi có lượt chọn thì chỉ xem chất lượng ghi (gói mất, logic analyzer), không xem
+  A3 hay offset cho tới khi chọn xong.
+- **Chạy lại A6:** kẹp chặt 3DU và cố định dây D1, kiểm quang đủ 5 phút (quy tắc cài đặt điểm 12),
+  rồi rút bo ít nhất 5 phút, khởi động nguội, chạy pin. Báo thời gian từ lúc cắm USB tới sự kiện
+  mã 3 đầu tiên, và offset theo từng phút cùng A6.
+- **Giới hạn:**
+  - A3 chấm trên chính các mốc dùng để khớp. Trục theo đoạn có thể nuốt phần trôi chậm của độ trễ
+    đọc FIFO vào trục ECG. Phần đó vẫn hiện trong offset so với logic analyzer (A6, A11), nhưng
+    không có tham chiếu độc lập cho thời điểm lấy mẫu ECG, và trôi ngược chiều của ECG và PPG có
+    thể bù nhau.
+  - A10 dùng hồi quy nhân quả 10 s riêng nên không đổi; trôi chậm vẫn có thể lọt A10.
+  - Phút 70–120 của buổi đo vẫn chưa được kiểm (A6).
+  - Mốc cuff không hiệu chỉnh lại trục ECG. Một cửa sổ 30 s có thể mang sai lệch mà trung bình
+    khối 20 phút không thấy; lịch sử nhiệt, tải hay giờ cuff khác nhau giữa các phiên có thể biến
+    nó thành ΔPAT giả.
+- **Đã cài 2026-12-06:**
+  - `session_ingest`: cặp `ecg-segmented-300s-ppg-segmented-10s` và
+    `ecg-segmented-60s-ppg-segmented-10s`;
+  - `la_sync` và `scripts/analyze_la_sync.py --timebase-model`;
+  - `scripts/select_ecg_timebase.py`;
+  - test SYNTHETIC ở `tests/test_ecg_segmented_timebase.py`.
+
+  `device_session_v2.json` và khóa ở `scripts/run_rq1_analysis.py` đổi sau lượt chọn.
+
 **Cách đo độ trễ (sửa 2026-11-11 sau khi thảo luận).** Thời điểm của đáp ứng lấy ở **tâm
 xung**: trung điểm của hai lần cắt mức 50 % ở sườn lên và sườn xuống của đáp ứng. Tâm xung vào
 bằng mốc sự kiện cộng nửa độ rộng xung, với độ rộng xung đo bằng oscilloscope. Giá trị thiết kế
@@ -621,7 +689,8 @@ Căn cứ của ngưỡng (đề xuất kỹ thuật, chưa có nguồn):
 được". Không đạt thì không tính PAT từ thiết bị (như mục 9), không nới ngưỡng.
 
 - Mô hình thời gian: từ 2026-11-26 dùng cặp cố định ECG đường thẳng, PPG `segmented-10s` cho cả loạt
-  (mục 9, "Sửa đổi 2026-11-26"); không còn chuyển sang đoạn 60 s khi A3 trượt. A3 không đạt với cặp
+  (mục 9, "Sửa đổi 2026-11-26"); không còn chuyển sang đoạn 60 s khi A3 trượt. Sửa 2026-12-06: trục
+  ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng (mục 9, "Sửa đổi 2026-12-06"). A3 không đạt với cặp
   này thì A4–A6 và A11 "không đánh giá được" (A10 không phụ thuộc mô hình); A9 không đạt thì A4–A6
   và A11 "không đánh giá được", khởi động lại và đo lại.
 - A11: kiểm A9 **riêng cho từng loại tải**, để chênh lệch về pha không thành chênh lệch offset giả.
@@ -1115,14 +1184,14 @@ bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào củ
    - Khung q của chuỗi ứng với mẫu k0 + q, với k0 là `FIRST_SAMPLE_INDEX` của lần rút đầu. Mỗi
      chuỗi chỉ dùng khung của mình, tới khung đầu của chuỗi sau.
 9. **Chia khoảng PPG theo sự kiện.**
-   - Khoảng của mỗi sự kiện được cắt ở biên chuỗi và ở biên khối A6 20 phút, tính từ sự kiện đầu
-     được phân tích.
+   - Khoảng của mỗi sự kiện được cắt ở biên chuỗi và ở biên khối A6 20 phút, tính từ 600 s sau
+     sự kiện mã 3 đầu tiên (sửa 2026-12-06, cùng gốc với A6).
    - Sự kiện nằm giữa hai chuỗi (trong khoảng tắt LED) không có khung PPG, nên không có offset.
 10. **A11** (mục 11.7, phía PPG đo quang).
     - Quy tắc mốc giữ như mục 11.7: 13 mốc, khoảng cách, bỏ 10 s, cửa sổ đáp ứng kết thúc trước
       mốc kế.
-    - Mỗi khối khớp lại trục ECG (đường thẳng) và trục PPG chung (`segmented-10s`) chỉ trên mốc
-      trong khối.
+    - Mỗi khối khớp lại trục ECG (mô hình ECG của cặp; đường thẳng trước sửa đổi 2026-12-06 ở mục
+      9) và trục PPG chung (`segmented-10s`) chỉ trên mốc trong khối.
     - Offset của sự kiện = L_ECG trên trục khối − trung bình L_PPG xanh lá trên trục khối. Khoảng
       PPG cắt ở biên khối.
     - Chỉ khớp những chuỗi mà sự kiện của khối cần. Chuỗi cần mà khớp không hợp lệ thì khối không

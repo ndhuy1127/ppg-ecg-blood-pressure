@@ -460,7 +460,7 @@ def _pulse_stats(frames, start, end, spacing):
 # ---------------------------------------------------------------- main analysis
 
 def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATION_S,
-            d0="D0", d1="D1"):
+            d0="D0", d1="D1", timebase_model=si.PAIR_MODEL):
     """One run: ``recording`` from ``session_ingest.load_recording``, ``capture``
     from ``parse_vcd``/``read_vcd``. See the module docstring. ``status`` is
     "evaluable" or "not_evaluable" (a problem of the measurement, listed in
@@ -475,8 +475,10 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     if any(p["channel_id"] == ECG and p["status"] >> 8 & 1 for p in packets):
         raise LaSyncError("ECG packets carry SAMP anchors (bit 8): this analysis is for "
                           "FIFO anchors")
+    if timebase_model not in si.PAIR_MODELS:
+        raise LaSyncError(f"timebase_model must be one of {si.PAIR_MODELS}")
     series, timebase, ingest_flags = si.session_series(recording, session_index,
-                                                       si.PAIR_MODEL)
+                                                       timebase_model)
     for key in (ECG, *PPG_SLOTS):
         if key not in series:
             raise LaSyncError(f"No {key} samples in the session")
@@ -493,7 +495,7 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
         if name not in channels:
             raise LaSyncError(f"Channel {name} not in the capture")
     result = {"method": VERSION, "limits": LIMITS, "session_id": sid,
-              "timebase_model": si.PAIR_MODEL, "slot_spacing_us": spacing,
+              "timebase_model": timebase_model, "slot_spacing_us": spacing,
               "led_pw_us": led_pw,
               "capture_end_us": capture["end_us"], "ingest_flags": ingest_flags}
     colours = tuple(series[k].name for k in PPG_SLOTS)
@@ -742,17 +744,19 @@ def analyze(recording, capture, session_index=0, stabilization_s=sa.STABILIZATIO
     result["l_ecg_us"] = _stats([r["l_ecg_us"] for r in rows])
     result["offset"] = sa.offset_summary([r["offset_us"] for r in used],
                                          [r["t_event_us"] for r in used])
+    # Report only (plan section 9, amended 2026-12-06): minute means beside A6.
+    result["offset_by_minute_us"] = sa._by_minute(used)
     result["a9"] = {ECG: sa.phase_coverage([r["ecg_phase"] for r in used
                                             if r["ecg_phase"] is not None])}
     result["a2"] = sa._a2(timebase)
-    result["a3"] = sa._a3(timebase, si.PAIR_MODEL)
+    result["a3"] = sa._a3(timebase, timebase_model)
     result["a10"] = sa.a10.check(packets)
     # A6 blocks are measured from the first code 3 event of the session (all
     # events, amended 2026-12-06), the same origin as the interval cuts.
     result["a6"] = sa._a6(used, [e["t_us"] for e in stim])
     frames_info = {"k": k, "chain": f_chain, "centre_green": centre[PPG_SLOTS[0]]}
     result["a11"] = _a11(events, stim, rows, d0_centre, packets, series, frames_info,
-                         timebase)
+                         timebase, timebase_model)
     result["events"] = rows
     return finish()
 
@@ -889,12 +893,13 @@ def _block_axis(pool, lo, hi, fs_nominal_hz, model):
     return fit
 
 
-def _a11(events, stim, rows, d0_centre, packets, series, frames, timebase):
+def _a11(events, stim, rows, d0_centre, packets, series, frames, timebase,
+         timebase_model=si.PAIR_MODEL):
     """A11 on an A11 run (code 2 boundaries), plan 11.7 with the optical PPG of
     11.9. Same boundary rules as ``sync_analysis._a11`` (13 marks, spacing,
     10 s guard, response window before the next mark). Each block is a session
-    of its own: the ECG axis (line) and the shared PPG axis (segmented-10s) are
-    refitted to the anchors of the block only; per event, L_ECG on the block
+    of its own: the ECG axis (fit model of ``timebase_model``) and the shared
+    PPG axis (segmented-10s) are refitted to the anchors of the block only; per event, L_ECG on the block
     ECG axis (input centre from D0) minus the mean green L_PPG of the frames in
     its interval on the block PPG axis (intervals cut at the block ends and the
     chain boundaries). Only the chains that an event of the block needs are
@@ -923,8 +928,8 @@ def _a11(events, stim, rows, d0_centre, packets, series, frames, timebase):
             by_chain.setdefault((p["channel_id"], p["chain_id"]), []).append(p)
     ecg = series[ECG]
     ecg_values = ecg_codes(ecg.value)[0].astype(float)
-    ppg_model = si.chain_model(si.PAIR_MODEL, PPG_SLOTS[0])
-    ecg_model = si.chain_model(si.PAIR_MODEL, ECG)
+    ppg_model = si.chain_model(timebase_model, PPG_SLOTS[0])
+    ecg_model = si.chain_model(timebase_model, ECG)
     te = np.array([e["t_us"] for e in stim], float)
     bounds = np.concatenate([[-np.inf], (te[1:] + te[:-1]) / 2, [np.inf]])
     index_of = {e["event_ordinal"]: i for i, e in enumerate(stim)}

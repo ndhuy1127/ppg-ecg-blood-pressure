@@ -37,6 +37,8 @@ LED_PW, so a late light-off edge neither makes a drain ambiguous nor hides
 one (2026-12-05). SYNTHETIC only: verifies code.
 """
 
+import json
+
 import numpy as np
 import pytest
 
@@ -173,9 +175,58 @@ def test_clean_run_matches_the_answers_within_10_us(base, clean):
     assert result["verdict"]["run_passed"] is True
 
 
+def test_ecg_segmented_pair_gives_the_same_answers(base, clean):
+    """The ECG segmented pairs of 2026-12-06 on a clean run (one ECG rate):
+    the same offset as the line pair, the model recorded; any other model is
+    refused."""
+    spec, recording, _ = base
+    result = ls.analyze(recording, capture(spec), stabilization_s=5.0,
+                        timebase_model=si.ECG300_PAIR)
+    assert result["status"] == "evaluable", result["reasons"]
+    assert result["timebase_model"] == si.ECG300_PAIR
+    assert result["a3"]["fit_models"]["0xE1:chain0"] == "segmented-300s"
+    assert result["verdict"]["run_passed"] is True
+    assert abs(result["offset"]["mean_us"] - clean["offset"]["mean_us"]) < 2
+    with pytest.raises(ls.LaSyncError, match="timebase_model"):
+        ls.analyze(recording, capture(spec), stabilization_s=5.0, timebase_model="line")
+
+
+def test_ecg_60_s_axis_is_used_for_the_events_of_a_drifting_ecg(tmp_path):
+    """ECG clock bending 40 ppm per minute: the line pair fails A3 (run not
+    passed), the 60 s pair follows it and gives the right offset, so the
+    events are timed on the segmented ECG axis, not on the line."""
+    spec, recording, _ = build(tmp_path, ecg_clock_ppm_per_min=40.0)
+    lap = capture(spec)
+    line = ls.analyze(recording, lap, stabilization_s=5.0)
+    assert line["a3"]["passed"] is False and line["verdict"]["run_passed"] is False
+    seg = ls.analyze(recording, lap, stabilization_s=5.0, timebase_model=si.ECG60_PAIR)
+    assert seg["a3"]["passed"] is True, seg["a3"]
+    assert seg["a3"]["line_block_max_us"]["0xE1:chain0"] > si.A3_LIMIT_US
+    l_ecg, l_ppg = expected(spec)
+    assert abs(seg["offset"]["mean_us"] - (l_ecg - l_ppg)) < 20
+    assert len(seg["offset_by_minute_us"]) >= 2
+
+
 def test_a5_reads_the_verdict(clean):
     out = sa.a5([clean] * 10, ["2026-12-05"] * 5 + ["2026-12-06"] * 5)
     assert out["status"] == "evaluated" and out["range_us"] == 0
+
+
+def test_a5_cli_reads_la_sync_reports(clean, tmp_path):
+    """analyze_sync a5 takes the reports of analyze_la_sync (date and raw hash
+    under "inputs")."""
+    from scripts import analyze_sync
+    paths = []
+    for i in range(10):
+        report = {**clean, "session_id": 1000 + i,
+                  "inputs": {"raw_sha256": f"{i:064x}",
+                             "pc_start_time_utc": f"2026-12-0{6 + i // 5}T08:00:00+00:00"}}
+        path = tmp_path / f"run{i}.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        paths.append(path)
+    out = analyze_sync.run_a5(paths, tmp_path / "a5", raw_root=tmp_path / "raw")
+    assert out["status"] == "evaluated" and out["range_us"] == 0
+    assert out["dates"][:5] == ["2026-12-06"] * 5 and out["dates"][5:] == ["2026-12-07"] * 5
 
 
 @pytest.mark.parametrize("shift", [+1, -1])

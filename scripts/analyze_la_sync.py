@@ -38,18 +38,24 @@ def main(argv=None):
     parser.add_argument("--stabilization-s", type=float, default=sa.STABILIZATION_S)
     parser.add_argument("--d0", default="D0")
     parser.add_argument("--d1", default="D1")
+    parser.add_argument("--timebase-model", choices=si.PAIR_MODELS, default=si.PAIR_MODEL,
+                        help="time-axis pair of the series (plan section 9; the ECG "
+                             "segmented pairs from 2026-12-06)")
     args = parser.parse_args(argv)
     if args.output.exists():
         parser.error(f"{args.output} exists; choose a new name")
     recording = si.load_recording(args.recording)
     result = ls.analyze(recording, ls.read_vcd(args.vcd), args.session_index,
-                        args.stabilization_s, args.d0, args.d1)
+                        args.stabilization_s, args.d0, args.d1, args.timebase_model)
     result["inputs"] = {
         "recording": str(args.recording),
         "raw_sha256": recording["manifest"]["raw"]["sha256"]
         if "manifest" in recording else None,
+        "pc_start_time_utc": recording["manifest"].get("pc_start_time_utc")
+        if "manifest" in recording else None,
         "vcd": str(args.vcd), "vcd_sha256": si.sha256_file(args.vcd),
-        "session_index": args.session_index, "stabilization_s": args.stabilization_s}
+        "session_index": args.session_index, "stabilization_s": args.stabilization_s,
+        "timebase_model": args.timebase_model}
     result["code_sha256"] = {name: si.sha256_file(REPO / name) for name in CODE}
     result["created_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -212,7 +212,9 @@ def analyze_run(recording, session_index=0, stabilization_s=STABILIZATION_S,
     """One sync run of one device session; see the module docstring.
     ``timebase_model`` is chosen for the whole validation series (plan section
     9), never from A4-A6 or A11: from 2026-11-26 the fixed pair
-    ``session_ingest.PAIR_MODEL`` (ECG line, PPG segmented-10s); "line" and
+    ``session_ingest.PAIR_MODEL`` (ECG line, PPG segmented-10s); from
+    2026-12-06 the ECG axis is segmented (``session_ingest.ECG300_PAIR`` or
+    ``ECG60_PAIR``, chosen on a separate cold-start run); "line" and
     "segmented-60s" stay for reports made before."""
     decode = recording["decode"]
     session = decode["sessions"][session_index]
@@ -396,7 +398,7 @@ def _a3(timebase, model="line"):
                                     for r in rows if r.get("model") != "line"}
         out["segment_problems"] = {name(r): r.get("segment_problem") for r in rows
                                    if r.get("segment_problem")}
-    if model == si.PAIR_MODEL:
+    if model in si.PAIR_MODELS:
         out["ppg_block10_max_us"] = {name(r): r.get("residual_block10_max_us")
                                      for r in rows if r["channel"] in PPG_SLOTS}
         out["ppg_segmented60_block_max_us"] = {

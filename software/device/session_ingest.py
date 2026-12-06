@@ -71,12 +71,28 @@ A3_LIMIT_US = 200.0
 # PPG segmented-10s" for the whole validation series and for study data; the PPG A3
 # statistic uses 30 s blocks (the primary analysis window), ECG keeps 10 s blocks.
 PAIR_MODEL = "ecg-line-ppg-segmented-10s"
-TIMEBASE_MODELS = ("line", "segmented-60s", PAIR_MODEL)
-FIT_MODELS = ("line", "segmented-60s", "segmented-10s")
+# Amended 2026-12-06 (plan section 9, "Sửa đổi 2026-12-06"): the ECG line fails A3
+# over a long cold start, so the ECG axis becomes segmented, chosen in a fixed
+# order on a separate cold-start run: 300 s knots, else 60 s knots; both with the
+# cut-and-merge rules of the 10 s model and A3 on 10 s blocks. The PPG keeps
+# segmented-10s. PAIR_MODEL stays for the reports made before.
+ECG300_PAIR = "ecg-segmented-300s-ppg-segmented-10s"
+ECG60_PAIR = "ecg-segmented-60s-ppg-segmented-10s"
+PAIR_MODELS = (PAIR_MODEL, ECG300_PAIR, ECG60_PAIR)
+ECG_FIT_BY_PAIR = {PAIR_MODEL: "line", ECG300_PAIR: "segmented-300s",
+                   ECG60_PAIR: "segmented-60s-cut"}
+TIMEBASE_MODELS = ("line", "segmented-60s", *PAIR_MODELS)
+FIT_MODELS = ("line", "segmented-60s", "segmented-10s", "segmented-300s",
+              "segmented-60s-cut")
 SEGMENT_S = 60.0
-SEGMENT_S_BY_MODEL = {"segmented-60s": 60.0, "segmented-10s": 10.0}
+SEGMENT_S_BY_MODEL = {"segmented-60s": 60.0, "segmented-10s": 10.0,
+                      "segmented-300s": 300.0, "segmented-60s-cut": 60.0}
+# Fit models with the cut-and-merge rules of 2026-11-27 (segmented-60s stays as
+# decided on 2026-11-21, without them).
+MERGE_MODELS = ("segmented-10s", "segmented-300s", "segmented-60s-cut")
 A3_BLOCK_US_BY_MODEL = {"line": A3_BLOCK_US, "segmented-60s": A3_BLOCK_US,
-                        "segmented-10s": 30_000_000}
+                        "segmented-10s": 30_000_000, "segmented-300s": A3_BLOCK_US,
+                        "segmented-60s-cut": A3_BLOCK_US}
 # device-session-v2 (2026-11-27): the config names the time-axis model; a v1 config
 # has none and keeps the line of every earlier output.
 CONFIG_VERSIONS = {"device-session-v1": "line", "device-session-v2": None}
@@ -229,12 +245,15 @@ def _a3_block_max(anchor, residuals, block_us=A3_BLOCK_US):
 
 
 def chain_model(timebase_model, channel):
-    """Fit model of one channel under a series-level ``timebase_model``: the pair
-    gives the line to every channel but the PPG slots, which get segmented-10s."""
+    """Fit model of one channel under a series-level ``timebase_model``: a pair
+    gives segmented-10s to the PPG slots, its ECG model (``ECG_FIT_BY_PAIR``) to
+    the ECG and the line to every other channel."""
     if timebase_model not in TIMEBASE_MODELS:
         raise ValueError(f"Unknown time-axis model {timebase_model!r}")
-    if timebase_model == PAIR_MODEL:
-        return "segmented-10s" if channel in PPG_KEYS else "line"
+    if timebase_model in PAIR_MODELS:
+        if channel in PPG_KEYS:
+            return "segmented-10s"
+        return ECG_FIT_BY_PAIR[timebase_model] if channel == "0xE1" else "line"
     return timebase_model
 
 
@@ -275,7 +294,11 @@ def fit_timebase(packets, fs_nominal_hz, model="line"):
     fit with knots every 10 s; its residual_block_max_us uses 30 s blocks (A3 of
     the PPG from that date), and it also reports residual_block10_max_us (10 s
     blocks), line_residual_block_max_us (line, 10 s blocks) and
-    segmented60_residual_block_max_us (60 s segments, 30 s blocks)."""
+    segmented60_residual_block_max_us (60 s segments, 30 s blocks).
+
+    ``model`` "segmented-300s" and "segmented-60s-cut" (ECG, plan section 9,
+    amended 2026-12-06) are the same fit with knots every 300 s or 60 s, the
+    cut-and-merge rules of the 10 s model, and A3 on 10 s blocks."""
     if model not in FIT_MODELS:
         raise ValueError(f"Unknown time-axis model {model!r}")
     reliable = [p for p in packets if p["disposition"] == "accepted"]
@@ -303,9 +326,9 @@ def fit_timebase(packets, fs_nominal_hz, model="line"):
            "anchor_source": source, "nominal_rate": nominal, "model": model}
     if model in SEGMENT_S_BY_MODEL:
         fit["line_residual_block_max_us"] = block_max
-        # Merging sparse segments applies to the 10 s model only (rule of
-        # 2026-11-27); segmented-60s stays as decided on 2026-11-21.
-        merge = model == "segmented-10s"
+        # Cutting and merging (rule of 2026-11-27) applies to MERGE_MODELS;
+        # segmented-60s stays as decided on 2026-11-21.
+        merge = model in MERGE_MODELS
         fit.update(_fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal,
                                   SEGMENT_S_BY_MODEL[model], A3_BLOCK_US_BY_MODEL[model],
                                   merge))
