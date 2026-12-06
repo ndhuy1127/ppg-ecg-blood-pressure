@@ -110,7 +110,7 @@ Không đặt việc. Đọc lại bản nháp nếu có thời gian.
 
 | Tuần | Mốc phần cứng | Liên quan bài 1 |
 | --- | --- | --- |
-| 11–14 | G2 trên bàn (06/12, muộn nhất 27/12): bring-up, đồng bộ 10 phút, chạy liên tục 120 phút | Không phụ thuộc |
+| 11–14 | G2 trên bàn (06/12, muộn nhất 27/12): bring-up, đồng bộ 10 phút, chạy liên tục 120 phút. **Lùi, chốt 2026-12-06:** mục tiêu 13/12, hạn cuối giữ 27/12 ([báo cáo Tuần 11](../../reports/weekly/week_11/README.md) mục 7) | Không phụ thuộc. G2 trượt qua 13/12 thì SAP được lùi tới 03/01 (mục 6) |
 | 12–14 | Định nghĩa foot v1 (25/12) | **Dùng chung**: foot v1 áp cho Aurora, CAS-BP và thiết bị |
 | 15–19 | Theo kế hoạch tuần: ứng dụng buổi đo, kiểm logger, chuẩn bị pilot | Thiết bị đã chốt kênh xanh lá cho PAT (duyệt 2026-11-14), cùng màu với Aurora-BP; phân tích bước sóng trên CAS-BP chỉ là thăm dò, không chặn phần cứng |
 | 22 trở đi | Theo kế hoạch tuần | Kết quả bài 1 (δ, độ ổn định đặc trưng) đưa vào SAP bài 2 trước khi khóa |
