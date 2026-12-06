@@ -808,7 +808,6 @@ def _event_rows(series, timebase, stim, d0_centre, t_axis, green_l, f_chain,
     lo_all = te[0] + stabilization_s * 1e6
     hi_all = float(np.max(t_axis))
     spans = _chain_spans(t_axis, f_chain)
-    analysed = te[te >= lo_all]
     a6_start, a6_width = sa.a6_origin(te), sa.A6_BLOCK_S * 1e6
     rows = []
     for i, e in enumerate(stim):
