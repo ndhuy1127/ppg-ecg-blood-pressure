@@ -121,9 +121,9 @@ def main():
     one.add_argument("--output", required=True, type=Path,
                      help="Base name: writes <base>.json and <base>_events.csv")
     one.add_argument("--session-index", type=int, default=0)
-    one.add_argument("--timebase-model", choices=si.TIMEBASE_MODELS, default=si.PAIR_MODEL,
+    one.add_argument("--timebase-model", choices=si.TIMEBASE_MODELS, default=si.ECG300_PAIR,
                      help="One model for every run of the validation series (plan 9; "
-                          "the pair decided 2026-11-26 by default)")
+                          "by default the ECG 300 s pair chosen 2026-12-07)")
     agg = sub.add_parser("a5")
     agg.add_argument("--runs", required=True, nargs="+", type=Path)
     agg.add_argument("--output", required=True, type=Path)

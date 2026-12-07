@@ -67,7 +67,7 @@ def test_config_versions_name_the_model():
 def test_shipped_v2_config_is_v1_plus_the_model():
     v1, v2 = (json.loads(p.read_text(encoding="utf-8")) for p in (V1, V2))
     assert si.config_timebase_model(v1) == "line"
-    assert si.config_timebase_model(v2) == si.PAIR_MODEL
+    assert si.config_timebase_model(v2) == si.ECG300_PAIR  # chosen 2026-12-07
     changed = {k for k in set(v1) | set(v2) if v1.get(k) != v2.get(k)}
     assert changed == {"version", "timebase_model", "sources"}
     assert {k: v for k, v in v2["sources"].items() if k != "timebase_model"} == v1["sources"]
@@ -132,12 +132,12 @@ def test_device_session_records_config_and_model(recording, tmp_path):
     provenance = json.loads((tmp_path / "v2" / "provenance.json").read_text("utf-8"))
     assert provenance["version"] == "device-session-v2"
     assert provenance["config_version"] == "device-session-v2"
-    assert provenance["timebase_model"] == si.PAIR_MODEL
+    assert provenance["timebase_model"] == si.ECG300_PAIR
     with open(tmp_path / "v2" / "timebase.csv", newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     by_channel = {r["channel"]: r for r in rows}
     assert by_channel["0xF2"]["model"] == "segmented-10s"
-    assert by_channel["0xE1"]["model"] == "line" and by_channel["0xE1"]["knots_k"] == ""
+    assert by_channel["0xE1"]["model"] == "segmented-300s" and by_channel["0xE1"]["knots_k"]
     # The knots written to the table rebuild the axis used for the samples.
     fit = {"knots_k": json.loads(by_channel["0xF2"]["knots_k"]),
            "knot_t_us": json.loads(by_channel["0xF2"]["knot_t_us"])}

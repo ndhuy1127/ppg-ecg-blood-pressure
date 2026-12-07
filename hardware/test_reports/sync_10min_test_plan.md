@@ -575,7 +575,12 @@ và lượt A6, trước lượt dùng để chọn).** Đoạn này thay quy t�
   - `scripts/select_ecg_timebase.py`;
   - test SYNTHETIC ở `tests/test_ecg_segmented_timebase.py`.
 
-  `device_session_v2.json` và khóa ở `scripts/run_rq1_analysis.py` đổi sau lượt chọn.
+- **Kết quả lượt chọn: chốt 2026-12-07, cặp `ecg-segmented-300s-ppg-segmented-10s`.** Lượt
+  `2026-12-07_select_dai_161409` (báo cáo bring-up mục 12.14): một phiên, một chuỗi ECG, mốc trải
+  2 521 s, khoảng trống lớn nhất 32 ms. A3 của ECG: đường thẳng 221 µs (trượt), `segmented-300s`
+  18 µs (đạt, 8 đoạn); `segmented-60s-cut` 7 µs chỉ báo kèm. Đã ghi vào `device_session_v2.json`;
+  `scripts/analyze_la_sync.py` và `scripts/analyze_sync.py run` lấy cặp này làm mặc định.
+  `scripts/run_rq1_analysis.py` không khóa mô hình trục thời gian nên không phải sửa.
 
 **Cách đo độ trễ (sửa 2026-11-11 sau khi thảo luận).** Thời điểm của đáp ứng lấy ở **tâm
 xung**: trung điểm của hai lần cắt mức 50 % ở sườn lên và sườn xuống của đáp ứng. Tâm xung vào

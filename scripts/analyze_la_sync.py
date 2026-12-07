@@ -38,9 +38,10 @@ def main(argv=None):
     parser.add_argument("--stabilization-s", type=float, default=sa.STABILIZATION_S)
     parser.add_argument("--d0", default="D0")
     parser.add_argument("--d1", default="D1")
-    parser.add_argument("--timebase-model", choices=si.PAIR_MODELS, default=si.PAIR_MODEL,
-                        help="time-axis pair of the series (plan section 9; the ECG "
-                             "segmented pairs from 2026-12-06)")
+    parser.add_argument("--timebase-model", choices=si.PAIR_MODELS, default=si.ECG300_PAIR,
+                        help="time-axis pair of the series (plan section 9; ECG 300 s "
+                             "segments chosen 2026-12-07; the line pair for reports "
+                             "made before)")
     args = parser.parse_args(argv)
     if args.output.exists():
         parser.error(f"{args.output} exists; choose a new name")
