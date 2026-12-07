@@ -1,8 +1,9 @@
 # Kế hoạch đo đồng bộ ECG–PPG 10 phút (thử trên bàn với PCB V1, không người)
 
 > **G2 trên bàn lùi, chốt 2026-12-06:** mục tiêu 13/12, hạn cuối giữ 27/12. Đã xong: chọn trục ECG
-> 300 s (2026-12-07), năm lượt ngày 2 và A5 đạt (2026-12-08, khoảng biến thiên 163,5 µs). Còn: chạy
-> lại A6 chạy pin, lượt A11 chạy pin ([báo cáo bring-up](2026-11-20_v1_bringup.md) mục 12.12–12.17).
+> 300 s (2026-12-07), năm lượt ngày 2 và A5 đạt (2026-12-08, khoảng biến thiên 163,5 µs), A6 đạt
+> (2026-12-08, khoảng biến thiên 20,5 µs). Còn: lượt A11 chạy pin
+> ([báo cáo bring-up](2026-11-20_v1_bringup.md) mục 12.12–12.18).
 >
 > Sửa 2026-12-04: phép thử trước PPG ở mục 3 không đạt (bộ khử ánh sáng nền của MAX30101 trừ hết
 > ánh sáng LED ngoài); phía PPG đo bằng mốc quang ghi ngoài theo mục 11.9 (duyệt 2026-12-04). Kích thích
