@@ -34,7 +34,7 @@
 | Phụ trách | Việc | Đầu ra và nghiệm thu |
 | --- | --- | --- |
 | Huy | **Email báo thầy** (thứ Hai 07/12) nếu chưa gửi: hướng hai bài; xin thầy đứng tên PI đơn CAS-BP, chịu trách nhiệm DUA Aurora-BP; kèm tóm tắt DUA gốc (không chữ ký, tải là chấp nhận, cấm kết hợp nguồn) | Email đã gửi; trả lời của thầy lưu lại |
-| Thầy, Huy | **Đơn CAS-BP:** thầy duyệt đề cương, điền thông tin PI, ký; Huy, Linh, Đức Anh ký phần người cùng nghiên cứu; gửi từ email cơ quan; xin văn bản miễn xét duyệt (không chờ văn bản để gửi) | Đơn đã gửi **trước 11/12**; ngày gửi ghi vào [hồ sơ CAS-BP](../literature/cas_bp_access_request.md) |
+| Thầy, Huy | **Đơn CAS-BP:** thầy duyệt đề cương, điền thông tin PI, ký; Huy, Linh, Đức Anh ký phần người cùng nghiên cứu; gửi từ email cơ quan; xin văn bản miễn xét duyệt (không chờ văn bản để gửi) | Đơn đã gửi **trước 11/12**; ngày gửi ghi vào [hồ sơ CAS-BP](../literature/cas_bp_access_request.md). **Đã gửi 07/12** tới địa chỉ UESTC (địa chỉ SIAT bị khóa) |
 | Linh | Review chéo bản nháp đơn và đề cương CAS-BP trước khi gửi thầy ký | Nhận xét ghi lại, sửa trước 09/12 |
 | Đức&nbsp;Anh, Huy | **Lượt chọn trục ECG:** khởi động nguội (rút USB ≥ 5 phút), laptop chạy pin, logger ≥ 2 400 s; chỉ chấm mốc ECG bằng `scripts/select_ecg_timebase.py` | Cặp mô hình được chọn ghi kèm ngày vào kế hoạch đo đồng bộ mục 9 và `device_session_v2.json` |
 | Đức&nbsp;Anh, Huy | **Loạt xác nhận ngày 2:** năm lượt 10 phút ở ngày UTC khác ngày 1; phân tích lại ngày 1 bằng cặp được chọn (báo kèm kết quả theo cặp cũ); chấm A5 trên 10 lượt | Bảng 10 lượt và A5 trong báo cáo bring-up |
@@ -56,8 +56,8 @@
   thì cấu hình FIFO không đạt, theo nhánh kế hoạch đo đồng bộ mục 11.8.
 - **G2 trượt qua 13/12:** báo ngay, nhắm hạn cuối 27/12; SAP bài 1 khi đó được lùi tới 03/01, các cổng
   sau giữ nguyên.
-- **Đơn CAS-BP và tải Aurora-BP chờ thầy.** Thầy chưa trả lời trước 09/12 thì báo lại ngay; Cổng A khi
-  đó chỉ quyết dựa trên tài liệu, chưa có số cặp.
+- **Tải Aurora-BP chờ thầy** (đơn CAS-BP đã gửi 07/12). Thầy chưa trả lời trước 09/12 thì báo lại
+  ngay; Cổng A khi đó chỉ quyết dựa trên tài liệu, chưa có số cặp.
 
 ## Bàn giao và review chéo
 

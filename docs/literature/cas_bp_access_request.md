@@ -1,8 +1,10 @@
-# Hồ sơ xin truy cập CAS-BP Dataset-1 (bản nháp)
+# Hồ sơ xin truy cập CAS-BP Dataset-1
 
-> **Trạng thái:** bản nháp 2026-12-01; nội dung khớp quyết định chốt 2026-12-02
-> ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7). Chờ thầy duyệt. Chưa gửi.
-> Hạn gửi: **11/12/2026** ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md), Tuần 12).
+> **Trạng thái:** **đã gửi 2026-12-07**, chờ phía CAS-BP trả lời. Bản nháp 2026-12-01; nội dung
+> khớp quyết định chốt 2026-12-02 ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7).
+> Hạn gửi là 11/12/2026. Thầy duyệt, ký và gửi từ email cơ quan, kèm ba file PDF: mẫu đơn đã ký,
+> đề cương, CV của PI. Địa chỉ `fen.miao@siat.ac.cn` trả thư về ("User suspended"), nên đơn được
+> gửi lại cùng ngày tới `fenmiao@uestc.edu.cn` làm người nhận chính. Bản đã gửi lưu ngoài Git.
 > Nguồn yêu cầu: README của kho `zdzdliu/CAS-BP` và mẫu `CAS_BP_Study_Data_Access_Request.pdf`
 > (3 trang, đọc 2026-12-01). Trong file này chỉ có chỗ trống; tên, email, chữ ký điền vào bản
 > nộp, không ghi vào Git.
@@ -17,7 +19,7 @@
 | Đề cương nghiên cứu (research protocol), 2–3 trang tiếng Anh | Huy soạn, thầy duyệt | Mục 4 của file này. **Dữ liệu chỉ được dùng trong phạm vi đề cương**, nên mọi phân tích dự định phải có trong đó |
 | CV của PI | Thầy | Mẫu đơn nhấn mạnh hai file đính kèm là đề cương và CV của PI |
 | Văn bản miễn xét duyệt đạo đức của cơ quan (nếu có) | Thầy | Không bắt buộc trong mẫu, nhưng mẫu nói quá trình duyệt có thể cần xét duyệt đạo đức; thầy đã gợi ý xin văn bản này |
-| Thư gửi kèm | Thầy gửi từ email cơ quan | Gửi tới `fen.miao@siat.ac.cn` (README ghi thêm `fenmiao@uestc.edu.cn`). Mục 5 |
+| Thư gửi kèm | Thầy gửi từ email cơ quan | README ghi `fen.miao@siat.ac.cn` và `fenmiao@uestc.edu.cn`; ngày 2026-12-07 địa chỉ SIAT đã bị khóa, dùng địa chỉ UESTC. Mục 5 |
 
 ## 2. Các điều khoản DUA cần lưu ý cho thiết kế
 
@@ -171,6 +173,11 @@ that this analysis is exempt from further review (letter attached)."]
 > [PI name, title, institution, contact]
 
 ## 6. Việc còn mở trước khi gửi
+
+Đã xong khi gửi 2026-12-07: thầy đứng PI và ký; ba người cùng nghiên cứu tự ký. Mục 8 (Ethics) của
+bản gửi ghi trường của PI không có hội đồng đạo đức y sinh và sẽ gửi xác nhận của trường khi được yêu
+cầu, thay cho câu "đã xin văn bản miễn xét duyệt" ở mục 4.8. Còn mở: kiểm mã hóa ổ đĩa trước khi nhận
+dữ liệu; tên hội đồng đạo đức của nghiên cứu gốc.
 
 Đã chốt 2026-12-02: nêu Aurora-BP (mục 2), nơi lưu và hạn giữ (mục 4.7), không chờ văn bản miễn
 xét duyệt (mục 4.8), biến thời gian của baseline static và các độ nhạy (mục 4.3).

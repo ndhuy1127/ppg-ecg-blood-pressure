@@ -171,7 +171,9 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 
 ### 7.3. Còn mở
 
-- Thầy đồng ý đứng PI đơn CAS-BP và nhận trách nhiệm DUA Aurora-BP (Tuần 11).
+- Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
+  `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Thầy nhận trách nhiệm DUA
+  Aurora-BP: chưa ghi nhận.
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
   CAS-BP có dùng chung giữa các lượt không; `date_time` và giờ trong ngày có tin được không; Aurora-BP
   có ghi vị trí tay không; số người mỗi giao thức Aurora-BP.
