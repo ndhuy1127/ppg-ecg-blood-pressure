@@ -1,6 +1,9 @@
 # Aurora-BP: truy cập, điều khoản và đối sánh biến
 
-Ngày đọc các trang: 2026-11-25. Chỉ đọc trang công khai (README/tài liệu GitHub, trang Zenodo, tóm tắt bài báo); không tải dữ liệu, không đăng ký, không gửi biểu mẫu. Nội dung các trang được lấy qua công cụ tóm tắt trang web nên các điều khoản cần được đối chiếu lại với file PDF DUA gốc trước khi cam kết. **Cập nhật 2026-12-06:** đã đọc toàn văn PDF DUA gốc; mục 2 viết lại theo văn bản này.
+Ngày đọc các trang: 2026-11-25. Chỉ đọc trang công khai (README/tài liệu GitHub, trang Zenodo, tóm tắt bài báo); không tải dữ liệu, không đăng ký, không gửi biểu mẫu. Nội dung các trang được lấy qua công cụ tóm tắt trang web nên các điều khoản cần được đối chiếu lại với file PDF DUA gốc trước khi cam kết. **Cập nhật 2026-12-06:** đã đọc toàn văn PDF DUA gốc; mục 2 viết lại theo văn bản này. **Cập nhật
+2026-12-08:** đã tải dữ liệu (bản thứ nhất). Mục 3–5 bổ sung theo trang docs/README.md đọc lại, bài
+báo (bản PDF trên trang Microsoft Research) và cấu trúc file. Chỉ đọc cột không phải huyết áp, không
+mở file sóng.
 
 ## 1. Nguồn và cách truy cập
 
@@ -86,6 +89,20 @@ Thiết kế và nhóm:
   - Oscillometric (ID tiền tố "o"): theo dõi ambulatory tối thiểu 24 giờ, đồng bộ với huyết áp tự động.
 - Mỗi giao thức có hai lần đến phòng thí nghiệm cách nhau ít nhất 24 giờ. Lần đầu: gắn thiết bị, đo theo tư thế, đo sau vận động. Lần quay lại: lặp chuỗi đo (với nhóm oscillometric chỉ các tư thế ngồi). Nhãn pha: initial, ambulatory, return, synthetic (đường nền hài hòa tính từ dữ liệu lần đầu).
 - Số người: bài báo nêu 1125 người tham gia, tuổi 21 đến 85, 49,2% nữ (https://www.microsoft.com/en-us/research/?p=858498 và kết quả tìm kiếm tóm tắt bài báo). README/Zenodo không nêu số người từng nhóm, số phiên hay số phép đo.
+  - **Kiểm 2026-12-08 trong bài báo** (bản PDF trên trang Microsoft Research, mục II, phần nhân khẩu):
+    tuyển 1 315 người cho cả hai giao thức; 1 125 người (85,6 %) hoàn thành giao thức với đủ dữ liệu
+    dùng được. Lý do loại thường gặp nhất: ngừng giữa chừng vì khó chịu với thiết bị, không muốn tiếp
+    tục, lỗi kỹ thuật thiết bị.
+  - **Bộ công bố có 1 221 mã** (673 nghe tim, 548 dao động kế; `participants.tsv` 1 221 dòng).
+    Bài báo không cho biết 96 mã chênh so với 1 125 tương ứng với ai.
+- Vị trí thiết bị (docs/README.md; bài báo mục II): vòng bít ở tay đối diện thiết bị tonometry và
+  thiết bị quang học. Thiết bị quang học đeo trên cùng tay, gần thân hơn thiết bị tonometry. Tay đo
+  cuff: nghe tim chọn ngẫu nhiên trái hay phải; dao động kế là tay thuận hoặc theo ý người tham gia.
+- ECG: chuyển đạo I. Thiết bị quang học có ba điện cực dán ướt: hai điện cực trên cùng tay với thiết
+  bị, một điện cực trên ngực phía đối diện tim. PPG: chỉ dùng LED xanh lá, đỉnh danh định 527–537 nm.
+  Mỗi thiết bị có gia tốc kế để theo dõi tư thế tay và mức vận động.
+- `date_time`: ngày tuyệt đối bị bỏ khi khử định danh, ngày tương đối so với lần khám đầu được giữ
+  (docs/README.md). Trong file, ngày đầu tiên của mọi người là 2018-01-01. Không nêu múi giờ.
 
 Cảm biến và tần số lấy mẫu:
 | Thiết bị | Cảm biến | Linh kiện | Tần số |
@@ -107,6 +124,12 @@ Phương pháp đo huyết áp tham chiếu:
 Tư thế/thao tác:
 - Auscultatory: nằm nghỉ khoảng 10 phút, rồi nằm ngửa và ngồi; sau vận động: đạp xe nằm 2 phút, hai lần đo.
 - Oscillometric: bảy phép đo lần đầu/quay lại (ngồi tay xuống, trên đùi, tay giơ lên; nằm ngửa hai lần; đứng tay xuống, tay giơ lên); sau vận động: đạp xe tốc độ đi bộ và chạy, đo ngay và sau nghỉ 3 và 6 phút.
+  - **Đọc lại 2026-12-08** (bảng trong docs/README.md): "Sitting arm down" là hai tay buông xuôi;
+    "Sitting arm lap" là hai tay đặt trên đùi; "Sitting arm up" là tay đo cuff đặt trên đùi, tay
+    mang thiết bị tonometry (và thiết bị quang học) giữ ngang tim. Khi ngồi ở giao thức nghe tim:
+    tay đặt trên bàn điều chỉnh ngang tim.
+  - Theo file: lần quay lại của giao thức dao động kế có "Signal check" (536 người; tài liệu không mô
+    tả), "Sitting arm lap" (534), "Sitting arm up" (536), "Sitting arm down" (chỉ 125).
 - Dữ liệu sau vận động có trong thu thập nhưng bị loại khỏi phân tích sau khi trích đặc trưng.
 
 Định dạng và cấu trúc:
@@ -121,18 +144,18 @@ Nguồn chung: https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/
 | Biến cần cho nhóm | Aurora-BP có không / tên biến hoặc file | Ghi chú |
 |---|---|---|
 | Mã đối tượng | Có: `pid` (tiền tố a/o) trong mọi bảng | Mã giả danh; không ghép với dữ liệu khác (DUA) |
-| Mã phiên/lần đến, ngày, khoảng cách giữa các lần | Có một phần: `phase` (initial/ambulatory/return/synthetic), `measurement`, `date_time` theo từng phép đo | Khoảng cách tối thiểu 24 h giữa hai lần đến theo giao thức; khoảng cách thực tế cần tính từ `date_time`; chưa biết `date_time` có bị dịch/đặt lại hay không |
+| Mã phiên/lần đến, ngày, khoảng cách giữa các lần | Có một phần: `phase` (initial/ambulatory/return/synthetic), `measurement`, `date_time` theo từng phép đo | Khoảng cách tối thiểu 24 h giữa hai lần đến theo giao thức. **Kiểm 2026-12-08:** ngày dịch theo từng người (ngày đầu đều là 2018-01-01), ngày tương đối giữ nguyên; hai lần khám cách nhau 0,8–1,4 ngày (trung vị 1,15–1,16); 5 hàng của giao thức dao động kế thiếu `date_time`. Bảng phép đo không có pha `synthetic` |
 | SBP/DBP cuff và mốc thời gian | Có: `sbp`, `dbp`, `date_time` | Auscultatory: có cột quan sát viên chính/phụ (README ghi có thể nhầm nhãn, cần kiểm); `date_time` của phép đo ambulatory so với mốc sóng cần kiểm |
 | Loại tham chiếu huyết áp | Có theo nhóm: auscultatory (thủ công) hoặc oscillometric (Spacelabs OnTrak) | Do nhóm chia theo file/tiền tố pid |
-| ECG: dẫn/vị trí và tần số | Có: cột `ekg`, ADS1292, ~488 hoặc ~499 S/s gốc, 500 S/s sau lấy mẫu lại | Cấu hình dẫn/vị trí điện cực không nêu ở trang đã đọc; thiết bị cổ tay |
-| PPG: cổ tay, bước sóng/màu, tần số | Có: cột `optical`, MAX30101, 250 S/s gốc, 500 S/s sau lấy mẫu lại | Màu/bước sóng kênh không nêu; chỉ một cột `optical` |
+| ECG: dẫn/vị trí và tần số | Có: cột `ekg` (mV), ADS1292, ~488 hoặc ~499 S/s gốc, 500 S/s sau lấy mẫu lại | Chuyển đạo I; thiết bị quang học có hai điện cực ướt trên cùng tay và một trên ngực phía đối diện tim (đọc lại 2026-12-08) |
+| PPG: cổ tay, bước sóng/màu, tần số | Có: cột `optical` (đơn vị tùy ý của bộ khuếch đại), MAX30101, 250 S/s gốc, 500 S/s sau lấy mẫu lại | Chỉ LED xanh lá, 527–537 nm (đọc lại 2026-12-08); chỉ một cột `optical` |
 | ECG và PPG cùng đồng hồ/đồng bộ | Có: cùng thiết bị quang học (ECG ADS1292 và PPG MAX30101) trong cùng file sóng, chung cột `t` | Thiết bị quang học và tonometry được căn bằng ECG; mức sai lệch pha ECG-PPG chưa biết |
 | Gia tốc | Có: `accel_x, accel_y, accel_z`, 100 S/s | Đặc trưng: góc tay, mức chuyển động, số bước 5 và 30 phút |
-| Nhãn tư thế/thao tác | Có theo `measurement` (ngồi, nằm, đứng, vị trí tay; sau vận động) | Tên chuẩn của nhãn trong `measurement` cần xem file thật; nhóm ambulatory chưa có nhãn hoạt động chi tiết ngoài gia tốc |
+| Nhãn tư thế/thao tác | Có theo `measurement` (ngồi, nằm, đứng, vị trí tay; sau vận động) | **Tên nhãn thật (2026-12-08):** nghe tim lần đầu `Calibration start 1–3`, `Static challenge start 1–3` (nằm, suy từ thứ tự thời gian), `Seated calibration 1–3`, `Static seated challenge 1–3` (ngồi), `Exercise challenge start 1–2`; lần quay lại `Temporal challenge start 1–3` (nằm), `Temporal seated challenge 1–3` (ngồi). Dao động kế: `Sitting arm down/lap/up`, `Supine 1/2`, `Standing arm down/up`, `Walking`, `Running`, `Cool down 1/2`, lần quay lại thêm `Signal check`; pha ambulatory đánh số `measurement N`. Chỉ khoảng 68 % người nghe tim có phép đo ngồi, rải đều theo thời gian tuyển |
 | Nhân khẩu | Có (tự khai) trong `participants.tsv`: tuổi, chiều cao (inch), cân nặng (pound), giới tính; cỡ thiết bị, thang Fitzpatrick, tay đo | Không có cột BMI; tính từ chiều cao/cân nặng |
 | Thuốc hạ áp / bệnh lý | Có một phần: `cvd_meds` (bool, thuốc tim mạch gồm huyết áp); tình trạng tăng huyết áp (normal/unknown, managed, unmanaged); các bệnh sử bool (THA, bệnh mạch vành, đái tháo đường, loạn nhịp, nhồi máu, đột quỵ, suy tim, hẹp động mạch chủ, bệnh van tim, khác) | Không tách riêng thuốc hạ áp với các thuốc tim mạch khác |
 | PAT/PTT hoặc điểm mốc tính sẵn | Có trong `features.tsv`: `rPAT` và nghịch đảo rPAT (từ PPG quang học và từ tonometer), kèm HR, HRV, dP/dt, thời gian tăng tâm thu, v.v.; cột baseline và delta | Định nghĩa điểm mốc (foot hay đỉnh dP/dt) chưa được nêu ở trang đã đọc; nhóm vẫn cần tự tính PAT từ sóng thô để dùng định nghĩa foot riêng. Tên "rPAT" là của bộ dữ liệu; trong tài liệu nhóm vẫn dùng PAT = khoảng R đến foot PPG |
-| Chất lượng tín hiệu | Có: `pressure_quality`, `optical_quality` | Ngưỡng và ý nghĩa cần xem tài liệu |
+| Chất lượng tín hiệu | Có: `pressure_quality`, `optical_quality` | Thang 0–1; bài gốc dùng ngưỡng 0,65 cho thực nghiệm dự đoán. Theo file: giá trị −1 trùng đúng các hàng không có file sóng. Tỷ lệ hàng có file sóng và `optical_quality` ≥ 0,65 ở lần đầu của giao thức dao động kế: tay buông 233/538, trên đùi 350/538, tay giơ 416/538 |
 
 ## 5. Ước lượng số cặp dùng được
 
@@ -142,10 +165,18 @@ Nguồn chung: https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/
 - Chú ý: nhóm auscultatory có sóng tonometry, nhưng các mô tả cho thấy PPG (MAX30101) thuộc thiết bị quang học; chưa rõ mọi phép đo của cả hai nhóm có sóng quang học hay không (cột `optical_quality` gợi ý có thể thiếu ở một số phép đo).
 - Với nhóm oscillometric ở lần quay lại chỉ có tư thế ngồi (https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/README.md), nên cặp so sánh giữa hai lần đến nên giới hạn ở các tư thế ngồi trùng nhau.
 
-Chưa biết cho tới khi có dữ liệu:
-- Số người từng nhóm, số người hoàn thành cả hai lần đến, số phép đo có đủ ECG + PPG + tham chiếu và qua kiểm tra chất lượng.
-- Khoảng cách thực tế giữa hai lần đến, và có `date_time` đủ để tính hay không.
-- Số cặp trong-người sau khi loại phép đo sau vận động và phép đo chất lượng thấp.
+~~Chưa biết cho tới khi có dữ liệu~~ **Đếm 2026-12-08 từ cấu trúc file** (không đọc cột huyết áp,
+không mở file sóng):
+
+- Nghe tim: 673 người, ai cũng có cả hai lần khám; 457 người có phép đo ngồi có file sóng ở cả hai
+  lần (1 355 hàng chấm). Dao động kế: 548 người, 537 người có cả hai lần khám; cặp tay trên đùi có
+  file sóng: 528 người.
+- Sau khi bỏ nhóm phát triển và theo quy tắc mốc của SAP bài 1: dao động kế, tay trên đùi 501 người
+  (224 người qua `optical_quality` ≥ 0,65 ở mốc và hàng chấm); tay giơ 504 (355); nghe tim ngồi 434
+  (386). Bảng đầy đủ và quyết định Cổng A: [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
+  mục 7.4.
+- Chưa biết tới khi xử lý tín hiệu nhóm phát triển: tỷ lệ phép đo tính được PAT và đặc trưng PPG. Số
+  người còn lại sau quy tắc cuff hợp lệ chỉ biết khi mở nhãn.
 
 ## 6. Nội dung soạn sẵn cho yêu cầu truy cập
 
@@ -166,9 +197,9 @@ Chú ý khi dùng: nếu kế hoạch của nhóm có so sánh hoặc huấn luy
 Ngày đọc các trang: 2026-11-25.
 
 1. ~~Quy trình truy cập thực tế~~: đã kiểm ngày 2026-12-01 (mục 1): tải thẳng, không biểu mẫu, không đăng nhập; mỗi người dùng phải tự lấy quyền truy cập.
-2. ~~Ai ký DUA~~: đã đọc PDF gốc ngày 2026-12-06 (mục 2): không có khối chữ ký, chấp nhận bằng việc tải, truy cập hoặc dùng; không đòi chữ ký cơ quan. Văn bản không định nghĩa Recipient là cá nhân hay cơ quan, nên người tải phải là PI hoặc người dưới sự giám sát trực tiếp của PI, sau khi PI đồng ý chịu trách nhiệm. **PI đã nhận trách nhiệm DUA (ghi nhận 2026-12-08)**; chưa ai trong nhóm tải dữ liệu.
+2. ~~Ai ký DUA~~: đã đọc PDF gốc ngày 2026-12-06 (mục 2): không có khối chữ ký, chấp nhận bằng việc tải, truy cập hoặc dùng; không đòi chữ ký cơ quan. Văn bản không định nghĩa Recipient là cá nhân hay cơ quan, nên người tải phải là PI hoặc người dưới sự giám sát trực tiếp của PI, sau khi PI đồng ý chịu trách nhiệm. **PI đã nhận trách nhiệm DUA (ghi nhận 2026-12-08)**; bản thứ nhất đã tải ngày 2026-12-08 (md5 khớp Zenodo).
 3. Điều khoản "không kết hợp dữ liệu" có cấm dùng chung với PulseDB hoặc dữ liệu của nhóm trong cùng một mô hình không; và điều khoản "không xây phần mềm chẩn đoán" ảnh hưởng đến mục tiêu ước lượng huyết áp thế nào.
 4. Giấy đạo đức (i.J): DUA chỉ có lời cam đoan "where necessary", không đòi nộp giấy. Còn mở: theo quy định của trường, phân tích dữ liệu công khai đã khử định danh có cần văn bản miễn xét duyệt không (cùng câu hỏi với đơn CAS-BP).
 5. Đặc trưng dẫn xuất và mã: DUA không có điều riêng (mục 2). Nhóm không chia sẻ đặc trưng mức bản ghi; muốn chia sẻ thì xin văn bản đồng ý của Microsoft.
-6. Số người, số phiên, số cặp có đủ ECG + PPG + tham chiếu (mục 5), đơn vị và quy ước của `date_time`, định nghĩa điểm mốc của rPAT, bước sóng/màu kênh PPG, cấu hình dẫn ECG: chỉ biết sau khi có dữ liệu hoặc đọc đầy đủ docs/README.md và bài báo.
-7. Một số trang chỉ đọc được qua bản tóm tắt tự động; bài báo IEEE (https://ieeexplore.ieee.org/document/9721156) chưa đọc toàn văn; số liệu 1125 người lấy từ bản tóm tắt tìm kiếm của trang Microsoft Research.
+6. ~~Số người, số phiên, số cặp, quy ước `date_time`, bước sóng PPG, cấu hình dẫn ECG~~: đã kiểm 2026-12-08 (mục 3–5). Còn mở: định nghĩa điểm mốc của rPAT (bài 1 không dùng rPAT, tự tính PAT theo foot v1), ý nghĩa nhãn "Signal check".
+7. Bài báo: bản PDF trên trang Microsoft Research (https://www.microsoft.com/en-us/research/?p=858498) đã đọc một phần ngày 2026-12-08 (tóm tắt, mục II về người tham gia và thiết bị). Bài báo nêu: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn; loại tham chiếu, tư thế so với lúc hiệu chuẩn và môi trường (phòng thí nghiệm hay lưu động) đều ảnh hưởng sai số; mọi kết quả của bài tính với mốc hiệu chuẩn nằm ngửa. Chưa đọc toàn văn.

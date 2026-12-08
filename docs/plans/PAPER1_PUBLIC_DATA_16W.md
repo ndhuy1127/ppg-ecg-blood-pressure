@@ -121,7 +121,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 
 | Cổng | Ngày | Điều kiện đạt | Không đạt thì |
 | --- | --- | --- | --- |
-| A: Aurora-BP | 11/12/2026 | Thầy chịu trách nhiệm DUA; DUA cho phép phân tích và công bố; bảng đối sánh biến; đủ cặp dùng được; công sức ≤ 120 giờ | Bài 1 chỉ dựa vào CAS-BP; nếu CAS-BP cũng không có thì dừng bài 1, ghi lý do |
+| A: Aurora-BP | 11/12/2026 | Thầy chịu trách nhiệm DUA; DUA cho phép phân tích và công bố; bảng đối sánh biến; đủ cặp dùng được (**chốt 2026-12-08:** ≥ 200 người ngoài nhóm phát triển, giao thức dao động kế, có cặp tay trên đùi ở hai lần khám, qua `optical_quality` ≥ 0,65 ở mốc và hàng chấm); công sức ≤ 120 giờ; bản tải riêng của người thứ hai khớp SHA-256 và đếm độc lập ra cùng số (mục 7.4) | Bài 1 chỉ dựa vào CAS-BP; nếu CAS-BP cũng không có thì dừng bài 1, ghi lý do |
 | B: khóa SAP | 27/12/2026 | Commit khóa có ngày; đăng ký công khai; foot v1 đã duyệt | Không mở nhãn; lùi lịch tương ứng |
 | C: dữ liệu và đường xử lý | 29/01/2027 | Chạy thử với nhãn bị che không lỗi trên mỗi bộ dùng; CAS-BP đã cấp quyền thì vào bài | Bài 1 chỉ dùng Aurora-BP; CAS-BP chuyển sang bài sau, cần SAP bổ sung riêng |
 | D: kết quả đóng băng | 28/02/2027 | Snapshot bất biến; bảng sai lệch so với SAP | Không viết Results trên kết quả chưa đóng băng |
@@ -133,7 +133,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | --- | --- | --- |
 | CAS-BP duyệt chậm hoặc từ chối | Mất thiết kế 4 ngày, RQ-B và phân tích bước sóng; khả năng Q1 giảm | Gửi đơn trước 11/12; Cổng C cắt ngày 29/01; bài 1 vẫn đứng được với Aurora-BP |
 | Dò chân sóng không ổn định (như PulseDB) | Trễ 2–3 tuần ở Giai đoạn 2 | Foot v1 có quy tắc cho đáy có gờ, đáy phẳng; SQI và tỷ lệ cặp R–foot hợp lệ ghi trong SAP; chỉnh trên nhóm phát triển |
-| Aurora-BP ít cặp dùng được (thiếu ECG hoặc PPG ở một lần khám) | Khoảng tin cậy rộng | Đếm cặp ở Cổng A trước khi đầu tư; báo độ phủ |
+| Aurora-BP ít cặp dùng được (thiếu ECG hoặc PPG ở một lần khám) | Khoảng tin cậy rộng | Đếm cặp ở Cổng A trước khi đầu tư; báo độ phủ. Đếm 2026-12-08 (mục 7.4): giao thức dao động kế 501 người theo cấu trúc file, 224 người qua ngưỡng chất lượng quang; chất lượng quang ở tay trên đùi kém hơn tay giơ, nên tỷ lệ tính được PAT ở nhóm phát triển phải xem trước Cổng B |
 | Kết quả "PAT không giúp" | Bài khó hơn để viết | Kết quả âm tính với khoảng tin cậy hẹp vẫn trả lời câu hỏi "có cần ECG trên đồng hồ"; δ khóa trước để đọc tương đương |
 | Huy quá tải Tuần 12–14 | Trễ SAP hoặc G2 | Tách người dẫn (mục 2); SAP được lùi tới 03/01 nếu G2 cần, các cổng sau giữ nguyên |
 | Vi phạm DUA vô ý (trộn nguồn, người không có tên giữ dữ liệu) | Mất quyền dùng dữ liệu | Thư mục riêng ngoài Git cho từng bộ; test chặn nạp hai nguồn; chỉ người có tên trong đơn giữ CAS-BP |
@@ -145,7 +145,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | Mục | Quyết định | Lý do |
 | --- | --- | --- |
 | Nêu Aurora-BP trong đề cương CAS-BP | Có ([hồ sơ CAS-BP](../literature/cas_bp_access_request.md) mục 4.6): hai bộ phân tích riêng, không gộp, không liên kết bản ghi, không dùng mô hình học từ bộ này cho bộ kia; xin xác nhận việc báo hai kết quả cạnh nhau | Không nói trước thì việc báo cạnh nhau có thể bị coi là vi phạm điều khoản "không kết hợp nguồn" khi bài đăng |
-| Nơi lưu | Máy cá nhân của người có tên trong đơn: mã hóa ổ đĩa (Device encryption của Windows; không có thì dùng ổ chứa VeraCrypt), tài khoản có mật khẩu; ngoài thư mục repo và ngoài thư mục đồng bộ đám mây (ví dụ `D:\datasets\cas_bp\`, `D:\datasets\aurora_bp\`); code nhận đường dẫn qua config | DUA chỉ yêu cầu kiểm soát truy cập. Windows 11 Home không tạo được ổ ngoài mã hóa BitLocker |
+| Nơi lưu | Máy cá nhân của người có tên trong đơn: mã hóa ổ đĩa (Device encryption của Windows; không có thì dùng ổ chứa VeraCrypt), tài khoản có mật khẩu; ngoài thư mục repo và ngoài thư mục đồng bộ đám mây (ví dụ `D:\datasets\cas_bp\`, `D:\datasets\aurora_bp\`); code nhận đường dẫn qua config. **Lệch 2026-12-08:** bản Aurora-BP của Huy tải vào `D:\datasets\aurora_bp\` khi ổ chưa mã hóa; mã hóa trước khi đọc dạng sóng, ghi ngày khi xong. Linh tải thẳng vào ổ đã mã hóa | DUA chỉ yêu cầu kiểm soát truy cập. Windows 11 Home không tạo được ổ ngoài mã hóa BitLocker |
 | Hạn giữ dữ liệu | Đến 31/12/2027 rồi xóa; còn sửa bài thì xin gia hạn | Bài nộp khoảng 04/2027, vòng phản biện có thể cần chạy lại |
 | Văn bản miễn xét duyệt | Không chờ văn bản để gửi đơn CAS-BP; đơn ghi "đã xin, gửi khi có" | Không để hạn 11/12 phụ thuộc thủ tục của trường |
 | Người tải Aurora-BP | Linh và Huy, mỗi người tự tải (trang Zenodo: ai dùng phải tự lấy quyền truy cập, không chép cho nhau); Đức Anh chỉ xem bảng, hình tổng hợp. Tải sau khi thầy đồng ý và nhóm đọc xong DUA, trước Cổng A | Tải là chấp nhận DUA |
@@ -160,8 +160,8 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | Quy tắc kết luận | Riêng từng bộ. Trong mỗi bộ: Holm giữa SBP và DBP; kết luận chính cần PPG + ΔPAT tốt hơn PPG **và** tốt hơn zero-change (kiểm định giao–hợp như SAP v1 phương án A). Tuyên bố "lặp lại ở cả hai bộ" cho một đầu ra dùng p_lặp = max(p_Aurora, p_CAS), rồi Holm trên hai đầu ra. Câu viết sẵn: chỉ một bộ đạt → "chỉ xác nhận ở bộ đó"; hai ước lượng trái dấu, CI rộng → "chưa đủ bằng chứng về khác biệt". Không quy khác biệt cho một yếu tố; không phân tích gộp. Chỉ có Aurora-BP thì kết luận chỉ trên Aurora-BP. δ dùng để đọc CI (lợi ích ≥ δ, tương đương), không phải ngưỡng kiểm định | Thêm PAT mà vẫn thua zero-change thì không có giá trị dùng (N19 gặp ở SBP). Đã cân nhắc Holm trên cả 2 bộ × 2 đầu ra (bỏ: hai bộ là hai lần lặp độc lập, mỗi bộ một kết luận) |
 | Nhãn CAS-BP | Nhãn một lượt = trung bình cuff trước và sau lượt (mỗi lần cuff là trung bình hai người đọc). Phân tích chính giữ mọi lượt có đủ cặp cuff hợp lệ; lọc chênh trước–sau > 12 mmHg SBP hoặc > 8 mmHg DBP chỉ là độ nhạy, báo số người và số lượt mất. Một lần cuff dùng chung cho hai lượt thì gắn cùng mã lần đo và ghi rõ nó được tính hai lần | Lọc theo biến động huyết áp là chọn lượt bằng chính nhãn; chênh trước–sau có thể là biến đổi sinh lý thật |
 | Mốc CAS-BP | Lượt 1 ngày D (cuff + tín hiệu); lượt 1 hỏng thì lấy lượt hợp lệ đầu tiên của ngày D, báo số người phải thay. Chấm mọi lượt ở D+7, D+14, D+21. Lượt 2–3 ngày D chỉ cho phân tích cùng ngày; lượt dùng chung cuff với mốc thì bỏ khỏi phân tích đó. Độ nhạy: mốc là trung bình ba lượt ngày D (cả BP0 lẫn đặc trưng) | Một lần hiệu chuẩn như khi dùng thật |
-| Mốc Aurora-BP | Một mốc duy nhất: phép đo ngồi đầu tiên ở lần khám đầu có đủ cuff, ECG, PPG, theo thứ tự tư thế định trước trong SAP. Chấm các phép đo ngồi ở lần quay lại, cùng vị trí tay nếu metadata có. Loại sau vận động, pha synthetic, pha ambulatory. Độ nhạy: mốc riêng cho từng tư thế | Ghép mốc theo tư thế là hiệu chuẩn nhiều lần, trái câu hỏi "một lần hiệu chuẩn" |
-| Tham chiếu Aurora-BP | Gộp hai giao thức (nghe tim, dao động kế); bootstrap giữ tỷ trọng giao thức; báo d và CI từng giao thức ngay cạnh số gộp. Metadata không cho thấy điều kiện đo tương ứng thì báo riêng từng giao thức | Mỗi người chỉ ở một giao thức, Δ trong người luôn cùng loại cuff; ước lượng gộp là hiệu ứng trung bình trên người Aurora-BP đủ điều kiện. Chênh giữa hai giao thức không quy cho loại cuff |
+| Mốc Aurora-BP | Một mốc duy nhất: phép đo ngồi đầu tiên ở lần khám đầu có đủ cuff, ECG, PPG, theo thứ tự tư thế định trước trong SAP. Chấm các phép đo ngồi ở lần quay lại, cùng vị trí tay nếu metadata có. Loại sau vận động, pha synthetic, pha ambulatory. Độ nhạy: mốc riêng cho từng tư thế. **Sửa 2026-12-08** (mục 7.4): ứng viên mốc chỉ ở cùng vị trí tay với tập chấm; dao động kế chỉ tay trên đùi, không lùi sang vị trí khác | Ghép mốc theo tư thế là hiệu chuẩn nhiều lần, trái câu hỏi "một lần hiệu chuẩn" |
+| Tham chiếu Aurora-BP | Gộp hai giao thức (nghe tim, dao động kế); bootstrap giữ tỷ trọng giao thức; báo d và CI từng giao thức ngay cạnh số gộp. Metadata không cho thấy điều kiện đo tương ứng thì báo riêng từng giao thức. **Chốt 2026-12-08: không gộp** (mục 7.4); kiểm định xác nhận chỉ trên giao thức dao động kế | Mỗi người chỉ ở một giao thức, Δ trong người luôn cùng loại cuff; ước lượng gộp là hiệu ứng trung bình trên người Aurora-BP đủ điều kiện. Chênh giữa hai giao thức không quy cho loại cuff |
 | Mô hình và baseline static | Ba mô hình xếp lớp, cùng tập biến nền: **static** = BP0 của đầu ra tương ứng + biến thời gian; **PPG** = static + đặc trưng PPG; **PPG + ΔPAT** = PPG + ΔPAT. Cặp so sánh chính chỉ khác ΔPAT. Biến thời gian: CAS-BP dùng số ngày danh định (7, 14, 21), thêm sin/cos giờ trong ngày chỉ khi xác minh được giờ địa phương; Aurora-BP dùng khoảng cách thật từ `date_time` nếu kiểm được, không thì không có biến thời gian. Phân tích phụ: mô hình chỉ ΔPAT hiệu chuẩn theo người | BP0 vào cả ba mô hình để static là đối chứng công bằng (bắt được hồi quy về trung bình). Đã cân nhắc static không có BP0 (bỏ) và hai baseline static theo giờ và theo ngày (bỏ: gộp vào một) |
 | Bước sóng PAT chính trên CAS-BP | Hồng ngoại, chốt trước khi xem dữ liệu; đỏ, vàng, xanh lam là thăm dò. Aurora-BP chỉ có xanh lá | Kênh chuẩn khi đo ở ngón tay; bài gốc dùng kênh này khi so tổ hợp tín hiệu. CAS-BP không có xanh lá nên kết quả chỉ so với thiết bị ở mức kết luận |
 | Cách tính MAE | Một dự đoán mỗi lượt → trung bình các lượt trong ngày → trung bình các ngày trong người → trung bình đều theo người. Ngày không có lượt hợp lệ thì bỏ ngày đó, báo số ngày mất | Mỗi người nặng như nhau, không để người có nhiều lượt chi phối |
@@ -176,8 +176,70 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
   trúc file và nhóm phát triển.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời.
-- Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Bước tiếp: hai người tải theo
-  mục 7.1, mỗi người tự tải; kiểm kê có SHA-256 và đếm số cặp không mở cột huyết áp trước Cổng A.
+- Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Huy đã tải bản thứ nhất ngày
+  2026-12-08, kiểm kê và đếm không mở cột huyết áp (mục 7.4). Còn: Linh tự tải vào ổ đã mã hóa,
+  khớp SHA-256, đếm độc lập trước 11/12; mã hóa bản của Huy trước khi đọc dạng sóng.
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
-  CAS-BP có dùng chung giữa các lượt không; `date_time` và giờ trong ngày có tin được không; Aurora-BP
-  có ghi vị trí tay không; số người mỗi giao thức Aurora-BP.
+  CAS-BP có dùng chung giữa các lượt không; giờ trong ngày của CAS-BP có tin được không. Các mục của
+  Aurora-BP đã kiểm 2026-12-08 (mục 7.4).
+
+### 7.4. Cổng A: kiểm kê, số cặp và quyết định (2026-12-08)
+
+**Nguồn số liệu.** Bản tải của Huy ngày 2026-12-08 từ Zenodo (DOI 10.5281/zenodo.19099166), md5 của
+cả 8 file khớp số Zenodo công bố. Chỉ đọc danh sách cột cho phép (`pid`, `phase`, `measurement`,
+`date_time`, `duration`, `optical_quality`, `pressure_quality`, `waveform_file_path`,
+`waveforms_generated`), dòng tiêu đề của các bảng, và tên file trong hai file zip (không giải nén,
+không mở file sóng). `participants.tsv` chỉ đếm dòng.
+
+SHA-256 của bản tải:
+
+| File | SHA-256 |
+| --- | --- |
+| `DataUseAgreement_AuroraBPStudyData.pdf` | `6906b75bb1280888d186a56d1b89ce6fc62035f083a2eb4c5cbe3c52753160dd` |
+| `README.md` | `ef663d00eafac7b806fa595443ac348bca0f5676cebe7d1ff6dedc3b3abba4e9` |
+| `participants.tsv` | `eacae7417eb6d69410fcf2fd3ae44fd3e20ca54382c3593c21da45db20b2c6cd` |
+| `features.tsv` | `33aebbe30ae0f71bd81b356dc8ea5d91bd0e1f61ec7a109261c390128ec18c1e` |
+| `measurements_auscultatory.tsv` | `080155b797e76f7bfab2a359dc3b58b109142731d2a8bdba76c7e91a4e26ea81` |
+| `measurements_oscillometric.tsv` | `a2ef200d935fdf1caf1d6e97cd5f6fa58bb92bb2911d21f8e94f7ce7803c6224` |
+| `measurements_auscultatory.zip` | `1d34d7782e3e4cd58f3eaa674e9170cb1e838cadb2ae464f4d86e951a6c72a0f` |
+| `measurements_oscillometric.zip` | `313f362d765f1f9252599881141651b36d81d7cd51042b9156d8f6dd6c64d695` |
+
+**Cấu trúc.**
+
+- 1 221 mã: 673 nghe tim, 548 dao động kế; `participants.tsv` có 1 221 dòng.
+- Hai file zip có 11 427 và 27 196 file sóng, đúng bằng số dòng có đường dẫn file sóng trong hai
+  bảng phép đo.
+- Mọi người đều có ngày đầu là 2018-01-01 (ngày bị dịch theo từng người); hai lần khám cách nhau
+  0,8–1,4 ngày.
+- Nhãn tư thế, vị trí tay và các quy tắc chốt từ cấu trúc file: [SAP bài 1](../protocol/sap_paper1_v0.md)
+  mục 2, 3.1, 3.2, 9 và 13.
+
+**Số người có cặp** (ngoài nhóm phát triển; chưa áp quy tắc cuff hợp lệ nên là cận trên):
+
+| Tập | Mã | Nhóm phát triển | Có cặp theo cấu trúc file | Qua `optical_quality` ≥ 0,65 |
+| --- | --- | --- | --- | --- |
+| Dao động kế, tay trên đùi (xác nhận) | 548 | 28 | 501 | **224** |
+| Dao động kế, tay giơ (độ nhạy) | 548 | 28 | 504 | 355 |
+| Nghe tim, ngồi (mô tả) | 673 | 34 | 434 người, 1 288 hàng chấm | 386 người, 1 084 hàng chấm |
+
+"Có cặp" là có mốc và ít nhất một hàng chấm cùng vị trí tay ở lần quay lại, cả hai có file sóng.
+Ở cột chất lượng, ngưỡng cũng áp khi xét mốc, nên ở giao thức nghe tim mốc có thể lùi sang phép đo
+ngồi kế tiếp (cùng vị trí tay).
+
+**Quyết định (chốt 2026-12-08):**
+
+| Mục | Quyết định | Lý do |
+| --- | --- | --- |
+| Đi tiếp hay dừng | **Đi tiếp có điều kiện.** Ghi Cổng A đạt ngày 11/12 khi Linh đã tải bản riêng vào ổ mã hóa, SHA-256 khớp bảng trên, và tự đếm theo quy tắc viết ở SAP mục 3.2, bằng code hay bảng tổng hợp của riêng Linh, ra đúng các số ở bảng trên | Chạy lại cùng script chỉ lặp lại lỗi nếu script có lỗi |
+| Ngưỡng "đủ cặp" | ≥ 200 người ở dòng xác nhận, cột chất lượng (đang có 224). Đây là mục tiêu khả thi, không phải tính cỡ mẫu. Ngưỡng đặt khi đã thấy số đếm (235 người tay trên đùi qua ngưỡng chất lượng, trước khi bỏ nhóm phát triển). Để tham khảo: với SD(d_s) = 4δ, một phép so ở mức một phía 1,25 % cần khoảng 200 người để có lực 90 % khi θ = −δ. Phép tính này chưa gồm kiểm định giao–hợp, Holm và p lớn hơn của hai cách | Cột chất lượng quang chỉ phản ánh gần đúng tỷ lệ mất tín hiệu, không bắt được lỗi ECG, chân sóng hay cuff. Trước Cổng B báo độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển (SAP mục 13) |
+| Đếm không mở huyết áp | Chỉ đọc danh sách cột cho phép, kể cả không đọc cột huyết áp để xem ô trống. Quy tắc cuff hợp lệ chỉ chạy khi mở nhãn | SAP mục 2 |
+| Hai giao thức | **Không gộp.** Kiểm định xác nhận chỉ trên giao thức dao động kế; giao thức nghe tim là ước lượng mô tả định trước, luôn báo cạnh nhau | Điều kiện gộp không đạt (SAP mục 3.2). Bài gốc kết luận loại tham chiếu và tư thế so với lúc hiệu chuẩn đều ảnh hưởng sai số |
+| Mốc dao động kế | **Chỉ tay trên đùi**, không lùi sang vị trí khác; tay giơ là độ nhạy định trước | Tay giơ phải tự giữ tay, có thể đổi huyết áp, PEP và gây chuyển động; cửa sổ trước cuff có thể chứa lúc nâng tay. Tay giơ có nhiều người qua ngưỡng chất lượng hơn (355 so với 224), nhưng chọn theo số đó là chọn theo dữ liệu. Bài gốc: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn |
+| Công sức | Dự báo **108 giờ người**, tính cả hai người. Đọc dữ liệu có che nhãn, đọc thẳng từ zip: 8. Rút nhóm phát triển, kiểm kê, đếm lại (hai người): 4. Chỉnh xử lý ECG, PPG: 18. Kiểm cửa sổ: 6. Đặc trưng: 8. Ridge với fold lồng nhau và trọng số: 10. Gộp theo ngày, giá trị p, giao–hợp, Holm (dùng chung với CAS-BP): 12. Test đáp án biết trước: 14. Chạy thử với nhãn tổng hợp: 4. Bảng, hình: 8. Dự phòng lỗi file nén, lệch thời gian: 8. XGBoost: 2. Mục thăm dò: 6. Ghi giờ trong báo cáo tuần | Vượt 120 giờ ở Cổng B hoặc C thì bỏ lần lượt phân tích cùng ngày và σ_rep của giao thức nghe tim, rồi XGBoost, rồi xét lại. Không bỏ độ nhạy mốc theo vị trí và phần báo độ phủ ΔPAT (chốt 2026-12-02) |
+| Nơi lưu | Mã hóa bản của Huy trước khi đọc dạng sóng; Linh tải thẳng vào ổ đã mã hóa (mục 7.1) | DUA i.D, i.E |
+| Không có CAS-BP ở Cổng C | Bài đi tiếp với Aurora-BP; kết luận giới hạn ở phép đo ngồi, cổ tay, ngày hôm sau; không có tuyên bố lặp lại; giao thức nghe tim chỉ là so sánh trong cùng bộ | Mục 5, Cổng C |
+| Người làm | Huy: tải, kiểm kê, đếm bản thứ nhất (xong 08/12). Linh: tải riêng, khớp SHA-256, đếm độc lập trước 11/12. Cả nhóm ghi Cổng A | Mục 7.1 |
+
+Script đếm (`gate_a_tools\gate_a_count.py`) và danh sách nhóm phát triển nằm ngoài repo, trong
+`D:\datasets\aurora_bp\` trên máy của Huy; script không chứa dữ liệu, danh sách là dữ liệu mức bản
+ghi (SAP mục 3.1).

@@ -42,8 +42,9 @@
 | Đức&nbsp;Anh, Huy | **Cách điện bo cổ tay:** hai lớp băng phủ kín mặt áp da và viền mép bo, chừa cửa sổ cảm biến; đo bằng đồng hồ giữa mối hàn và mặt ngoài lớp phủ | ECG ổn ở cả ba vạch dây (chuẩn, siết, nới) sau 60 s ổn định; ảnh và số đo trong báo cáo bring-up. **Đóng 2026-12-08: cách điện đủ**, theo lần chạy 5 ngày 03/12 (C1, C3, C4 hợp lệ ngay lần đầu ở 8 192 và 16 384 nA sau khi dán thêm băng dày; [báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.9) |
 | Đức&nbsp;Anh | Việc còn lại của BU mục 8 (thông mạch cáp, dòng 5 V và khởi động, sườn SCL/SCK, `PPG_RDY` ba khe, che sáng); mua hoặc mượn USB tester | Số đo trong báo cáo bring-up; phần chưa làm ghi lý do |
 | Đức&nbsp;Anh, Huy | **Máy đo huyết áp:** model có validation đã công bố, đủ cỡ vòng bít, độ lặp lại tốt (SAP v1 mục 13 điểm 14); kiểm vận hành cùng ứng dụng buổi đo | Tên model ghi kèm ngày |
-| Linh | **Aurora-BP (sau khi thầy đồng ý):** Linh và Huy mỗi người tự tải; kiểm kê file, hash; đếm số cặp dùng được, ước lượng công sức (trần 120 giờ) **không mở cột huyết áp** | Bảng đối sánh và số cặp trước 11/12 |
-| Cả nhóm | **Cổng A (11/12):** đi tiếp hay dừng Aurora-BP theo điều kiện ở kế hoạch bài 1 mục 5 | Quyết định ghi kèm ngày |
+| Linh | **Aurora-BP (sau khi thầy đồng ý):** Linh và Huy mỗi người tự tải; kiểm kê file, hash; đếm số cặp dùng được, ước lượng công sức (trần 120 giờ) **không mở cột huyết áp** | Bảng đối sánh và số cặp trước 11/12. **08/12:** Huy đã tải bản thứ nhất (md5 khớp), kiểm kê SHA-256, rút nhóm phát triển, đếm cặp (dao động kế tay trên đùi 224 người qua ngưỡng chất lượng, 501 theo cấu trúc file), dự báo công sức 108 giờ; bảng đối sánh biến cập nhật ([kế hoạch bài 1](PAPER1_PUBLIC_DATA_16W.md) mục 7.4). Còn: Linh tải vào ổ mã hóa, khớp SHA-256, đếm độc lập theo SAP mục 3.2 |
+| Cả nhóm | **Cổng A (11/12):** đi tiếp hay dừng Aurora-BP theo điều kiện ở kế hoạch bài 1 mục 5 | Quyết định ghi kèm ngày. **Tiêu chí chốt 08/12:** đi tiếp có điều kiện, ngưỡng ≥ 200 người, không gộp hai giao thức, mốc tay trên đùi (kế hoạch bài 1 mục 7.4) |
+| Huy | Mã hóa bản Aurora-BP đã tải (đang ở ổ chưa mã hóa, lệch kế hoạch bài 1 mục 7.1) | Xong trước khi đọc dạng sóng; ghi ngày |
 | Huy | **SAP bài 1, khung:** estimand, nhãn, mốc hiệu chuẩn, tập đánh giá, mô hình, đối chứng, đa kiểm định (kế hoạch bài 1, giai đoạn 1) | Bản khung có commit trước 13/12 |
 | Huy | Báo cáo Tuần 12 | Có commit |
 | Huy (nếu còn thời gian) | Đọc toàn văn bài gốc CAS-BP (Hình 5, Hình 8, Bảng V), N44 phần sau Bảng 3, N46; tách tài liệu câu hỏi nghiên cứu thành bài 1 và bài 2 | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44; nếu chưa xong chuyển Tuần 13 |
@@ -57,7 +58,8 @@
 - **G2 trượt qua 13/12:** báo ngay, nhắm hạn cuối 27/12; SAP bài 1 khi đó được lùi tới 03/01, các cổng
   sau giữ nguyên.
 - **Tải Aurora-BP:** thầy đã nhận trách nhiệm DUA (ghi nhận 2026-12-08), nên tải và đếm số cặp được
-  làm ngay, trước Cổng A 11/12.
+  làm ngay, trước Cổng A 11/12. Bản thứ nhất xong 08/12; Cổng A chỉ ghi đạt khi số đếm độc lập của
+  Linh khớp.
 
 ## Bàn giao và review chéo
 

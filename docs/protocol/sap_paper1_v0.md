@@ -4,10 +4,12 @@
 > (OSF) ở Cổng B (27/12/2026), **trước khi mở biến huyết áp** của bất kỳ bộ nào
 > ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
-> - **Ba loại mục.** "Chốt 2026-12-02" là quyết định ở kế hoạch bài 1 mục 7, chép vào đây để khóa.
+> - **Bốn loại mục.** "Chốt 2026-12-02" là quyết định ở kế hoạch bài 1 mục 7, chép vào đây để khóa.
 >   "Đề xuất 2026-12-08, chờ duyệt" là mục mới của bản khung (tóm tắt ở mục 14). "Điền trước Cổng
 >   B" là giá trị chỉ chốt được khi có cấu trúc file hoặc tín hiệu của nhóm phát triển, và được chốt
->   mà không dùng huyết áp (mục 13).
+>   mà không dùng huyết áp (mục 13). "Chốt 2026-12-08" là các mục điền từ tài liệu và cấu trúc file
+>   Aurora-BP trước Cổng A, chỉ đọc cột không phải huyết áp ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
+>   mục 7.4).
 > - **Nguồn:** kế hoạch bài 1 mục 1 và 7; [đề cương CAS-BP](../literature/cas_bp_access_request.md)
 >   mục 4 (phạm vi được phép dùng dữ liệu); [ghi chép Aurora-BP](../literature/aurora_bp_access_and_variables.md);
 >   [SAP v1](sap_v1.md) của bài 2 (kiểu khoảng tin cậy, đa kiểm định và cách đọc theo δ dùng lại ở
@@ -55,15 +57,21 @@ lục có ngày, đăng OSF khi nhãn CAS-BP vẫn bị che, trước Cổng C. 
 quy tắc đã khóa.
 
 **Trước commit khóa chỉ được dùng:** tài liệu của hai bộ; tên cột, số dòng, tên file; cột định
-danh, `phase`, `measurement`, `date_time`, cột chất lượng tín hiệu; dạng sóng ECG và PPG. **Không
-được đọc giá trị** của các cột huyết áp (Aurora-BP: `sbp`, `dbp` và cột của từng quan sát viên;
-CAS-BP: mọi cột cuff), của `features.tsv` (chỉ đọc tên cột) và của `participants.tsv` (chỉ đếm số
-dòng).
+danh, `phase`, `measurement`, `date_time`, `duration`, cột chất lượng tín hiệu; dạng sóng ECG và
+PPG; gia tốc (chốt 2026-12-08: chỉ trên nhóm phát triển, để xét cửa sổ và chuyển động; không làm
+điều kiện của hàng trừ khi ghi vào SAP trước khi khóa). **Không được đọc giá trị** của các cột
+huyết áp (Aurora-BP: `sbp`, `dbp` và cột của từng quan sát viên; CAS-BP: mọi cột cuff), của cột
+`pressure` trong file sóng Aurora-BP (chốt 2026-12-08: sóng áp lực tonometry ở cổ tay, bám theo
+huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `participants.tsv` (chỉ đếm số dòng).
 
 **Yêu cầu với code (đề xuất 2026-12-08, chờ duyệt):**
 
 - Bộ đọc mặc định ở chế độ che nhãn: chỉ phân tích các cột có trong danh sách cho phép, không đọc
-  cột huyết áp vào bộ nhớ.
+  cột huyết áp vào bộ nhớ. Danh sách cho phép áp ngay lúc phân tích cú pháp và cả trong thông báo
+  lỗi, nhật ký (chốt 2026-12-08); test dùng giá trị cấm tổng hợp, kể cả dòng hỏng và nội dung của
+  ngoại lệ.
+- Quy tắc lần cuff hợp lệ (mục 3.1) chỉ chạy trong lần mở nhãn, sau lần chạy thử của Cổng C. Số
+  người đếm trước đó là cận trên của bước lọc này.
 - Chế độ mở nhãn chỉ chạy khi config ghi `sap_lock_commit` và SHA-256 của file SAP và config phân
   tích tại commit đó; file đang dùng phải trùng đúng các SHA-256 này, và trùng bản đã đăng ký OSF.
   Commit khóa chỉ là tổ tiên của HEAD thì chưa đủ, vì nội dung có thể đã bị sửa sau đó. Test chặn
@@ -92,6 +100,11 @@ dòng).
   ⌈0,05 × N⌉ người đầu; Aurora-BP rút riêng trong từng giao thức. Danh sách mã người lưu cùng dữ
   liệu, ngoài Git và ngoài OSF (là dữ liệu mức bản ghi); Git và OSF chỉ ghi thuật toán, seed và
   SHA-256 của danh sách. Danh sách được tạo trước khi xem tín hiệu của bất kỳ ai.
+  - **Aurora-BP, đã rút 2026-12-08** (chưa ai mở file sóng): N là số `pid` khác nhau trong
+    `measurements_<giao thức>.tsv`; file danh sách một mã mỗi dòng, xuống dòng LF, có dòng trống
+    cuối. Nghe tim: N = 673, 34 người, SHA-256
+    `189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8`. Dao động kế: N = 548,
+    28 người, SHA-256 `f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1`.
 - **Người đạt chuẩn:** không thuộc nhóm phát triển; có mốc với cuff hợp lệ và tín hiệu dùng được; có
   ít nhất một hàng chấm hợp lệ ở ngày sau. θ (mục 4) vì vậy là hiệu ứng trên những người và ngày còn
   chấm được.
@@ -99,38 +112,80 @@ dòng).
 ### 3.2. Aurora-BP
 
 - **Đơn vị:** người (`pid`, tiền tố `a` hay `o` cho hai giao thức), lần khám (`phase`: `initial`,
-  `return`), phép đo (`measurement`).
-- **Hàng được xét:** `phase` ∈ {`initial`, `return`}, tư thế ngồi, có file sóng. Loại: phép đo sau
-  vận động, pha `synthetic`, pha `ambulatory`, và dòng giá trị hiệu chuẩn trung bình (không có dạng
-  sóng). PAT tự tính từ dạng sóng.
+  `return`), phép đo (`measurement`). Bộ công bố có 1 221 mã (673 nghe tim, 548 dao động kế). Bài
+  gốc tuyển 1 315 người và phân tích 1 125 người hoàn thành giao thức với đủ dữ liệu dùng được; bài
+  báo không cho biết 96 mã còn lại tương ứng với ai, nên bài 1 báo 1 221 là số mã công bố.
+- **Hàng được xét (chốt 2026-12-08):** `phase` ∈ {`initial`, `return`}, tư thế ngồi, có file sóng
+  (`waveform_file_path` khác rỗng và `waveforms_generated` = 1), `date_time` đọc được. Nhãn tư thế
+  ngồi:
+  - nghe tim: lần đầu `Seated calibration 1–3`, `Static seated challenge 1–3`; lần quay lại
+    `Temporal seated challenge 1–3`. Các nhãn có chữ "start" là nằm ngửa, không dùng. Điều này là
+    suy luận từ thứ tự thời gian và mô tả giao thức (10 phút nằm nghỉ, sáu phép đo cách nhau 2 phút,
+    nghỉ 5 phút ở tư thế mới, rồi sáu phép đo ngồi), tài liệu không ghi thẳng;
+  - dao động kế: `Sitting arm lap` (hai tay đặt trên đùi), `Sitting arm up` (tay mang thiết bị giữ
+    ngang tim, tay đo cuff đặt trên đùi), `Sitting arm down` (hai tay buông xuôi). Vòng bít ở tay đối
+    diện thiết bị quang học và thiết bị tonometry.
+  - Loại: phép đo sau vận động, pha `ambulatory`, nhãn `Signal check` (tài liệu không mô tả tư thế)
+    và các phép đo nằm, đứng.
+
+  PAT tự tính từ dạng sóng.
 - **Nhãn (đề xuất 2026-12-08, chờ duyệt):** cột `sbp`, `dbp` như bộ dữ liệu công bố. Không tính lại
   từ cột của hai quan sát viên, vì kiểm quan hệ giữa các cột đó cần xem giá trị huyết áp.
-- **Tham chiếu (chốt 2026-12-02):** gộp hai giao thức (nghe tim, dao động kế); bootstrap phân tầng
-  theo giao thức để giữ tỷ trọng; báo d và CI của từng giao thức ngay cạnh số gộp. Metadata không
-  cho thấy điều kiện đo tương ứng giữa hai giao thức thì chỉ báo riêng từng giao thức. Chênh giữa
-  hai giao thức không quy cho loại cuff.
-  - *Điều kiện gộp (đề xuất 2026-12-08, chờ duyệt; quyết trước Cổng B theo cấu trúc file):* cả hai
-    giao thức có phép đo ngồi ở cả hai lần khám, và vị trí tay của phép đo ngồi xác định được
-    (hoặc cùng không xác định được) theo cùng một cách ở cả hai. Quyết định gộp hay không ghi kèm
-    ngày vào SAP trước khi khóa.
-  - *Không gộp (đề xuất 2026-12-08, chờ duyệt):* mỗi giao thức học và chấm riêng, cùng quy tắc. Phép
-    kiểm xác nhận của Aurora-BP (mục 8) chỉ dùng giao thức dao động kế, vì cuff tự động gần với cách
-    hiệu chuẩn khi dùng thật và lần quay lại chỉ có tư thế ngồi; giao thức nghe tim báo ước lượng
-    và CI, không tuyên bố.
-- **Mốc (chốt 2026-12-02):** một mốc duy nhất, là phép đo ngồi hợp lệ đầu tiên ở lần khám đầu theo
-  thứ tự ưu tiên định trước. Thứ tự (đề xuất 2026-12-08, chờ duyệt): ngồi, tay đặt trên đùi → ngồi,
-  tay buông xuôi → các phép đo ngồi còn lại theo thời gian. Tên nhãn `measurement` tương ứng: điền
-  trước Cổng B.
-- **Tập chấm chính (chốt 2026-12-02):** các phép đo ngồi hợp lệ ở lần quay lại có **cùng vị trí tay
-  với mốc**, khi metadata ghi vị trí tay; không ghi thì mọi phép đo ngồi. Metadata thiếu vị trí tay
-  ở một số phép đo thì các phép đo đó không vào tập chấm chính, báo số lượng. Lý do: PAT đo ở cổ tay đổi theo độ cao
-  của tay so với tim (áp thủy tĩnh), còn cuff đo ở bắp tay; ghép hai vị trí tay khác nhau trộn hiệu
-  ứng đó vào ΔPAT.
-- **Biến thời gian:** khoảng cách thật (ngày, số thực) từ `date_time` của mốc tới hàng chấm, nếu
-  kiểm trước Cổng B thấy `date_time` dùng được (tiêu chí điền trước Cổng B). Không dùng được thì
-  baseline static chỉ có BP₀.
-- **Phân tích cùng ngày:** chỉ làm nếu cấu trúc file cho thấy có phép đo ngồi cùng vị trí tay với
-  mốc, khác mốc, ở lần khám đầu (quyết trước Cổng B theo tên phép đo).
+- **Tham chiếu (chốt 2026-12-02; chốt không gộp 2026-12-08):** bản 2026-12-02 gộp hai giao thức
+  khi điều kiện đo tương ứng nhau. Điều kiện gộp của bản khung là cả hai giao thức có phép đo ngồi
+  ở cả hai lần khám **và** vị trí tay khi ngồi xác định được theo cùng một cách ở cả hai. Điều kiện
+  này không đạt: ở giao thức nghe tim vị trí tay chỉ biết qua mô tả giao thức (hai tay trên bàn ngang
+  tim, cho mọi phép đo ngồi), ở giao thức dao động kế thì qua nhãn từng phép đo, và vị trí chính là
+  tay trên đùi. Vì vậy theo nhánh không gộp đã định trước:
+  - mỗi giao thức học và chấm riêng, cùng code và cùng quy tắc;
+  - **phép kiểm xác nhận của Aurora-BP (mục 8) chỉ dùng giao thức dao động kế**: cuff tự động gần
+    cách hiệu chuẩn khi dùng thật, và lần quay lại chỉ có tư thế ngồi;
+  - giao thức nghe tim là **ước lượng mô tả định trước**: báo θ, θ⁰, θˢ, CI và cách đọc theo δ,
+    không tuyên bố;
+  - bảng và hình luôn đặt hai giao thức cạnh nhau cho cả SBP và DBP, kèm số người, dù kết quả theo
+    chiều nào. Hai giao thức lệch nhau thì báo sự lệch và độ bất định, giới hạn kết luận ở giao thức
+    dao động kế, không quy chênh lệch cho loại cuff.
+- **Mốc (chốt 2026-12-02, sửa 2026-12-08):** mỗi người một mốc duy nhất, chọn chỉ bằng thông tin
+  của lần khám đầu. Ứng viên mốc chỉ gồm các phép đo cùng tư thế và cùng vị trí tay mang thiết bị
+  với tập chấm, xét theo thứ tự:
+  - dao động kế: chỉ `Sitting arm lap`. Mỗi vị trí có một phép đo mỗi lần khám nên không có ứng viên
+    thay thế;
+  - nghe tim: `Seated calibration 1` → `2` → `3` → `Static seated challenge 1` → `2` → `3`, lấy
+    phép đo hợp lệ đầu tiên.
+
+  Ở lần quay lại không có hàng chấm hợp lệ tương ứng thì người đó coi như mất theo dõi trong phân
+  tích chính, không đổi mốc sang vị trí khác.
+
+  *Lý do sửa:* bản khung cho lùi sang vị trí tay khác (tay trên đùi → tay buông → còn lại). Ở giao
+  thức dao động kế, lùi như vậy làm đổi vị trí tay, và tập người thành một hỗn hợp được chọn theo
+  chất lượng PPG.
+
+  Giữ "tay trên đùi" làm vị trí chính vì:
+  - hai tay cùng ở tư thế nghỉ, có chỗ đỡ, lặp lại được ở cả hai lần khám;
+  - với "tay giơ", người tham gia phải tự giữ tay, có thể làm đổi huyết áp, PEP và gây chuyển động,
+    và cửa sổ trước cuff có thể chứa lúc nâng tay.
+
+  Số đếm theo cột chất lượng quang (mục 13) đã được xem trước khi chốt thứ tự này.
+- **Tập chấm chính (chốt 2026-12-02, điền tên 2026-12-08):** các phép đo ngồi hợp lệ ở lần quay lại
+  có **cùng vị trí tay với mốc**:
+  - dao động kế: `Sitting arm lap` (một hàng mỗi người);
+  - nghe tim: `Temporal seated challenge 1–3` (tối đa ba hàng; vị trí tay theo mô tả giao thức).
+
+  Lý do: PAT đo ở cổ tay đổi theo độ cao của tay so với tim (áp thủy tĩnh), còn cuff đo ở bắp tay.
+  Ghép hai vị trí tay khác nhau sẽ trộn hiệu ứng đó vào ΔPAT.
+- **Độ nhạy theo vị trí tay (định trước 2026-12-08):** giao thức dao động kế với mốc
+  `Sitting arm up` và hàng chấm `Sitting arm up` ở lần quay lại (mục 4.3).
+- **Biến thời gian (chốt 2026-12-08):** `date_time` dùng được làm biến thời gian:
+  - ngày đầu tiên của mọi người là 2018-01-01, tức ngày bị dịch theo từng người; tài liệu ghi ngày
+    tương đối so với lần khám đầu được giữ nguyên;
+  - khoảng cách giữa hai lần khám là 0,8–1,4 ngày.
+
+  Biến thời gian là số ngày thực từ `date_time` của mốc tới `date_time` của hàng chấm. Hàng không có
+  `date_time` (5 hàng ở giao thức dao động kế) không dùng làm mốc hay hàng chấm; báo số người bị ảnh
+  hưởng. Không dùng giờ trong ngày, vì không xác minh được giờ địa phương.
+- **Phân tích cùng ngày (chốt 2026-12-08):** chỉ làm ở giao thức nghe tim, trên các phép đo ngồi
+  của lần khám đầu sau mốc. Giao thức dao động kế không có phép đo ngồi lặp lại cùng vị trí tay
+  trong lần khám đầu nên không làm.
 
 ### 3.3. CAS-BP Dataset-1
 
@@ -177,8 +232,8 @@ Riêng từng bộ, riêng ΔSBP và ΔDBP:
 - **Đồng chính:** θ⁰ = E_s[d⁰_s], d⁰_s = MAE_s(PPG + ΔPAT) − MAE_s(zero-change).
 - **Bắt buộc báo, không phải điều kiện kết luận:** θˢ = E_s[dˢ_s], dˢ_s = MAE_s(PPG + ΔPAT) −
   MAE_s(static); kèm MAE_s(PPG) − MAE_s(static). Cách dùng khi viết bài ở mục 9.
-- Aurora-BP: θ gộp là trung bình đều trên mọi người đạt chuẩn của cả hai giao thức, báo kèm θ của
-  từng giao thức.
+- Aurora-BP (chốt 2026-12-08): θ của giao thức dao động kế là estimand xác nhận; θ của giao thức
+  nghe tim là ước lượng mô tả, báo cạnh nhau (mục 3.2). Không có θ gộp.
 
 ### 4.3. Endpoint phụ (không xác nhận)
 
@@ -201,9 +256,9 @@ của mục 8 trừ khi ghi khác.
    Báo kèm d của hồng ngoại trên đúng tập đó và hiệu d_λ − d_hồng ngoại với CI 95 %, chỉ mô tả. Không
    xếp hạng chung với Aurora-BP (chỉ có xanh lá).
 5. **Mốc khác (chốt 2026-12-02):** CAS-BP: mốc là trung bình ba lượt của ngày D (cả BP₀ lẫn đặc trưng
-   nền), chỉ trên người có đủ ba lượt hợp lệ ở ngày D; báo số người mất. Aurora-BP: mốc riêng cho
-   từng tư thế ngồi, mỗi phép đo ở lần quay lại ghép với phép đo cùng tư thế ở lần đầu, chấm mọi phép
-   đo ngồi.
+   nền), chỉ trên người có đủ ba lượt hợp lệ ở ngày D; báo số người mất. Aurora-BP (giao thức dao
+   động kế; giao thức nghe tim chỉ có một vị trí tay khi ngồi): mốc riêng cho từng vị trí tay ngồi,
+   mỗi phép đo ở lần quay lại ghép với phép đo cùng vị trí ở lần đầu, chấm mọi phép đo ngồi.
 6. **Lọc chênh cuff (chốt 2026-12-02, chỉ CAS-BP):** bỏ lượt có |cuff sau − cuff trước| > 12 mmHg
    (SBP) hoặc > 8 mmHg (DBP); báo số người và số lượt mất.
 7. **XGBoost thay Ridge** (mục 6). Kết luận chính đổi thì ghi là không vững.
@@ -221,6 +276,11 @@ của mục 8 trừ khi ghi khác.
     ≤ 5 mmHg và |chênh DBP| ≤ 5 mmHg. Với mỗi người, lấy trung bình bình phương hiệu của các cặp;
     gọi M là trung bình đều theo người của giá trị đó; SD trong người = √(M / 2), riêng PAT và từng
     đặc trưng PPG. CI bằng bootstrap theo người.
+12. **Vị trí tay (chốt 2026-12-08, chỉ Aurora-BP dao động kế):** mốc và hàng chấm đều là
+    `Sitting arm up` (mục 3.2). Báo cạnh phân tích chính, không vào họ kiểm định.
+13. **Chất lượng quang (chốt 2026-12-08, Aurora-BP):** chỉ giữ mốc và hàng chấm có
+    `optical_quality` ≥ 0,65 (ngưỡng bài gốc dùng cho thực nghiệm dự đoán). Phân tích chính không lọc
+    theo cột này.
 
 ## 5. Tín hiệu, PAT và đặc trưng
 
@@ -245,7 +305,9 @@ phát, không phải giá trị khóa.
 - **Cửa sổ:**
   - Aurora-BP: bản ghi bắt đầu khoảng 2 phút trước lần đo cuff. Đề xuất 2026-12-08: 60 s kết thúc
     10 s trước thời điểm bắt đầu cuff danh định. Cách xác định thời điểm đó (danh định hay thấy được
-    trên tín hiệu): điền trước Cổng B.
+    trên tín hiệu): điền trước Cổng B. Các phép đo cách nhau khoảng 2 phút và việc đổi vị trí tay
+    nằm giữa hai lần cuff, nên trước Cổng B phải kiểm trên nhóm phát triển (ECG, PPG, gia tốc) rằng
+    cửa sổ không chồng lên lần cuff trước và không chứa lúc đổi tư thế.
   - CAS-BP: phần ghi của lượt nằm giữa cuff trước và cuff sau; cắt đầu và cuối: điền trước Cổng B.
 - **Giá trị của một cửa sổ:** PAT là trung vị trên các R có trạng thái `ok`; mỗi đặc trưng PPG là
   trung vị trên các nhịp PPG dùng được. Mỗi đại lượng tính được khi có ít nhất N_min nhịp tương ứng
@@ -284,7 +346,8 @@ phát, không phải giá trị khóa.
   trên người train; phần riêng từng người chỉ là mốc (một mốc không đủ để ước lượng độ dốc riêng).
   Đây là dạng "BP₀ cộng một số hạng PAT" của hiệu chuẩn theo người.
 - **Hàng train (đề xuất 2026-12-08, chờ duyệt):** cùng loại hàng với tập chấm, của người train
-  (CAS-BP: lượt hợp lệ ở D+7, D+14, D+21; Aurora-BP: hàng của tập chấm chính). Mốc không là hàng train.
+  (CAS-BP: lượt hợp lệ ở D+7, D+14, D+21; Aurora-BP: hàng của tập chấm chính của từng giao thức).
+  Mốc không là hàng train.
   Không thêm hàng cùng ngày vào train của phân tích chính, vì biến thời gian khi đó bằng 0 và phân bố
   hàng khác tập chấm.
 - **Trọng số (đề xuất 2026-12-08, chờ duyệt):** mỗi người train có tổng trọng số 1, chia đều cho các
@@ -293,8 +356,8 @@ phát, không phải giá trị khóa.
 - **Chia fold (chốt 2026-12-02):** bỏ nhóm phát triển; phần còn lại chia 5 fold ngoài theo người;
   mọi người được chấm đúng một lần bằng dự đoán ngoài fold. Không có tập test riêng vì không chọn gì
   trên dữ liệu chấm. Cách chia (đề xuất 2026-12-08): sắp mã người, hoán vị bằng seed_outer, chia
-  vòng; Aurora-BP phân tầng theo giao thức. Fold trong chia theo cùng cách với seed_inner + chỉ số
-  fold ngoài.
+  vòng; Aurora-BP chia riêng trong từng giao thức (chốt 2026-12-08: không gộp). Fold trong chia
+  theo cùng cách với seed_inner + chỉ số fold ngoài.
 - **XGBoost (độ nhạy, đề xuất 2026-12-08):** cùng đầu vào như từng mô hình, cùng trọng số; tham số
   cố định của B3 (`configs/models/b3_pulsedb_v0.json`: 300 cây, độ sâu 4, tốc độ học 0,05, seed 42,
   `n_jobs` 1), không chỉnh, không dừng sớm. Chỉ cho PPG, PPG + ΔPAT và zero-change.
@@ -304,8 +367,8 @@ phát, không phải giá trị khóa.
 ## 7. Ước lượng, khoảng tin cậy và giá trị p
 
 - d_s, d⁰_s, dˢ_s tính trên dự đoán ngoài fold; θ là trung bình đều theo người.
-- **Bootstrap theo người:** 10 000 lượt (chốt 2026-12-02), seed_boot; Aurora-BP phân tầng theo
-  giao thức (mỗi lượt rút giữ đúng số người của từng giao thức). Với mỗi tập người, rút một lần và
+- **Bootstrap theo người:** 10 000 lượt (chốt 2026-12-02), seed_boot; mỗi giao thức Aurora-BP rút
+  riêng trên người của giao thức đó (chốt 2026-12-08: không gộp). Với mỗi tập người, rút một lần và
   dùng chung cho mọi phép so ghép cặp trên tập đó và cho cả hai đầu ra; tập người khác (RQ-B, tập đủ
   bốn kênh, mốc trung bình ba lượt) rút riêng trên tập của nó, cùng seed_boot.
 - **CI chính (đề xuất 2026-12-08, chờ duyệt):** khoảng bao của bootstrap-t theo người và Student t
@@ -313,14 +376,12 @@ phát, không phải giá trị khóa.
   Giữ để hai bài dùng cùng một cách tính và cùng code (`software/evaluation/mean_intervals.py`).
   Chưa biết số người sau lọc hay độ lệch của d_s, nên không giả định trước rằng hai khoảng gần
   trùng nhau. Mọi CI và mức sai lầm ở đây là xấp xỉ.
-- **Sai số chuẩn khi phân tầng (đề xuất 2026-12-08, chờ duyệt):** θ của Aurora-BP gộp là trung bình
-  đều theo người, tức Σ_h w_h × trung bình_h với w_h = n_h / n. Sai số chuẩn dùng SE² = Σ_h w_h² ×
-  s_h² / n_h, trên mẫu gốc lẫn trên từng lượt rút; nhánh Student t dùng bậc tự do n − H (H là số giao
-  thức). Code hiện có (`cluster_draw`, `mean_intervals.interval`) rút không phân tầng và dùng SD gộp,
-  nên phải bổ sung kèm test đáp án biết trước. CAS-BP không phân tầng.
+- **Không phân tầng (chốt 2026-12-08):** hai giao thức Aurora-BP không gộp nên không cần sai số
+  chuẩn phân tầng; mọi phép rút và sai số chuẩn tính trên một tập người không phân tầng, như code
+  hiện có (`cluster_draw`, `mean_intervals.interval`).
 - **Giá trị p một phía (đề xuất 2026-12-08, chờ duyệt),** H₀: θ ≥ 0, H₁: θ < 0, với t = trung bình
   / sai số chuẩn:
-  - p_t = F_{t, ν}(t), ν = n − 1 (n − H khi phân tầng);
+  - p_t = F_{t, ν}(t), ν = n − 1;
   - p_bt = (1 + #{t*_b ≤ t}) / (B + 1), với t*_b = (trung bình*_b − trung bình) / sai số chuẩn*_b;
     hòa tính vào phía ≤; lượt rút có sai số chuẩn bằng 0 cho t*_b = 0 (như code hiện có);
   - p = max(p_t; p_bt).
@@ -339,6 +400,8 @@ phát, không phải giá trị khóa.
 - **Holm giữa SBP và DBP** trên p_IU, mức một phía chung 2,5 %: p nhỏ hơn ≤ 1,25 % thì tuyên bố đầu
   ra đó rồi xét đầu ra kia ở 2,5 %; không thì dừng. Tương đương các bước CI 97,5 % rồi 95 % của
   SAP v1; bảng báo CI ở mức thật đã dùng.
+- **Aurora-BP (chốt 2026-12-08):** họ kiểm định của Aurora-BP là giao thức dao động kế; p_IU,Aurora
+  là p_IU của giao thức này. Giao thức nghe tim không vào họ nào.
 - **Lặp lại ở cả hai bộ** cho một đầu ra: p_lặp = max(p_IU,Aurora; p_IU,CAS), dùng p_IU **trước**
   Holm của từng bộ, rồi Holm trên hai đầu ra như trên. Phép này chỉ dùng hai giá trị p tổng hợp của
   hai phân tích riêng, không ghép dữ liệu; nó chỉ được làm khi Ban truy cập CAS-BP chấp thuận việc
@@ -356,9 +419,11 @@ phát, không phải giá trị khóa.
 
 - **δ (chốt 2026-12-02):** cố định, chung cho hai bộ: δ_SBP = 2 mmHg, δ_DBP = 1,5 mmHg. Trùng trần
   của SAP v1 để hai bài đọc cùng thước. σ_rep chỉ báo mô tả khi có cặp đo đúng định nghĩa (hai lần
-  cuff liền nhau cùng điều kiện; có thể là hai phép đo nằm ngửa liền nhau của giao thức dao động kế,
-  điền trước Cổng B). Chênh cuff trước–sau của CAS-BP không dùng làm σ_rep vì chứa cả biến đổi trong
-  lượt.
+  cuff liền nhau cùng điều kiện). Cặp của Aurora-BP (chốt 2026-12-08): giao thức dao động kế dùng
+  `Supine 1` và `Supine 2` (liền nhau, cách khoảng 2 phút); giao thức nghe tim dùng hai phép đo ngồi
+  liền nhau của lần khám đầu. Trước khi báo phải kiểm hai phép đo đúng là liền nhau theo thời gian
+  và cùng điều kiện; ghi rõ σ_rep gồm cả biến đổi sinh lý ngắn hạn. Chênh cuff trước–sau của CAS-BP
+  không dùng làm σ_rep vì chứa cả biến đổi trong lượt.
 - **Cách đọc** trên CI của θ ở mức thật của mục 8, ký hiệu [L; U], như SAP v1 mục 7:
   - U < −δ: thêm ΔPAT giảm sai số ít nhất δ;
   - U < 0 và L < −δ ≤ U: có lợi, chưa chắc đạt δ;
@@ -387,7 +452,7 @@ phát, không phải giá trị khóa.
 - Bảng mô tả: tuổi, giới, BMI (Aurora-BP tính từ chiều cao và cân nặng), tình trạng tăng huyết áp và
   thuốc tim mạch (Aurora-BP), giao thức; chỉ mô tả, không dùng để loại hay chia nhóm.
 - Bảng chính: θ, θ⁰, θˢ với CI ở mức thật, cách đọc theo δ, MAE tuyệt đối từng mô hình; Aurora-BP
-  có dòng gộp và dòng từng giao thức.
+  có dòng dao động kế (xác nhận) và dòng nghe tim (mô tả) đặt cạnh nhau, mỗi dòng kèm số người.
 - Hình: phân bố d_s (tổng hợp, không kèm mã người); CAS-BP thêm d theo ngày.
 - Bảng sai lệch so với SAP, kèm lý do.
 - Provenance của mỗi lần chạy: commit, SHA-256 của file dữ liệu và config, phiên bản Python và thư
@@ -408,18 +473,21 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 
 | Mục | Cách chốt | Nguồn |
 | --- | --- | --- |
-| Tải Aurora-BP và kiểm kê có SHA-256 (PI đã nhận trách nhiệm DUA, ghi nhận 2026-12-08) | Trước mọi việc dưới | Kế hoạch bài 1 mục 7.3 |
-| Tên nhãn `measurement` của tư thế ngồi và vị trí tay; thứ tự ưu tiên mốc; có làm được phân tích cùng ngày không; cặp đo cho σ_rep | Cấu trúc file | Mục 3.2, 9 |
-| `date_time` dùng được làm biến thời gian không; giờ địa phương | Cấu trúc file, cột `date_time` | Mục 3.2 |
-| Ý nghĩa của `optical_quality`, `waveforms_generated`; có dùng làm điều kiện của hàng không | Tài liệu, cấu trúc file | Mục 3.2 |
-| Số người mỗi giao thức Aurora-BP; gộp hay không gộp hai giao thức theo điều kiện ở mục 3.2 | Đếm `pid`; cấu trúc file | Mục 3.2 |
+| ~~Tải Aurora-BP và kiểm kê có SHA-256~~ **Xong 2026-12-08** (bản thứ nhất; md5 khớp Zenodo, SHA-256 trong [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7.4). Còn bản tải riêng của người thứ hai, khớp SHA-256 và đếm độc lập | Trước Cổng A | Kế hoạch bài 1 mục 7.4 |
+| ~~Tên nhãn tư thế ngồi và vị trí tay; thứ tự mốc; phân tích cùng ngày; cặp σ_rep~~ **Chốt 2026-12-08** | Cấu trúc file | Mục 3.2, 9 |
+| ~~`date_time` làm biến thời gian; giờ địa phương~~ **Chốt 2026-12-08:** dùng số ngày thực; không dùng giờ trong ngày | Cấu trúc file, cột `date_time` | Mục 3.2 |
+| ~~Ý nghĩa của `optical_quality`, `waveforms_generated`~~ **Chốt 2026-12-08:** `optical_quality` từ 0 tới 1, giá trị −1 trùng đúng các hàng không có file sóng; chỉ dùng cho đếm khả thi và độ nhạy (mục 4.3, endpoint 13); hàng phải có `waveforms_generated` = 1 và đường dẫn file sóng | Tài liệu, cấu trúc file | Mục 3.2 |
+| ~~Số người mỗi giao thức; gộp hay không~~ **Chốt 2026-12-08:** 673 nghe tim, 548 dao động kế; không gộp | Đếm `pid`; cấu trúc file | Mục 3.2 |
+| Mã hóa nơi lưu bản Aurora-BP đã tải (đang lệch kế hoạch bài 1 mục 7.1) | Trước khi đọc dạng sóng | Kế hoạch bài 1 mục 7.1, 7.4 |
+| Cửa sổ Aurora-BP không chồng lần cuff trước và không chứa lúc đổi tư thế | ECG, PPG, gia tốc của nhóm phát triển | Mục 5 |
+| Độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển và các kịch bản hiệu ứng tổng hợp (giao–hợp, Holm, p lớn hơn của hai cách), kể cả hàng mất vì ECG hay PAT; chỉ báo, không đổi quy tắc chính | Nhóm phát triển, dữ liệu tổng hợp | Kế hoạch bài 1 mục 7.4 |
 | Ban truy cập CAS-BP trả lời về việc báo hai bộ cạnh nhau (đề cương mục 4.6) | Thư trả lời; không được thì bỏ tuyên bố lặp lại | Mục 8 |
 | CAS-BP: số lượt mỗi ngày, độ dài bản ghi, tần số lấy mẫu, lần cuff dùng chung, giờ địa phương | Cấu trúc file khi được cấp quyền | Mục 3.3 |
 | Hướng tín hiệu PPG từng bộ, từng kênh | Dạng sóng nhóm phát triển | Mục 5 |
 | Foot v1 đã duyệt (hạn 25/12) | Tài liệu foot v1 | Mục 5 |
 | Bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min | Độ chính xác mốc trên nhóm phát triển | Mục 5 |
 | Cửa sổ Aurora-BP (thời điểm bắt đầu cuff) và cắt đầu cuối của CAS-BP | Cấu trúc file, tín hiệu nhóm phát triển | Mục 5 |
-| Gộp MAE theo lượt → ngày → người; bootstrap phân tầng và sai số chuẩn phân tầng; giá trị p (code hiện chưa có) | Code và test đáp án biết trước (ví dụ 3–1 ở mục 4.1), trước Cổng C | Mục 4.1, 7 |
+| Gộp MAE theo lượt → ngày → người; giá trị p (code hiện chưa có). Không cần bootstrap phân tầng (chốt 2026-12-08) | Code và test đáp án biết trước (ví dụ 3–1 ở mục 4.1), trước Cổng C | Mục 4.1, 7 |
 | Duyệt các mục ở mục 14 | Trước commit khóa | Mục 14 |
 
 ## 14. Các mục đề xuất 2026-12-08, chờ duyệt
@@ -429,10 +497,9 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | Trình tự, yêu cầu code che nhãn, phụ lục CAS-BP sau Cổng B | Mục 2 | Không đọc được nhãn trước khóa kể cả do lỗi; nội dung chạy phải trùng bản khóa |
 | Lần cuff hợp lệ | Thiếu số, mã lỗi có tài liệu, SBP ≤ DBP; khoảng 60–260 / 30–160 chỉ là độ nhạy | Không chọn hàng theo giá trị nhãn trong phân tích chính |
 | Mốc có tín hiệu dùng được | PAT và đặc trưng tuyệt đối ở mốc | ΔPAT cần mốc nên không dùng được để xét mốc |
-| Nhóm phát triển | Hoán vị có seed trên mã đã sắp; Aurora-BP phân tầng; danh sách ngoài Git và OSF | Tái lập được; danh sách là dữ liệu mức bản ghi |
+| Nhóm phát triển | Hoán vị có seed trên mã đã sắp; Aurora-BP rút riêng từng giao thức (đã rút 2026-12-08, mục 3.1); danh sách ngoài Git và OSF | Tái lập được; danh sách là dữ liệu mức bản ghi |
 | Nhãn Aurora-BP | Cột `sbp`, `dbp` như công bố | Kiểm cột quan sát viên cần xem huyết áp |
-| Gộp hai giao thức Aurora-BP | Điều kiện gộp ở mục 3.2; không gộp thì xác nhận trên giao thức dao động kế | Quyết trước khóa, không chọn giao thức sau khi thấy kết quả |
-| Thứ tự mốc Aurora-BP | Tay trên đùi → tay buông → còn lại theo thời gian | Gần tư thế dùng đồng hồ khi nghỉ; tránh tay giơ cao |
+| ~~Gộp hai giao thức; thứ tự mốc Aurora-BP~~ | **Chốt 2026-12-08** ở mục 3.2: không gộp, xác nhận trên giao thức dao động kế; mốc dao động kế chỉ `Sitting arm lap`, nghe tim theo thứ tự thời gian các phép đo ngồi | Điều kiện gộp không đạt; lùi sang vị trí tay khác đổi điều kiện đo |
 | CAS-BP một người đọc | Dùng số của người đó | Không bỏ lần cuff vì thiếu một người đọc |
 | Gộp MAE theo ngày trong code | Tính d_s theo ba bước rồi mới vào hàm CI; test 3–1 | Code hiện có gộp thẳng theo hàng |
 | Bước sóng | Holm kiểm d_λ < 0 trên 3 kênh × 2 đầu ra; d_λ − d_hồng ngoại chỉ mô tả | Thăm dò nhưng vẫn hiệu chỉnh như đề cương |
@@ -445,6 +512,6 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | Hàng train, trọng số | Cùng loại hàng với tập chấm; trọng số như MAE_s | Train và chấm cùng phân bố |
 | Chia fold, seed | Mục 6 | Tái lập được |
 | XGBoost | Tham số B3 cố định | Độ nhạy, không chỉnh trên dữ liệu |
-| CI, sai số chuẩn phân tầng, giá trị p | Khoảng bao như SAP v1; SE phân tầng; p = max(p_t; p_bt) là quy tắc quyết định | Cùng cách tính hai bài; một quy tắc duy nhất sát ngưỡng |
+| CI, giá trị p | Khoảng bao như SAP v1; p = max(p_t; p_bt) là quy tắc quyết định (sai số chuẩn phân tầng bỏ 2026-12-08 vì không gộp) | Cùng cách tính hai bài; một quy tắc duy nhất sát ngưỡng |
 | Lặp lại | Chỉ khi Ban truy cập CAS-BP chấp thuận báo cạnh nhau | Đề cương mục 4.6 |
 | Dùng dˢ khi viết bài | Mục 9 | Static là đối chứng công bằng nhưng không phải điều kiện |
