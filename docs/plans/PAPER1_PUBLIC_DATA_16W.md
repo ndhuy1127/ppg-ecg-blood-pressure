@@ -171,6 +171,9 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 
 ### 7.3. Còn mở
 
+- SAP bài 1: bản khung 2026-12-08 ở [`sap_paper1_v0.md`](../protocol/sap_paper1_v0.md); các mục
+  "đề xuất 2026-12-08" (mục 14 của SAP) chờ duyệt, các mục "điền trước Cổng B" (mục 13) chờ cấu
+  trúc file và nhóm phát triển.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Thầy nhận trách nhiệm DUA
   Aurora-BP: chưa ghi nhận.
