@@ -635,7 +635,7 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     Sau buổi, Danh sách buổi và khôi phục;
   - `scripts/finalize_session.py`.
 - **Config:** `session_app_v1.json`, `session_metadata_template_v1.json`,
-  `configs/hardware/research_firmware.json` (còn rỗng).
+  `configs/hardware/research_firmware.json` (bản nghiên cứu `d4da796` vào `builds` 2026-12-08, sau khi đo đồng bộ đạt).
 - **Test:** `tests/test_session_app_*.py`.
 - **Chưa làm** (cần bo, cổ tay hay laptop đo):
   - chạy đường logger thật với chế độ người tham gia;

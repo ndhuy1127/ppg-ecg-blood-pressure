@@ -27,10 +27,12 @@ BUILD = {"env": "esp32s3_devkitc_all_real_fifo", "app_version": "e35208a",
 # -- preparation ---------------------------------------------------------------------
 def test_participant_mode_stays_closed_until_every_value_is_filled(tmp_path):
     missing = prep.participant_missing(CONFIG_V1, ROOT)
-    # The shipped config has only the study ADC range (16 384 nA, decided
-    # 2026-12-03); the other five values are still empty.
-    assert len(missing) == 5
+    # The shipped config has the study ADC range (16 384 nA, decided 2026-12-03)
+    # and the research build (sync validation passed 2026-12-08); the other four
+    # values are still empty.
+    assert len(missing) == 4
     assert not any("spo2_adc_rge" in m for m in missing)
+    assert not any("research_firmware" in m for m in missing)
     cfg = json.loads(json.dumps(CONFIG_V1))
     fw = tmp_path / "fw.json"
     fw.write_text(json.dumps({"builds": [BUILD]}), encoding="utf-8")
