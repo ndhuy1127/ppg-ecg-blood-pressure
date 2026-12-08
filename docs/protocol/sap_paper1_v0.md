@@ -408,7 +408,7 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 
 | Mục | Cách chốt | Nguồn |
 | --- | --- | --- |
-| PI nhận trách nhiệm DUA Aurora-BP; tải và kiểm kê có SHA-256 | Trước mọi việc dưới | Kế hoạch bài 1 mục 7.3 |
+| Tải Aurora-BP và kiểm kê có SHA-256 (PI đã nhận trách nhiệm DUA, ghi nhận 2026-12-08) | Trước mọi việc dưới | Kế hoạch bài 1 mục 7.3 |
 | Tên nhãn `measurement` của tư thế ngồi và vị trí tay; thứ tự ưu tiên mốc; có làm được phân tích cùng ngày không; cặp đo cho σ_rep | Cấu trúc file | Mục 3.2, 9 |
 | `date_time` dùng được làm biến thời gian không; giờ địa phương | Cấu trúc file, cột `date_time` | Mục 3.2 |
 | Ý nghĩa của `optical_quality`, `waveforms_generated`; có dùng làm điều kiện của hàng không | Tài liệu, cấu trúc file | Mục 3.2 |

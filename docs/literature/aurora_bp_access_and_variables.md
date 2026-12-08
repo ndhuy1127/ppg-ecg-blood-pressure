@@ -166,7 +166,7 @@ Chú ý khi dùng: nếu kế hoạch của nhóm có so sánh hoặc huấn luy
 Ngày đọc các trang: 2026-11-25.
 
 1. ~~Quy trình truy cập thực tế~~: đã kiểm ngày 2026-12-01 (mục 1): tải thẳng, không biểu mẫu, không đăng nhập; mỗi người dùng phải tự lấy quyền truy cập.
-2. ~~Ai ký DUA~~: đã đọc PDF gốc ngày 2026-12-06 (mục 2): không có khối chữ ký, chấp nhận bằng việc tải, truy cập hoặc dùng; không đòi chữ ký cơ quan. Văn bản không định nghĩa Recipient là cá nhân hay cơ quan, nên người tải phải là PI hoặc người dưới sự giám sát trực tiếp của PI, sau khi PI đồng ý chịu trách nhiệm.
+2. ~~Ai ký DUA~~: đã đọc PDF gốc ngày 2026-12-06 (mục 2): không có khối chữ ký, chấp nhận bằng việc tải, truy cập hoặc dùng; không đòi chữ ký cơ quan. Văn bản không định nghĩa Recipient là cá nhân hay cơ quan, nên người tải phải là PI hoặc người dưới sự giám sát trực tiếp của PI, sau khi PI đồng ý chịu trách nhiệm. **PI đã nhận trách nhiệm DUA (ghi nhận 2026-12-08)**; chưa ai trong nhóm tải dữ liệu.
 3. Điều khoản "không kết hợp dữ liệu" có cấm dùng chung với PulseDB hoặc dữ liệu của nhóm trong cùng một mô hình không; và điều khoản "không xây phần mềm chẩn đoán" ảnh hưởng đến mục tiêu ước lượng huyết áp thế nào.
 4. Giấy đạo đức (i.J): DUA chỉ có lời cam đoan "where necessary", không đòi nộp giấy. Còn mở: theo quy định của trường, phân tích dữ liệu công khai đã khử định danh có cần văn bản miễn xét duyệt không (cùng câu hỏi với đơn CAS-BP).
 5. Đặc trưng dẫn xuất và mã: DUA không có điều riêng (mục 2). Nhóm không chia sẻ đặc trưng mức bản ghi; muốn chia sẻ thì xin văn bản đồng ý của Microsoft.

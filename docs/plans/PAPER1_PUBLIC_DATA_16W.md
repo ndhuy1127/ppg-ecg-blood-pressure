@@ -175,8 +175,9 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
   "đề xuất 2026-12-08" (mục 14 của SAP) chờ duyệt, các mục "điền trước Cổng B" (mục 13) chờ cấu
   trúc file và nhóm phát triển.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
-  `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Thầy nhận trách nhiệm DUA
-  Aurora-BP: chưa ghi nhận.
+  `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời.
+- Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Bước tiếp: hai người tải theo
+  mục 7.1, mỗi người tự tải; kiểm kê có SHA-256 và đếm số cặp không mở cột huyết áp trước Cổng A.
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
   CAS-BP có dùng chung giữa các lượt không; `date_time` và giờ trong ngày có tin được không; Aurora-BP
   có ghi vị trí tay không; số người mỗi giao thức Aurora-BP.
