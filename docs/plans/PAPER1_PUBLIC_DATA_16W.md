@@ -11,12 +11,12 @@
 
 | Mục | Nội dung |
 | --- | --- |
-| Câu hỏi chính (RQ-A) | Chỉ dùng cuff và tín hiệu ở lần đo ban đầu làm mốc hiệu chuẩn, thêm duy nhất ΔPAT (đỉnh R → chân sóng PPG) vào cùng mô hình đặc trưng PPG làm thay đổi MAE theo người của ΔSBP, ΔDBP ở **ngày sau** bao nhiêu, so với cùng mô hình chỉ PPG? Trả lời riêng trên Aurora-BP (PPG cổ tay, buổi quay lại sau ≥ 24 giờ) và CAS-BP (PPG ngón tay, 1–3 tuần sau), riêng SBP và DBP |
+| Câu hỏi chính (RQ-A) | Chỉ dùng cuff và tín hiệu ở lần đo ban đầu làm mốc hiệu chuẩn, thêm duy nhất ΔPAT (đỉnh R → chân sóng PPG) vào mô hình bốn đặc trưng PPG làm thay đổi MAE theo người của ΔSBP, ΔDBP ở **lần khám sau** bao nhiêu, so với cùng mô hình chỉ PPG? Trả lời riêng trên Aurora-BP (PPG cổ tay, lần khám quay lại theo giao thức, cách 0,8–1,4 ngày theo kiểm kê 2026-12-08) và CAS-BP (PPG ngón tay, 1–3 tuần sau), riêng SBP và DBP. Kết luận chỉ cho mô hình bốn đặc trưng; bộ đặc trưng PPG lớn hơn là endpoint phụ (sửa 2026-12-10, như [SAP bài 1](../protocol/sap_paper1_v0.md) mục 1) |
 | Câu hỏi phụ (RQ-B, chỉ CAS-BP) | Hiệu sai số (PPG + PAT − PPG) ở D+21 khác ở D+7 bao nhiêu, tức tương tác giữa PAT và thời gian từ lúc hiệu chuẩn. Không báo lại riêng việc sai số tăng theo thời gian vì đã có (N45, N6) |
 | Đối chứng bắt buộc | Zero-change; baseline "static" (BP hiệu chuẩn cộng biến thời gian, như S4 và N44; cách dựng ở mục 7.2); phân tích phụ: mô hình chỉ ΔPAT hiệu chuẩn theo người (nối với N19) |
 | Phân tích phụ, không gọi là câu hỏi | (1) Cùng ngày so với khác ngày: kiểm tra nội bộ, trích N45, N4. (2) Bước sóng, chỉ CAS-BP, thăm dò: thêm lần lượt ΔPAT tới hồng ngoại, đỏ, vàng, xanh lam vào cùng mô hình, có hiệu chỉnh đa so sánh, trích N46; Aurora-BP chỉ có xanh lá nên không xếp hạng chung. (3) Phụ lục: SD trong người của PAT và đặc trưng PPG ở các cặp ngày có cuff gần nhau, trích N49, N50 |
 | Định vị | Khác N43 (mốc hiệu chuẩn dùng cả dữ liệu đem chấm, cùng ca mổ), N44 (Aurora-BP, bỏ PAT), N19 (không có nhánh PPG), S4 (không tách riêng PAT), N6 (chỉ so tổ hợp tín hiệu khi không hiệu chuẩn). Mã nguồn theo [tổng quan 2026-10-29](../literature/literature_update_2026-10-29.md) mục 3.4, 5.4. Sửa 2026-12-01 |
-| Dữ liệu | Aurora-BP (PPG cổ tay MAX30101, hai lần khám cách ≥ 24 giờ). CAS-BP Dataset-1 nếu được cấp quyền kịp (1 272 người, PPG ngón tay 4 bước sóng, 4 ngày cách 1 tuần) |
+| Dữ liệu | Aurora-BP (PPG cổ tay MAX30101, hai lần khám theo giao thức, cách 0,8–1,4 ngày; không loại theo khoảng cách, sửa 2026-12-10). CAS-BP Dataset-1 nếu được cấp quyền kịp (1 272 người, PPG ngón tay 4 bước sóng, 4 ngày cách 1 tuần) |
 | Nguyên tắc | Mỗi bộ phân tích riêng, cùng code, không gộp dữ liệu (DUA của cả hai bộ cấm kết hợp nguồn). Chia theo người; một lần đo cuff là một nhãn; bootstrap theo người; không chọn gì trên dữ liệu đánh giá |
 | Đăng ký trước | SAP bài 1 khóa bằng commit có ngày và đăng ký công khai **trước khi mở biến huyết áp** của từng bộ |
 | Quan hệ với bài 2 | Bài 2 (thiết bị của nhóm) giữ RQ1 và SAP v1 hiện tại; trích kết quả bài 1, không dùng mô hình học từ dữ liệu công khai |
@@ -42,7 +42,7 @@ tắc: G2 do Đức Anh dẫn, SAP do Huy dẫn, Aurora do Linh dẫn; không ai
 | 11 (30/11–06/12) | Báo thầy hướng hai bài; xin thầy đồng ý đứng PI đơn CAS-BP và chịu trách nhiệm DUA Aurora-BP | Huy | Email đồng ý của thầy |
 | 11 | Soạn đơn CAS-BP và đề cương 2–3 trang: RQ-A, RQ-B và mọi phân tích phụ ở mục 1 (DUA chỉ cho dùng trong phạm vi đề cương), cách lưu trữ, danh sách người được truy cập (thầy, Huy, Linh, Đức Anh) | Huy | Bản nháp đơn và đề cương gửi thầy |
 | 11 | Đọc PDF DUA gốc của Aurora-BP cùng thầy: cấm kết hợp nguồn, cấm phần mềm chẩn đoán, điều khoản đạo đức | Linh, Huy | Ghi chú điều khoản vào [ghi chép Aurora-BP](../literature/aurora_bp_access_and_variables.md) |
-| 11–12 | Đọc toàn văn: bài gốc CAS-BP (kiểm Hình 5, Hình 8, Bảng V), bài JBHI 2025 về PPG nhiều bước sóng tự hiệu chuẩn, bài IEEE Sensors 2026 về mô hình phân tầng, N46 (bước sóng), N44 (phần sau Bảng 3). N19, N43 đã đọc ngày 2026-12-01 | Huy | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44 |
+| 11–12 | Đọc toàn văn: bài gốc CAS-BP (kiểm Hình 5, Hình 8, Bảng V), bài JBHI 2025 về PPG nhiều bước sóng tự hiệu chuẩn (Chen và cộng sự, DOI [10.1109/JBHI.2025.3587042](https://doi.org/10.1109/JBHI.2025.3587042), kiểm siêu dữ liệu 2026-12-10), bài IEEE Sensors 2026 về mô hình phân tầng (ngày 2026-12-10 chưa tìm thấy theo tên, tác giả hay DOI; cần ghi nguồn gốc trước khi đọc), N46 (bước sóng), N44 (phần sau Bảng 3). N19, N43 đã đọc ngày 2026-12-01 | Huy | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44 |
 | 12 (07/12–13/12) | Thầy ký và gửi đơn CAS-BP từ email cơ quan; xin văn bản xác nhận miễn xét duyệt cho nhánh dữ liệu công khai | Thầy, Huy | Đơn đã gửi (**hạn 11/12**) |
 | 12 | Tải Aurora-BP; kiểm kê file, hash; bảng đối sánh biến; đếm số cặp dùng được; ước lượng công sức (trần 120 giờ) **mà không mở cột huyết áp** | Linh | Bảng đối sánh và số cặp |
 | 12 | **Cổng A (11/12):** đi tiếp hay dừng Aurora-BP | Cả nhóm | Quyết định ghi kèm ngày |
@@ -113,7 +113,7 @@ Không đặt việc. Đọc lại bản nháp nếu có thời gian.
 | 11–14 | G2 trên bàn (06/12, muộn nhất 27/12): bring-up, đồng bộ 10 phút, chạy liên tục 120 phút. **Lùi, chốt 2026-12-06:** mục tiêu 13/12, hạn cuối giữ 27/12 ([báo cáo Tuần 11](../../reports/weekly/week_11/README.md) mục 7) | Không phụ thuộc. G2 trượt qua 13/12 thì SAP được lùi tới 03/01 (mục 6) |
 | 12–14 | Định nghĩa foot v1 (25/12) | **Dùng chung**: foot v1 áp cho Aurora, CAS-BP và thiết bị |
 | 15–19 | Theo kế hoạch tuần: ứng dụng buổi đo, kiểm logger, chuẩn bị pilot | Thiết bị đã chốt kênh xanh lá cho PAT (duyệt 2026-11-14), cùng màu với Aurora-BP; phân tích bước sóng trên CAS-BP chỉ là thăm dò, không chặn phần cứng |
-| 22 trở đi | Theo kế hoạch tuần | Kết quả bài 1 (δ, độ ổn định đặc trưng) đưa vào SAP bài 2 trước khi khóa |
+| 22 trở đi | Theo kế hoạch tuần | Kết quả bài 1 (độ ổn định đặc trưng) chỉ đưa vào SAP bài 2 khi có trước commit khóa SAP v1, và không đổi quy tắc δ của bài 2: δ bài 2 theo [SAP v1](../protocol/sap_v1.md) mục 8 (σ_rep từ M0 của pilot, có trần). Có sau khi khóa thì chỉ dùng ở phần bàn luận (sửa 2026-12-10) |
 
 Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạch này.
 
@@ -172,7 +172,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 ### 7.3. Còn mở
 
 - SAP bài 1: bản khung 2026-12-08 ở [`sap_paper1_v0.md`](../protocol/sap_paper1_v0.md); các mục
-  "đề xuất 2026-12-08" (mục 14 của SAP) chờ duyệt, các mục "điền trước Cổng B" (mục 13) chờ cấu
+  "đề xuất 2026-12-08" (mục 14 của SAP) chốt 2026-12-10, các mục "điền trước Cổng B" (mục 13) chờ cấu
   trúc file và nhóm phát triển.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời.
@@ -189,7 +189,10 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 cả 8 file khớp số Zenodo công bố. Chỉ đọc danh sách cột cho phép (`pid`, `phase`, `measurement`,
 `date_time`, `duration`, `optical_quality`, `pressure_quality`, `waveform_file_path`,
 `waveforms_generated`), dòng tiêu đề của các bảng, và tên file trong hai file zip (không giải nén,
-không mở file sóng). `participants.tsv` chỉ đếm dòng.
+không mở file sóng). `participants.tsv` chỉ đếm dòng. Sửa 2026-12-10: `duration` và
+`pressure_quality` có trong danh sách nạp nhưng không dùng cho quyết định nào; từ nay
+`pressure_quality` không còn được đọc, còn `duration` (có thể đi theo huyết áp) chỉ đọc cho nhóm phát
+triển ([SAP bài 1](../protocol/sap_paper1_v0.md) mục 2).
 
 SHA-256 của bản tải:
 
@@ -231,7 +234,7 @@ ngồi kế tiếp (cùng vị trí tay).
 | Mục | Quyết định | Lý do |
 | --- | --- | --- |
 | Đi tiếp hay dừng | **Đi tiếp có điều kiện.** Ghi Cổng A đạt ngày 11/12 khi Linh đã tải bản riêng vào ổ mã hóa, SHA-256 khớp bảng trên, và tự đếm theo quy tắc viết ở SAP mục 3.2, bằng code hay bảng tổng hợp của riêng Linh, ra đúng các số ở bảng trên | Chạy lại cùng script chỉ lặp lại lỗi nếu script có lỗi |
-| Ngưỡng "đủ cặp" | ≥ 200 người ở dòng xác nhận, cột chất lượng (đang có 224). Đây là mục tiêu khả thi, không phải tính cỡ mẫu. Ngưỡng đặt khi đã thấy số đếm (235 người tay trên đùi qua ngưỡng chất lượng, trước khi bỏ nhóm phát triển). Để tham khảo: với SD(d_s) = 4δ, một phép so ở mức một phía 1,25 % cần khoảng 200 người để có lực 90 % khi θ = −δ. Phép tính này chưa gồm kiểm định giao–hợp, Holm và p lớn hơn của hai cách | Cột chất lượng quang chỉ phản ánh gần đúng tỷ lệ mất tín hiệu, không bắt được lỗi ECG, chân sóng hay cuff. Trước Cổng B báo độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển (SAP mục 13) |
+| Ngưỡng "đủ cặp" | ≥ 200 người ở dòng xác nhận, cột chất lượng (đang có 224). Đây là mục tiêu khả thi, không phải tính cỡ mẫu. Ngưỡng đặt khi đã thấy số đếm (235 người tay trên đùi qua ngưỡng chất lượng, trước khi bỏ nhóm phát triển), nên là quyết định khả thi hồi cứu và được ghi như vậy trong đăng ký OSF (SAP bài 1 mục 2, ghi 2026-12-10). Để tham khảo: với SD(d_s) = 4δ, một phép so ở mức một phía 1,25 % cần khoảng 200 người để có lực 90 % khi θ = −δ. Phép tính này chưa gồm kiểm định giao–hợp, Holm và p lớn hơn của hai cách | Cột chất lượng quang chỉ phản ánh gần đúng tỷ lệ mất tín hiệu, không bắt được lỗi ECG, chân sóng hay cuff. Trước Cổng B báo độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển (SAP mục 13) |
 | Đếm không mở huyết áp | Chỉ đọc danh sách cột cho phép, kể cả không đọc cột huyết áp để xem ô trống. Quy tắc cuff hợp lệ chỉ chạy khi mở nhãn | SAP mục 2 |
 | Hai giao thức | **Không gộp.** Kiểm định xác nhận chỉ trên giao thức dao động kế; giao thức nghe tim là ước lượng mô tả định trước, luôn báo cạnh nhau | Điều kiện gộp không đạt (SAP mục 3.2). Bài gốc kết luận loại tham chiếu và tư thế so với lúc hiệu chuẩn đều ảnh hưởng sai số |
 | Mốc dao động kế | **Chỉ tay trên đùi**, không lùi sang vị trí khác; tay giơ là độ nhạy định trước | Tay giơ phải tự giữ tay, có thể đổi huyết áp, PEP và gây chuyển động; cửa sổ trước cuff có thể chứa lúc nâng tay. Tay giơ có nhiều người qua ngưỡng chất lượng hơn (355 so với 224), nhưng chọn theo số đó là chọn theo dữ liệu. Bài gốc: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn |

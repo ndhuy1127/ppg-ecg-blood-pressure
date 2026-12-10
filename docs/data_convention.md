@@ -48,7 +48,7 @@ cả `raw.bin` 33,7 MB, tức khoảng **95 MB mỗi giờ ghi** thay vì khoả
 70 phút ghi: khoảng 110 MB kể cả đầu ra ingest; 70 buổi của nghiên cứu: khoảng 8 GB. Không file nào
 bị bỏ: `t_rx_packets.csv` (giờ PC nhận từng packet) không sinh lại được từ `raw.bin`.
 
-## 4. Đầu ra của ingest phiên thiết bị (`device-session-v1`, đề xuất 2026-11-13, định dạng duyệt 2026-11-14)
+## 4. Đầu ra của ingest phiên thiết bị (`device-session-v2` hiện hành từ 2026-11-27; `device-session-v1` là lịch sử, đề xuất 2026-11-13, định dạng duyệt 2026-11-14)
 
 Giao diện giữa ingest, mốc/PAT và phân tích RQ1. Code:
 [session_ingest.py](../software/device/session_ingest.py),
@@ -90,7 +90,7 @@ trục ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng r�
 - `timebase.csv`: `device_session_id, channel, chain_id, n_anchors, a_us, b_us, fs_hz,
   residual_sd_us, residual_block_max_us, anchor_source, nominal_rate, latency_l_us`. Chuỗi chỉ có
   một mốc dùng tốc độ danh định (`nominal_rate = True`, cờ `single_anchor_nominal_rate`).
-  `residual_block_max_us` (thêm 2026-11-15, chờ duyệt) là trị tuyệt đối lớn nhất của trung vị
+  `residual_block_max_us` (thêm 2026-11-15, chốt 2026-12-10) là trị tuyệt đối lớn nhất của trung vị
   phần dư theo khối 10 s, đúng thống kê của tiêu chí A3 (khối cuối dưới 5 s gộp vào khối trước;
   trống khi chuỗi dưới 3 mốc); vượt 0,2 ms thì có cờ `timebase_residual_above_a3` (chỉ báo,
   thời gian mẫu không đổi).
@@ -183,7 +183,7 @@ pat_sqi_v2_median_ms, pat_n_valid, flags, source_type`
   PAT và đặc trưng ECG để trống.
 - Kênh PPG phủ quá ít cửa sổ để tìm chân sóng (dưới 0,7 s) hay có thời gian không tăng thật sự
   thì có cờ `pat:no_foot_span` và PAT để trống (thêm 2026-11-15); buổi vẫn chạy tiếp.
-- `ppg:led_not_locked` (sửa 2026-11-15, chờ duyệt): máy không chạy với mã LED đã khóa trong cửa
+- `ppg:led_not_locked` (sửa 2026-11-15, chốt 2026-12-10): máy không chạy với mã LED đã khóa trong cửa
   sổ, hay không xác minh được điều đó; trạng thái chi tiết (`led_lock_status`) ghi ở
   `cuff_features.json` ([SQI v1](protocol/sqi_specification_v1.md) mục 3.3). Phân tích RQ1 bỏ
   lần cuff mang cờ này khỏi hiệu chuẩn, tập chính và tập học ([SAP v1](protocol/sap_v1.md) mục 2).

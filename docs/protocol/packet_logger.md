@@ -58,7 +58,7 @@ biến, rồi ghi session manifest có hash. Phiên bản logger: `packet-logger
   manifest v2: nó chỉ dùng hash và `logger_version`, không dùng các khóa đã đổi tên.
   `decode.json` của v3 khác v2 (thêm `ppg_led_lock` ở mỗi phiên), nên so với manifest
   v2 sẽ lệch hash `decode.json` và `logger_version`.
-- **Sửa theo review ngày 2026-11-07 (vẫn là `packet-logger-v3`):** `decode.json`,
+- **Sửa ngày 2026-11-07 (vẫn là `packet-logger-v3`):** `decode.json`,
   `packets.csv`, `samples.csv` trùng từng byte với trước khi sửa. Đã kiểm trên 98
   luồng mô phỏng (cả luồng làm hỏng byte ngẫu nhiên) và một luồng 100 103 packet.
   `tests/test_packet_streaming.py` so 98 luồng đó với hash do code ở `a7e0ea1` sinh ra
@@ -200,7 +200,7 @@ tính:
   trong một cửa sổ `device_info_anchor_tolerance_us` (1 000 000 µs, tạm, chốt
   2026-10-26; bản 2026-10-25 là 50 000 µs, quá chặt vì task gửi `0xD1` có ưu tiên thấp
   nhất và có thể chạy trễ) cùng ít nhất một packet khác (nhóm đông nhất); packet lệch
-  pha báo `device_info_anchor_inconsistent` và không tính (sửa 2026-10-25 theo review:
+  pha báo `device_info_anchor_inconsistent` và không tính (sửa 2026-10-25:
   trước đó một `0xD1` mang timestamp sai kéo dài được phiên). **Giới hạn đã biết:**
   hai `0xD1` sai cùng một độ lệch thắng một `0xD1` đúng (nhóm đông hơn), và cả nhóm
   lệch cùng lượng thì không thấy; chỉ xảy ra khi firmware tạo timestamp sai, nên không
@@ -219,7 +219,7 @@ có packet mà không có anchor tin được nào, `from_us`, `to_us`, `packets
 bị bỏ trước khi có `SEQ`). `packets_inside` = 0 và không có bit 1: kênh không gửi gì,
 báo `channel_silent`.
 Ngược lại kênh vẫn sống nhưng không biết lúc nào, có thể vẫn im phần lớn quãng: báo
-`channel_timing_unknown` (sửa 2026-10-25 theo review: trước đó một packet không kiểm
+`channel_timing_unknown` (sửa 2026-10-25: trước đó một packet không kiểm
 anchor nằm trong quãng là đủ để bỏ qua cả quãng, dù quãng dài bao nhiêu). Luồng của
 generator (metadata `simulation` khác null) không kiểm (`channel_holes` = null), vì
 generator cố ý cho các kênh dài khác nhau.
@@ -414,7 +414,7 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
   `0xD3` kết quả 0 nghĩa là sự kiện đã vào hàng đợi của firmware; packet `0xC1` vẫn có
   thể mất (logger báo như mọi sự kiện mất). Sự kiện mã 2 và 4 nằm trong `events` của
   phiên trong `decode.json`.
-- **Hạn tuổi của `mark` (đề xuất 2026-11-07, chờ duyệt):** một `mark` chỉ được gửi, kể cả gửi lại,
+- **Hạn tuổi của `mark` (chốt 2026-12-10):** một `mark` chỉ được gửi, kể cả gửi lại,
   khi chưa quá **1,0 s** kể từ lúc vòng ghi đọc khối hộp thư chứa nó (mọi dòng của
   một lần đọc cùng một mốc, nên dòng lỗi đứng trước không làm `mark` trẻ ra)
   (`MARK_EVENT_MAX_AGE_S` trong `command_desk.py`). Lý do: firmware đóng dấu thời gian
@@ -596,8 +596,8 @@ Với firmware khung (`firmware/README.md`), lấy các giá trị sau:
   Ghi khác phiên bản ứng dụng trong `0xD1` thì logger báo
   `firmware_metadata_mismatch`. `firmware_commit`: commit đã build. `SESSION_ID` có
   trong mọi packet.
-- `electrode_placement`: theo protocol v0.2 mục 5.2 (LA cổ tay trái, RA cổ tay
-  phải, RL cẳng tay trái).
+- `electrode_placement`: theo protocol v0.2 mục 5.2 (LA cẳng tay trái, RA cổ tay
+  phải, RL cẳng tay trái; LA dời từ cổ tay, chốt 2026-12-10).
 - Mỗi kênh trong luồng phải có mục trong `channels`, kể cả `0xC1`; thiếu thì logger
   báo `channel_without_metadata`.
 - `afe_config` của PPG ghi cả ánh xạ khe → LED (schema mục 7, 11).

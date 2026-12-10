@@ -1,4 +1,4 @@
-# Đặc tả ứng dụng buổi đo (`session-app-v0`)
+# Đặc tả ứng dụng buổi đo (bản đặc tả v0; code hiện hành `session-app-v1`)
 
 > **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10 chốt 2026-11-27,
 > mục 10.2 chốt 2026-11-29. Code: `session-app-v1` (mục 12).** Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn

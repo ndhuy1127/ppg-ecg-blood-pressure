@@ -5,7 +5,7 @@
 > [hardware/datasheets/README.md](../../hardware/datasheets/README.md) (trang
 > analog.com chặn công cụ tải tự động), nên **số trang phải đối chiếu lại** với Rev 3.
 > Datasheet PAM2401, BMI270 và SGM2212 đã đối chiếu lại ngày 2026-10-26 trên bản tải
-> từ trang hãng (sửa theo review: chế độ BMI270, số trang, dòng khởi động của boost,
+> từ trang hãng (sửa 2026-10-26: chế độ BMI270, số trang, dòng khởi động của boost,
 > giới hạn USB có điều kiện). Từ 2026-10-27 MCU là bo Waveshare ESP32-S3-DEV-KIT-N8R8-M
 > ([custom_board_proposal.md](custom_board_proposal.md) A.2): số của DevKitC và SGM2212
 > dưới đây là tham chiếu cũ; các khối riêng của bo Waveshare chưa có số (mục 2).

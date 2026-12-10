@@ -15,7 +15,7 @@ Kế hoạch Tuần 7 cần một mô hình đã công bố trên PulseDB, đầ
 đúng split v2 với cùng QC nhãn, trọng số và quy trình đánh giá của B0–B3.
 
 **Chọn:** mô hình mẫu trong chính bài công bố PulseDB: Wang W, Mohseni P, Kilgore KL,
-Najafirad L. *PulseDB: A large, cleaned dataset based on MIMIC-III and VitalDB for
+Najafizadeh L. *PulseDB: A large, cleaned dataset based on MIMIC-III and VitalDB for
 benchmarking cuff-less blood pressure estimation methods.* Front Digit Health
 2023;4:1090854, doi:10.3389/fdgth.2022.1090854 (toàn văn PMC9944565, đọc ngày 2026-11-07).
 Theo phần chữ của bài:

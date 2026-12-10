@@ -22,7 +22,7 @@
 > Đã duyệt ngày 2026-10-24: `VERSION = 0x02` cho phiên mới; thêm gia tốc
 > **và** con quay của BMI270; gửi hết phần FIFO tồn đọng (bit 7); thêm packet thông
 > tin thiết bị để buổi đo trên người chỉ cần một cáp USB. Thiết kế chi tiết đã qua
-> hai vòng thảo luận (thiết kế IMU, rồi spec đầy đủ); chờ duyệt.
+> hai vòng thảo luận (thiết kế IMU, rồi spec đầy đủ); chốt 2026-12-10.
 >
 > Datasheet BMI270: BST-BMI270-DS000 (Bosch Sensortec). Các chi tiết thanh ghi và
 > thứ tự frame FIFO ghi "theo datasheet §…" phải được đối chiếu lại khi viết
@@ -265,7 +265,7 @@ bắt đầu giữa phiên vẫn nhận được trong vòng 10 s.
 Đã duyệt ngày 2026-10-24: bật xung `SAMP` của MAX30001 **luôn** và dùng làm
 mốc thời gian ECG; chốt thời điểm cạnh bằng MCPWM capture của ESP32-S3; sửa V0.2 (chưa
 có firmware V0.2 chạy, chưa có dữ liệu V0.2) thay vì nâng version; không thêm kênh
-ghi mọi cạnh xung. PPG đọc theo mục 7.6. Thiết kế đã qua một vòng thảo luận (chờ duyệt);
+ghi mọi cạnh xung. PPG đọc theo mục 7.6. Thiết kế đã qua một vòng thảo luận;
 mọi chi tiết thanh ghi phải đối chiếu lại datasheet MAX30001 khi viết driver và kiểm
 trên chip thật ở bring-up.
 
@@ -557,7 +557,7 @@ một kênh mới của V0.2, **mỗi packet một giá trị**. `VERSION` vẫn
 V0.2 đã ghi không có `0xB1` vẫn hợp lệ. Đây là nhiệt độ của chip, không phải nhiệt độ
 da: chỉ dùng làm xu hướng (độ chính xác ±1 °C ở 25 °C, phân giải 0,0625 °C, thời gian
 chuyển đổi 29 ms; MAX30101 tr. 4, 23). Chi tiết dưới đây đã qua hai vòng thảo luận
-cùng ngày (thiết kế, rồi code); chờ duyệt.
+cùng ngày (thiết kế, rồi code); chốt 2026-12-10.
 
 | Trường | Giá trị |
 | --- | --- |
@@ -717,7 +717,7 @@ hai bước chuyển liền nhau không ghi đè nhau, và luôn ghi trạng th�
 riêng; hàng đợi đầy thì task điều khiển gửi trạng thái mới nhất của AFE đó kèm bit 1,
 và lần nhắc lại 10 s luôn lấy từ bảng trạng thái mới nhất (sửa 2026-10-25: bản trước có
 thể nhắc lại trạng thái cũ). Quy tắc theo từng AFE (`firmware/app/afe_order.c`, sửa
-2026-10-25 theo review): không bao giờ gửi trạng thái cũ hơn trạng thái mới nhất đã gửi;
+2026-10-25): không bao giờ gửi trạng thái cũ hơn trạng thái mới nhất đã gửi;
 gửi lại đúng trạng thái đó chỉ khi nhắc lại 10 s hoặc để mang bit 1; lần nhắc lại chờ
 khi trạng thái mới nhất còn trong hàng đợi; một bước chuyển bị mất được giữ lại tới khi
 một `0xD2` của AFE đó mang bit 1, kể cả khi trạng thái mới hơn đã đi trước (khi đó trạng

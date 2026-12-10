@@ -11,7 +11,7 @@ mở file sóng.
 |---|---|
 | Kho mã mẫu và tài liệu (giấy phép MIT cho kho mã) | https://github.com/microsoft/aurorabp-sample-data |
 | Mô tả file, giao thức nghiên cứu, biến | https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/README.md |
-| Bộ dữ liệu đầy đủ (Zenodo, DOI) | https://doi.org/10.5281/zenodo.19099166 (chuyển tới https://zenodo.org/doi/10.5281/zenodo.19099166) |
+| Bộ dữ liệu đầy đủ (Zenodo, DOI) | Tra DataCite 2026-12-10: `10.5281/zenodo.19099165` là DOI khái niệm (concept, mọi phiên bản) và `10.5281/zenodo.19099166` là DOI phiên bản (version; trang Zenodo ghi phiên bản v1). Bản đã tải 2026-12-08 (MD5 khớp) là phiên bản duy nhất, ứng với `10.5281/zenodo.19099166`. Dùng https://doi.org/10.5281/zenodo.19099166 (chuyển tới https://zenodo.org/doi/10.5281/zenodo.19099166) |
 | Bài báo | https://ieeexplore.ieee.org/document/9721156 (DOI 10.1109/JBHI.2022.3153259) |
 
 Cách truy cập (theo trang Zenodo, https://zenodo.org/doi/10.5281/zenodo.19099166):
@@ -87,7 +87,7 @@ Thiết kế và nhóm:
 - Hai nhóm giao thức, mỗi người chỉ tham gia một giao thức, chạy không đồng thời:
   - Auscultatory (ID tiền tố "a"): sóng xung quay kèm huyết áp đo thủ công; không có pha ambulatory.
   - Oscillometric (ID tiền tố "o"): theo dõi ambulatory tối thiểu 24 giờ, đồng bộ với huyết áp tự động.
-- Mỗi giao thức có hai lần đến phòng thí nghiệm cách nhau ít nhất 24 giờ. Lần đầu: gắn thiết bị, đo theo tư thế, đo sau vận động. Lần quay lại: lặp chuỗi đo (với nhóm oscillometric chỉ các tư thế ngồi). Nhãn pha: initial, ambulatory, return, synthetic (đường nền hài hòa tính từ dữ liệu lần đầu).
+- Mỗi giao thức có hai lần đến phòng thí nghiệm cách nhau ít nhất 24 giờ theo mô tả (khoảng cách đo được trong bộ công bố: 0,8–1,4 ngày, kiểm kê 2026-12-08). Lần đầu: gắn thiết bị, đo theo tư thế, đo sau vận động. Lần quay lại: lặp chuỗi đo (với nhóm oscillometric chỉ các tư thế ngồi). Nhãn pha: initial, ambulatory, return, synthetic (đường nền hài hòa tính từ dữ liệu lần đầu).
 - Số người: bài báo nêu 1125 người tham gia, tuổi 21 đến 85, 49,2% nữ (https://www.microsoft.com/en-us/research/?p=858498 và kết quả tìm kiếm tóm tắt bài báo). README/Zenodo không nêu số người từng nhóm, số phiên hay số phép đo.
   - **Kiểm 2026-12-08 trong bài báo** (bản PDF trên trang Microsoft Research, mục II, phần nhân khẩu):
     tuyển 1 315 người cho cả hai giao thức; 1 125 người (85,6 %) hoàn thành giao thức với đủ dữ liệu
@@ -149,7 +149,7 @@ Nguồn chung: https://github.com/microsoft/aurorabp-sample-data/blob/main/docs/
 | Loại tham chiếu huyết áp | Có theo nhóm: auscultatory (thủ công) hoặc oscillometric (Spacelabs OnTrak) | Do nhóm chia theo file/tiền tố pid |
 | ECG: dẫn/vị trí và tần số | Có: cột `ekg` (mV), ADS1292, ~488 hoặc ~499 S/s gốc, 500 S/s sau lấy mẫu lại | Chuyển đạo I; thiết bị quang học có hai điện cực ướt trên cùng tay và một trên ngực phía đối diện tim (đọc lại 2026-12-08) |
 | PPG: cổ tay, bước sóng/màu, tần số | Có: cột `optical` (đơn vị tùy ý của bộ khuếch đại), MAX30101, 250 S/s gốc, 500 S/s sau lấy mẫu lại | Chỉ LED xanh lá, 527–537 nm (đọc lại 2026-12-08); chỉ một cột `optical` |
-| ECG và PPG cùng đồng hồ/đồng bộ | Có: cùng thiết bị quang học (ECG ADS1292 và PPG MAX30101) trong cùng file sóng, chung cột `t` | Thiết bị quang học và tonometry được căn bằng ECG; mức sai lệch pha ECG-PPG chưa biết |
+| ECG và PPG cùng đồng hồ/đồng bộ | Một phần (sửa 2026-12-10): cùng thiết bị quang học, nhưng ECG (ADS1292, 498,67 S/s) và PPG (MAX30101, 250 S/s) là hai chip ADC riêng; file sóng đặt cả hai lên chung cột `t` sau khi lấy mẫu lại 500 S/s | Chưa biết hai chip có chung xung nhịp không, và độ lệch pha ECG–PPG; thiết bị quang học và tonometry được căn bằng ECG. Cách xử lý: [SAP bài 1](../protocol/sap_paper1_v0.md) mục 5 |
 | Gia tốc | Có: `accel_x, accel_y, accel_z`, 100 S/s | Đặc trưng: góc tay, mức chuyển động, số bước 5 và 30 phút |
 | Nhãn tư thế/thao tác | Có theo `measurement` (ngồi, nằm, đứng, vị trí tay; sau vận động) | **Tên nhãn thật (2026-12-08):** nghe tim lần đầu `Calibration start 1–3`, `Static challenge start 1–3` (nằm, suy từ thứ tự thời gian), `Seated calibration 1–3`, `Static seated challenge 1–3` (ngồi), `Exercise challenge start 1–2`; lần quay lại `Temporal challenge start 1–3` (nằm), `Temporal seated challenge 1–3` (ngồi). Dao động kế: `Sitting arm down/lap/up`, `Supine 1/2`, `Standing arm down/up`, `Walking`, `Running`, `Cool down 1/2`, lần quay lại thêm `Signal check`; pha ambulatory đánh số `measurement N`. Chỉ khoảng 68 % người nghe tim có phép đo ngồi, rải đều theo thời gian tuyển |
 | Nhân khẩu | Có (tự khai) trong `participants.tsv`: tuổi, chiều cao (inch), cân nặng (pound), giới tính; cỡ thiết bị, thang Fitzpatrick, tay đo | Không có cột BMI; tính từ chiều cao/cân nặng |
@@ -202,4 +202,4 @@ Ngày đọc các trang: 2026-11-25.
 4. Giấy đạo đức (i.J): DUA chỉ có lời cam đoan "where necessary", không đòi nộp giấy. Còn mở: theo quy định của trường, phân tích dữ liệu công khai đã khử định danh có cần văn bản miễn xét duyệt không (cùng câu hỏi với đơn CAS-BP).
 5. Đặc trưng dẫn xuất và mã: DUA không có điều riêng (mục 2). Nhóm không chia sẻ đặc trưng mức bản ghi; muốn chia sẻ thì xin văn bản đồng ý của Microsoft.
 6. ~~Số người, số phiên, số cặp, quy ước `date_time`, bước sóng PPG, cấu hình dẫn ECG~~: đã kiểm 2026-12-08 (mục 3–5). Còn mở: định nghĩa điểm mốc của rPAT (bài 1 không dùng rPAT, tự tính PAT theo foot v1), ý nghĩa nhãn "Signal check".
-7. Bài báo: bản PDF trên trang Microsoft Research (https://www.microsoft.com/en-us/research/?p=858498) đã đọc một phần ngày 2026-12-08 (tóm tắt, mục II về người tham gia và thiết bị). Bài báo nêu: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn; loại tham chiếu, tư thế so với lúc hiệu chuẩn và môi trường (phòng thí nghiệm hay lưu động) đều ảnh hưởng sai số; mọi kết quả của bài tính với mốc hiệu chuẩn nằm ngửa. Chưa đọc toàn văn.
+7. Bài báo: bản PDF trên trang Microsoft Research (https://www.microsoft.com/en-us/research/?p=858498) đã đọc toàn văn ngày 2026-10-30 (tổng quan 2026-10-29 mục 3.3); ngày 2026-12-08 đọc lại tóm tắt và mục II về người tham gia và thiết bị. Bài báo nêu: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn; loại tham chiếu, tư thế so với lúc hiệu chuẩn và môi trường (phòng thí nghiệm hay lưu động) đều ảnh hưởng sai số; mọi kết quả của bài tính với mốc hiệu chuẩn nằm ngửa.

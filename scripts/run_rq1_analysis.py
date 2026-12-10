@@ -27,7 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from software._provenance import text_file_sha256  # noqa: E402
+from software._provenance import strict_json, text_file_sha256  # noqa: E402
 from software.device.session_index import check_session_indexes  # noqa: E402
 from software.device.session_ingest import sha256_file  # noqa: E402
 from software.evaluation.rq1_analysis import (  # noqa: E402
@@ -202,20 +202,27 @@ def summary_md(report):
              f"{report['counts']['main_cuffs']}. Source: {report['source_types']}.", ""]
     for target in TARGETS:
         t = report["main"]["targets"][target]
-        lines += [f"## {target}", "", "| Model | MAE (mmHg) | ME | SD |", "| --- | --- | --- | --- |"]
+        # SAP section 11 (2026-12-10): ME per subject next to the pooled ME and SD.
+        lines += [f"## {target}", "",
+                  "| Model | MAE (mmHg) | ME per subject | ME pooled cuffs | SD pooled cuffs "
+                  "| Subjects | Cuffs |", "| --- | --- | --- | --- | --- | --- | --- |"]
         for name, row in t["models"].items():
             if name == "reference_delta":
                 continue
-            lines.append(f"| {name} | {fmt(row['mae'])} | {fmt(row['all']['me'])} | "
-                         f"{fmt(row['all']['sd'])} |")
+            lines.append(f"| {name} | {fmt(row['mae'])} | "
+                         f"{fmt(row['all']['me_subject_balanced'])} | "
+                         f"{fmt(row['all']['me'])} | {fmt(row['all']['sd'])} | "
+                         f"{row['n_subjects']} | {row['all']['n']} |")
         lines.append("")
         for name, c in t["contrasts"].items():
             lines.append(f"- {name} (vs {c['reference']}): mean {c['mean']:.2f}, "
                          f"CI 97.5 % [{c['ci_975'][0]:.2f}; {c['ci_975'][1]:.2f}], "
                          f"CI 95 % [{c['ci_95'][0]:.2f}; {c['ci_95'][1]:.2f}]")
         m = t["main_conclusion"]
+        floor = (f"; delta {m['delta_mmhg']} mmHg by convention (SAP 8), reading at the "
+                 f"floor: {m['reading_at_floor']}" if "reading_at_floor" in m else "")
         lines += [f"- Main conclusion (Holm, SAP 6): {'declared' if m['declared'] else 'not declared'}"
-                  f" at {m['level_used'] * 100:.1f} %; reading: {m['reading']}", ""]
+                  f" at {m['level_used'] * 100:.1f} %; reading: {m['reading']}{floor}", ""]
     changed = report["main"]["ci_sensitivity"]["changed"]
     lines += [("Main conclusion changes with the CI method: " + ", ".join(changed)
                + " (SAP 5: not robust)") if changed
@@ -320,7 +327,9 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         "python": platform.python_version()}
     output.mkdir(parents=True)
     with open(output / "report.json", "x", encoding="utf-8") as handle:
-        json.dump(report, handle, indent=2, sort_keys=True)
+        # An undefined CI (NaN) is written as null: strict JSON (2026-12-10).
+        json.dump(strict_json(report), handle, indent=2, sort_keys=True,
+                  allow_nan=False)
         handle.write("\n")
     with open(output / "summary.md", "x", encoding="utf-8") as handle:
         handle.write(summary_md(report))
@@ -332,7 +341,7 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--features", required=True, nargs="+", type=Path)
     parser.add_argument("--config", type=Path,
-                        default=REPO / "configs/analysis/rq1_analysis_v1.json")
+                        default=REPO / "configs/analysis/rq1_analysis_v2.json")
     parser.add_argument("--output", required=True, type=Path, help="New directory")
     parser.add_argument("--adjudication", type=Path,
                         help="Session adjudication CSV (required for real data)")

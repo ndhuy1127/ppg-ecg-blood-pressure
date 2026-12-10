@@ -15,7 +15,7 @@ from software.evaluation.mean_intervals import interval
 from software.evaluation.rq1_sensitivity import CUFFS, draw_counts
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+CONFIG = json.loads((ROOT / "configs/analysis/rq1_analysis_v2.json").read_text())
 FAST = {**CONFIG, "bootstrap": {**CONFIG["bootstrap"], "draws": 2000}}
 PPG = CONFIG["models"]["ppg"]["features"]
 
@@ -83,8 +83,23 @@ def test_pat_adds_nothing():
     for target in ("SBP", "DBP"):
         assert not conclusion(report, target)["declared"]
         low, high = report["main"]["targets"][target]["contrasts"]["d"]["ci_975"]
-        assert low < 0.1 and high > -0.1  # the CI reaches zero
+        assert low <= 0 <= high  # the CI contains zero
     assert conclusion(report, "SBP")["reading"] == "delta_not_set"
+    assert conclusion(report, "SBP")["within_delta"] is None
+
+
+def test_subject_balanced_me_weighs_each_subject_once():
+    # Two subjects: one with 1 cuff (error +4), one with 3 cuffs (error 0 each).
+    # Pooled ME 1.0; subject-balanced ME (mean of per-subject MEs) 2.0.
+    cuffs = [{"subject": s, "phase": "M0", "in_main": True, "delta_bp": (0.0, 0.0)}
+             for s in ("SYN_A", "SYN_B", "SYN_B", "SYN_B")]
+    preds = {("SBP", "m"): {id(c): (4.0 if c["subject"] == "SYN_A" else 0.0)
+                            for c in cuffs}}
+    entry = ra._model_table({"cuffs": cuffs}, preds, "SBP", ["m"])["m"]
+    assert entry["all"]["me"] == pytest.approx(1.0)
+    assert entry["all"]["me_subject_balanced"] == pytest.approx(2.0)
+    assert entry["mae"] == pytest.approx(2.0)  # mean of MAE_s, the same weighting
+    assert entry["M1"]["me_subject_balanced"] is None
 
 
 def test_only_one_output_has_an_effect_holm():
@@ -98,8 +113,10 @@ def test_only_one_output_has_an_effect_holm():
 
 def test_holm_steps_and_delta_reading():
     assert ra.reading(-5, -3, 2) == "benefit_at_delta"
-    assert ra.reading(-5, -1, 2) == "benefit_below_delta"
+    assert ra.reading(-5, -1, 2) == "benefit_delta_uncertain"
+    assert ra.reading(-1.5, -0.5, 2) == "benefit_within_delta"
     assert ra.reading(-1, 1, 2) == "equivalent"
+    assert ra.reading(0.5, 1.5, 2) == "harm_within_delta"
     assert ra.reading(1, 3, 2) == "harm"
     assert ra.reading(-3, 3, 2) == "inconclusive"
     sbp, dbp = rh.holm(np.array([True]), np.array([False]), np.array([True]),
@@ -245,7 +262,15 @@ def test_script_writes_report(tmp_path):
     config_path.write_text(json.dumps(FAST))
     report = run_rq1_analysis.run([path], config_path, tmp_path / "out")
     assert (tmp_path / "out" / "report.json").is_file()
-    assert "SYNTHETIC input" in (tmp_path / "out" / "summary.md").read_text()
+    summary = (tmp_path / "out" / "summary.md").read_text()
+    assert "SYNTHETIC input" in summary
+    # SAP section 11: the per-subject ME is printed next to the pooled ME and SD.
+    row = report["main"]["targets"]["SBP"]["models"]["ppg_pat"]
+    assert ("| ME per subject | ME pooled cuffs | SD pooled cuffs | Subjects | Cuffs |"
+            in summary)
+    assert (f"| ppg_pat | {row['mae']:.2f} | {row['all']['me_subject_balanced']:.2f} | "
+            f"{row['all']['me']:.2f} | {row['all']['sd']:.2f} | {row['n_subjects']} | "
+            f"{row['all']['n']} |") in summary
     assert report["source_types"] == ["SYNTHETIC"]
     with pytest.raises(ValueError, match="exists"):
         run_rq1_analysis.run([path], config_path, tmp_path / "out")
@@ -255,7 +280,7 @@ def test_device_feature_table_has_every_model_column():
     from scripts.device_session import FEATURE_COLUMNS
 
     needed = {f for spec in CONFIG["models"].values() for f in spec["features"]}
-    assert needed - {"pat_inv_sq"} <= set(FEATURE_COLUMNS)
+    assert {ra.DERIVED.get(f, f) for f in needed} <= set(FEATURE_COLUMNS)
     for column in ("subject_id", "session_id", "event_id", "phase", "status",
                    "safety_stop", "led_readjusted", "pilot", "sbp_mmhg", "dbp_mmhg",
                    "flags", "source_type"):
@@ -858,7 +883,72 @@ def test_counts_split_ecg_loss_and_calibration():
     assert counts["ecg_pat_by_phase"]["M1"]["ecg_unusable"] == 1
     assert counts["ecg_pat_by_phase"]["M2"]["pat_failed"] == 1
     cal = counts["calibration_counts"]["SYN_04"]
-    assert cal["bp0"] == 2 and cal["ppg_amplitude"] == 1 and cal["pat_ms"] == 2
+    assert cal["bp0"] == 2 and cal["ppg_log_amplitude"] == 1 and cal["pat_ms"] == 2
+
+
+def test_config_v2_differs_from_v1_only_in_the_amplitude_feature():
+    """Config rq1-analysis-v2 (decided 2026-12-10): the amplitude enters every
+    model as ln A, and the source of delta is recorded (SAP section 8); everything
+    else is the v1 config, which is kept."""
+    v1 = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+
+    def plain(config):
+        text = json.dumps(config).replace("ppg_log_amplitude", "ppg_amplitude")
+        out = json.loads(text.replace("log amplitude", "amplitude"))
+        for key in ("version", "status", "note", "note_v2", "delta_source",
+                    "delta_floor_mmhg", "delta_source_sap"):
+            out.pop(key, None)
+        return out
+
+    assert CONFIG["version"] == "rq1-analysis-v2" and plain(CONFIG) == plain(v1)
+    assert all("ppg_amplitude" not in spec["features"]
+               for spec in CONFIG["models"].values())
+    assert sum("ppg_log_amplitude" in spec["features"]
+               for spec in CONFIG["models"].values()) == 5
+
+
+def test_log_amplitude_is_a_log_ratio_to_the_m0_geometric_mean():
+    """SAP section 4 (decided 2026-12-10): the baseline of ln A is its median over
+    the session-1 M0 windows. M0 amplitudes 800 and 1250 give ln 1000 (their
+    geometric mean), so a cuff of 2000 has delta ln 2, not ln(2000 / 1025) from
+    the raw median."""
+    rows = table(21, n=6)
+    for r in rows:
+        if r["subject_id"] == "SYN_00":
+            r["ppg_amplitude"] = {("S001", "E01"): 800.0, ("S001", "E02"): 1250.0}.get(
+                (r["session_id"], r["event_id"]), 2000.0)
+    prep = ra.prepare(rows, FAST)
+    cuffs = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    delta = cuffs[("SYN_00", 2, "E03")]["x"]["ppg_log_amplitude"]
+    assert delta == pytest.approx(np.log(2.0), abs=1e-12)
+    assert abs(delta - np.log(2000 / 1025)) > 0.02
+    assert prep["calibration_counts"]["SYN_00"]["ppg_log_amplitude"] == 2
+    assert "SYN_00" in prep["eligible"]
+
+
+def test_amplitude_not_above_zero_leaves_the_log_feature_missing():
+    """ln A is missing when A <= 0 or empty: such an M0 window leaves the baseline
+    median, a scored cuff gets no delta (so it is not in the main set), and a
+    subject without a positive session-1 M0 amplitude has no baseline (count 0,
+    reported) and cannot pass session 1."""
+    rows = table(22, n=6)
+    for r in rows:
+        key = (r["subject_id"], r["session_id"], r["event_id"])
+        if key in {("SYN_01", "S001", "E01"), ("SYN_01", "S002", "E03")}:
+            r["ppg_amplitude"] = 0.0
+        if key in {("SYN_02", "S001", "E01"), ("SYN_02", "S001", "E02")}:
+            r["ppg_amplitude"] = -5.0 if key[2] == "E01" else ""
+    amplitude = {(r["subject_id"], r["session_id"], r["event_id"]): r["ppg_amplitude"]
+                 for r in rows}
+    prep = ra.prepare(rows, FAST)
+    cuffs = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    assert prep["calibration_counts"]["SYN_01"]["ppg_log_amplitude"] == 1
+    assert cuffs[("SYN_01", 2, "E04")]["x"]["ppg_log_amplitude"] == pytest.approx(
+        np.log(amplitude[("SYN_01", "S002", "E04")] / amplitude[("SYN_01", "S001", "E02")]))
+    assert "ppg_log_amplitude" not in cuffs[("SYN_01", 2, "E03")]["x"]
+    assert not cuffs[("SYN_01", 2, "E03")]["main_ok"]
+    assert prep["calibration_counts"]["SYN_02"]["ppg_log_amplitude"] == 0
+    assert prep["excluded"]["SYN_02"] == "session1_not_passing"
 
 
 def test_session2_ecg_counts_cover_subjects_excluded_for_it():
@@ -1271,3 +1361,51 @@ def test_the_label_never_looks_at_the_signal_and_chains_cross_tables():
     assert not cuff[("SYN_00", 2, "E01")]["in_main"]  # no PAT: out, not replaced
     assert not cuff[("SYN_00", 2, "E05")]["selected"]
     assert cuff[("SYN_01", 2, "E06")]["selected"] and cuff[("SYN_01", 2, "E06")]["in_main"]
+
+
+def test_delta_by_convention_also_reads_at_the_floor():
+    # SAP section 8 (decided 2026-12-10): when the pilot cannot estimate delta for an
+    # outcome, delta is the cap by convention and the reading at the 1 mmHg floor is
+    # reported as well; a delta from the pilot gives one reading.
+    config = {**FAST, "delta_mmhg": {"SBP": 2.0, "DBP": 1.5},
+              "delta_source": {"SBP": "cap_convention", "DBP": "pilot"}}
+    report = ra.analyze(table(2), config)
+    sbp, dbp = conclusion(report, "SBP"), conclusion(report, "DBP")
+    key = "ci_975" if sbp["level_used"] == 0.975 else "ci_95"
+    low, high = report["main"]["targets"]["SBP"]["contrasts"]["d"][key]
+    assert sbp["delta_source"] == "cap_convention" and sbp["delta_mmhg"] == 2.0
+    assert sbp["reading"] == ra.reading(low, high, 2.0)
+    assert sbp["reading_at_floor"] == ra.reading(low, high, 1.0)
+    assert dbp["delta_source"] == "pilot" and "reading_at_floor" not in dbp
+    with pytest.raises(ValueError, match="delta_source"):
+        ra.analyze(table(2), {**FAST, "delta_source": {"SBP": "guess"}})
+
+
+@pytest.mark.parametrize("delta, source, floor, message", [
+    ({"SBP": None}, {"SBP": "cap_convention"}, 1.0, "delta_mmhg is null"),
+    ({"SBP": 1.5}, {"SBP": "cap_convention"}, 1.0, "the cap"),
+    ({"SBP": 2.0}, {"SBP": "cap_convention"}, 2.0, "delta_floor_mmhg"),
+    ({"SBP": 2.0}, {}, 1.0, "without its delta_source"),
+    ({"SBP": 2.5}, {"SBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": 1.2}, {"DBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": 0.5}, {"DBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": True}, {"DBP": "pilot"}, 1.0, "multiple of"),
+])
+def test_delta_settings_are_those_sap_section_8_can_give(delta, source, floor, message):
+    # Checked before any computation (2026-12-10): a source needs a delta, a delta
+    # needs a source (config v2), delta is a multiple of 0.5 mmHg from the 1 mmHg
+    # floor to the cap (2 / 1.5 mmHg), the convention is the cap itself, and the
+    # floor is that of the rule.
+    config = {**FAST, "delta_mmhg": {"SBP": None, "DBP": None, **delta},
+              "delta_source": {"SBP": None, "DBP": None, **source},
+              "delta_floor_mmhg": floor}
+    with pytest.raises(ValueError, match=message):
+        ra.analyze(table(2), config)
+
+
+def test_delta_settings_that_pass():
+    ra.check_delta_settings({**FAST, "delta_mmhg": {"SBP": 1.5, "DBP": 1.5},
+                             "delta_source": {"SBP": "pilot", "DBP": "cap_convention"}})
+    # Config v1 has no source: delta alone, as before.
+    v1 = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+    ra.check_delta_settings({**v1, "delta_mmhg": {"SBP": 2.0, "DBP": 1.0}})

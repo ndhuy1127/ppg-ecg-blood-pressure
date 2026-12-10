@@ -35,7 +35,7 @@ Chi tiết: [báo cáo Tuần 8](reports/weekly/week_08/README.md).
     rò/nhiệt/VLED, tiêu chí A1–A9, phần hiển thị DC) và các mục tự chốt của tuần 8;
   - `c62c901` (2026-11-14): ràng buộc `provenance.json` với bảng đặc trưng, khóa package cha,
     kiểm commit có thật;
-  - commit ngày 2026-11-16 (một commit, sửa sau rà soát toàn dự án): khóa LED theo cửa sổ
+  - commit ngày 2026-11-16 (một commit, sửa toàn dự án): khóa LED theo cửa sổ
     cuff và cờ `ppg:led_not_locked`, cờ thời gian theo tiêu chí A3, lọc zero-phase, endpoint
     10 của RQ1, timeout I²C của MAX30101 theo kích thước giao dịch; nhãn duyệt, số lần đo
     đồng bộ và liên kết trong tài liệu; dừng đánh dấu tay PulseDB ở 69/80 đoạn, không làm B4
@@ -76,8 +76,8 @@ Chi tiết: [báo cáo Tuần 6](reports/weekly/week_06/README.md).
   v0.3, hồ sơ đạo đức, RQ v0.4, tổng quan tài liệu 2026-10-29, đăng ký trước cách chấm
   test; bỏ M3, M4.
 - `7234430` → `a946373` (2026-10-30 → 2026-10-31): trần tuyển 35, toàn văn S4, đề xuất
-  cho buổi gặp thầy Tuần 7, hồ sơ đạo đức viết lại sau rà soát cuối.
-- `c1c4b48` (2026-11-07): sửa lỗi tài liệu sau review Tuần 6 (cấp cứu, BP cao, quyền
+  cho buổi gặp thầy Tuần 7, hồ sơ đạo đức viết lại bản cuối.
+- `c1c4b48` (2026-11-07): sửa lỗi tài liệu Tuần 6 (cấp cứu, BP cao, quyền
   xóa, người đạt chuẩn, N6, bring-up 120 phút, trạng thái đơn hàng).
 - `19fc432`, `1c708df`, `450302b`, `a215f07` (2026-11-07): B2 khóa cả mã trước khi chạy;
   v0 duyệt rồi dừng đúng chốt kiểm trước khi fit; v1 (nhân khẩu học theo từng đoạn) duyệt

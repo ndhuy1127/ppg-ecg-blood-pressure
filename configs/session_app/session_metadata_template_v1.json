@@ -11,7 +11,7 @@
   "device_id": null,
   "operator": null,
   "electrode_type": "Ag/AgCl dán, ba điện cực",
-  "electrode_placement": "LA mặt lòng cổ tay trái, RA mặt lòng cổ tay phải, RL cẳng tay trái cách LA khoảng 5 cm",
+  "electrode_placement": "LA mặt lòng cẳng tay trái cách nếp cổ tay 8–10 cm, RA mặt lòng cổ tay phải, RL cẳng tay trái cách LA khoảng 5 cm về phía khuỷu",
   "channels": {
     "0xE1": {
       "sensor": "MAX30001 ECG (breakout ProtoCentral v2 03/24), mốc đọc FIFO, INT2B tắt; cáp điện cực cắm thẳng vào jack breakout",

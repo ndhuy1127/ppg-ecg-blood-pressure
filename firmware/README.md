@@ -405,7 +405,7 @@ FIFO. Đã chốt 2026-11-21: dùng mốc đọc FIFO, chỉ kiểm ΔPAT giữa
 ngày 2026-11-21 (`BOARD_ECG_FIFO_MODE`, `app/ecg_rate.c`, ba env `*_fifo`); chạy thử trên bàn
 190 s với `ecg_fifo`: một chuỗi, `PLLINT` ở 6 366/6 366 lần đọc, kiểm tốc độ 19 cửa sổ 0 lỗi
 (tốc độ nhanh hơn danh định khoảng 3 ppm; log lúc đó in −3,6 ppm vì công thức cũ ngược dấu, đã
-sửa sau rà soát), A10 chấm 5 763 packet, 0 cờ, phần dư lớn nhất 138 µs. Đây là pilot, chưa phải
+đã sửa), A10 chấm 5 763 packet, 0 cờ, phần dư lớn nhất 138 µs. Đây là pilot, chưa phải
 nghiệm thu mục 11.2.
 
 **Sửa 2026-11-23 ([báo cáo bring-up](../hardware/test_reports/2026-11-20_v1_bringup.md) mục

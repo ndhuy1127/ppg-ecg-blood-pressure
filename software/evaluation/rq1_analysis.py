@@ -26,13 +26,25 @@ from scipy import stats
 
 from software.evaluation.mean_intervals import interval
 from software.evaluation.rq1_holm_loso import holm
-from software.evaluation.rq1_sensitivity import draw_counts
+from software.evaluation.rq1_sensitivity import WITHIN_DELTA, draw_counts
+from software.evaluation.rq1_sensitivity import reading as sap_reading
 
-VERSION = "rq1-analysis-v1"
+# v2 (2026-12-10): seven delta readings with ``within_delta``, a subject-balanced
+# ME, and the derived ``ppg_log_amplitude`` of config rq1-analysis-v2.
+VERSION = "rq1-analysis-v2"
 TARGETS = ("SBP", "DBP")
 LABELS = {"SBP": "sbp_mmhg", "DBP": "dbp_mmhg"}
 PHASES = ("M0", "M1", "M2")
 SENSITIVITY_METHODS = ("percentile", "bca", "bootstrap_t", "student_t")
+# SAP section 8 (decided 2026-12-10): where delta comes from, per outcome (None:
+# not set yet); "cap_convention" also reports the reading at delta_floor_mmhg.
+DELTA_SOURCES = (None, "pilot", "cap_convention")
+# SAP section 8: delta = min(cap; max(1 mmHg; 0.5 x sigma_rep)) rounded up to a
+# 0.5 mmHg step, so it is a multiple of 0.5 from the floor to the cap; by
+# convention it is the cap. Checked before any computation (2026-12-10).
+DELTA_CAP_MMHG = {"SBP": 2.0, "DBP": 1.5}
+DELTA_FLOOR_MMHG = 1.0
+DELTA_STEP_MMHG = 0.5
 FLAG_COLUMNS = ("safety_stop", "led_readjusted", "pilot")
 # Window flag of software/device/features.py: the MAX30101 did not run with the
 # locked LED codes (protocol 6.1). A protocol-compliance flag, not an SQI filter:
@@ -131,12 +143,25 @@ def flag01(row, column):
     raise ValueError(f"Column {column!r} must be 0 or 1, got {value!r}")
 
 
+# Model features computed here from a column of the per-cuff table (the rest are
+# the columns themselves).
+DERIVED = {"pat_inv_sq": "pat_ms", "ppg_log_amplitude": "ppg_amplitude"}
+
+
 def derive(row, name):
     """Value of a raw or derived feature: ``pat_inv_sq`` = 1 / PAT^2 (PAT in s),
-    the PAT-only feature of SAP section 4 (its delta is taken later)."""
+    the PAT-only feature of SAP section 4; ``ppg_log_amplitude`` = ln of
+    ``ppg_amplitude``, missing when the amplitude is not above 0 (SAP section 4,
+    decided 2026-12-10). Deltas are taken later, so the delta of the log
+    amplitude is ln A minus the median of ln A over the M0 baseline windows: a log
+    ratio to their geometric mean when there are two, not to their raw median."""
     if name == "pat_inv_sq":
         pat = row.get("pat_ms")
         return 1.0 / (float(pat) / 1000) ** 2 if _finite(pat) and float(pat) > 0 else None
+    if name == "ppg_log_amplitude":
+        amplitude = row.get("ppg_amplitude")
+        return (float(np.log(float(amplitude)))
+                if _finite(amplitude) and float(amplitude) > 0 else None)
     value = row.get(name)
     return float(value) if _finite(value) else None
 
@@ -634,18 +659,11 @@ def _ci(values, counts, level, method):
 
 
 def reading(low, high, delta):
-    """SAP section 7, on the CI [L; U] of the mean d_s."""
+    """SAP section 7, on the CI [L; U] of the mean d_s: one of the seven readings
+    of ``rq1_sensitivity.reading`` (same code as the simulation, 2026-12-10)."""
     if delta is None:
         return "delta_not_set"
-    if high < -delta:
-        return "benefit_at_delta"
-    if high < 0 and low < -delta <= high:
-        return "benefit_below_delta"
-    if -delta <= low and high <= delta:
-        return "equivalent"
-    if low > 0 and high > delta:
-        return "harm"
-    return "inconclusive"
+    return str(sap_reading(low, high, delta))
 
 
 def _contrast(maes, model, reference, subjects):
@@ -653,8 +671,46 @@ def _contrast(maes, model, reference, subjects):
     return common, np.array([maes[model][s] - maes[reference][s] for s in common])
 
 
+def check_delta_settings(config):
+    """SAP section 8, per outcome: delta is null with no source, or a value the
+    rule can give (a multiple of 0.5 mmHg from the 1 mmHg floor to the cap) with
+    its source, and "cap_convention" is the cap itself; ``delta_floor_mmhg`` is the
+    floor of the rule. A v1 config has no source and keeps delta alone. Raises
+    ValueError otherwise (2026-12-10; before, a source with a null delta gave
+    "delta_not_set" next to a reading at the floor, and any cap or floor passed)."""
+    sources = config.get("delta_source") or {}
+    if set(sources) - set(TARGETS):
+        raise ValueError(f"delta_source has outcomes other than {TARGETS}")
+    floor = config.get("delta_floor_mmhg", DELTA_FLOOR_MMHG)
+    if floor != DELTA_FLOOR_MMHG:
+        raise ValueError(f"delta_floor_mmhg must be {DELTA_FLOOR_MMHG} (SAP section 8)")
+    for t in TARGETS:
+        delta, source = config["delta_mmhg"].get(t), sources.get(t)
+        if source not in DELTA_SOURCES:
+            raise ValueError(f"delta_source of {t} must be one of {DELTA_SOURCES}")
+        if delta is None:
+            if source is not None:
+                raise ValueError(f"delta_source of {t} is {source!r} but delta_mmhg "
+                                 "is null")
+            continue
+        cap = DELTA_CAP_MMHG[t]
+        steps = ((delta - DELTA_FLOOR_MMHG) / DELTA_STEP_MMHG
+                 if isinstance(delta, (int, float)) and not isinstance(delta, bool)
+                 and np.isfinite(delta) else None)
+        if steps is None or not DELTA_FLOOR_MMHG <= delta <= cap or steps != round(steps):
+            raise ValueError(f"delta_mmhg of {t} must be a multiple of "
+                             f"{DELTA_STEP_MMHG} from {DELTA_FLOOR_MMHG} to {cap} mmHg "
+                             "(SAP section 8)")
+        if source is None and config["version"] != "rq1-analysis-v1":
+            raise ValueError(f"delta_mmhg of {t} is set without its delta_source")
+        if source == "cap_convention" and delta != cap:
+            raise ValueError(f"delta_source cap_convention sets delta_mmhg of {t} to "
+                             f"the cap, {cap} mmHg (SAP section 8)")
+
+
 def analyze(rows, config):
     """Full SAP v1 analysis; returns a JSON-ready report."""
+    check_delta_settings(config)
     prep = prepare(rows, config)
     main = _core(prep, config)
     n = len(prep["eligible"])
@@ -743,10 +799,20 @@ def _core(prep, config):
         # SAP 6-7: the CI at the level actually used for this outcome.
         key = "ci_975" if decision[t]["level_used"] == 0.975 else "ci_95"
         low, high = result["contrasts"]["d"][key]
+        delta = config["delta_mmhg"].get(t)
+        # Checked against SAP section 8 by check_delta_settings.
+        source = (config.get("delta_source") or {}).get(t)
+        label = reading(low, high, delta)
         result["main_conclusion"] = {
-            **decision[t],
-            "reading": reading(low, high, config["delta_mmhg"].get(t)),
+            **decision[t], "reading": label, "delta_mmhg": delta, "delta_source": source,
+            # CI inside [-delta, delta] whatever its sign (SAP section 7).
+            "within_delta": None if label == "delta_not_set" else label in WITHIN_DELTA,
             "phase_baseline_beaten": result["contrasts"]["d_phase"]["ci_95"][1] < 0}
+        if source == "cap_convention":
+            # SAP section 8 (decided 2026-12-10): delta at the cap by convention when
+            # the pilot cannot estimate it, so the reading at the floor is given too.
+            result["main_conclusion"]["reading_at_floor"] = reading(
+                low, high, config["delta_floor_mmhg"])
     out["ci_sensitivity"] = _ci_sensitivity(all_maes, full, base, eligible, counts,
                                             decision)
     return out
@@ -773,7 +839,12 @@ def _ci_sensitivity(all_maes, full, base, eligible, counts, decision):
 
 
 def _model_table(prep, preds, target, models):
-    """MAE (mean of MAE_s), ME and SD of errors, overall and per phase."""
+    """MAE (mean of MAE_s), ME and SD of errors, overall and per phase.
+
+    ``me_subject_balanced`` (added 2026-12-10, SAP v1 section 11): the mean over
+    subjects of each subject's mean error, weighted like the MAE and like
+    ``evaluate_bp``'s subject-balanced bias; ``me``, ``sd`` and ``mae_pooled`` pool
+    the cuffs, so subjects with more cuffs weigh more."""
     ti = TARGETS.index(target)
     table = {}
     for m in models:
@@ -786,11 +857,18 @@ def _model_table(prep, preds, target, models):
         entry = {"mae": float(np.mean(list(maes.values()))) if maes else None,
                  "n_subjects": len(maes)}
         for phase in (None, *PHASES):
-            errs = np.array([v - c["delta_bp"][ti] for c, v in rows
-                             if phase is None or c["phase"] == phase])
+            chosen = [(c["subject"], v - c["delta_bp"][ti]) for c, v in rows
+                      if phase is None or c["phase"] == phase]
+            errs = np.array([e for _, e in chosen])
+            by_subject = {}
+            for subject, error in chosen:
+                by_subject.setdefault(subject, []).append(error)
             key = "all" if phase is None else phase
             entry[key] = {"n": len(errs),
                           "me": float(errs.mean()) if len(errs) else None,
+                          "me_subject_balanced": float(np.mean(
+                              [np.mean(e) for e in by_subject.values()]))
+                          if by_subject else None,
                           "sd": float(errs.std(ddof=1)) if len(errs) > 1 else None,
                           "mae_pooled": float(np.abs(errs).mean()) if len(errs) else None}
         table[m] = entry
