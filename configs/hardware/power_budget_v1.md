@@ -1,6 +1,8 @@
 # Ước lượng dòng V1-module so với cổng USB của laptop
 
-> **Ước lượng từ datasheet, không phải số đo.** Phải đo lại trên bo thật ở bring-up. Hai
+> **Ước lượng từ datasheet, không phải số đo.** Sửa 2026-12-10: không đo lại ở bring-up (BU mục 8
+> bước 2 bỏ, chốt 2026-12-10, vì dư biên lớn so với cổng USB và các lượt 72, 120 phút chạy pin không
+> reset); các số dưới đây giữ là ước tính. Hai
 > datasheet Maxim đọc từ bản mirror cũ hơn bản đang dùng trong
 > [hardware/datasheets/README.md](../../hardware/datasheets/README.md) (trang
 > analog.com chặn công cụ tải tự động), nên **số trang phải đối chiếu lại** với Rev 3.

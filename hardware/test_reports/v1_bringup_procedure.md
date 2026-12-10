@@ -259,6 +259,9 @@ khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX
 
 ## 8. Bo cổ tay qua cáp
 
+> **Chốt 2026-12-10 cho bo V1 đang dùng:** bước 1, 2, 4–5, 8 bỏ; chỉ còn bước 10. Lý do ở
+> [báo cáo bring-up 2026-11-20](2026-11-20_v1_bringup.md) mục 16.
+
 1. Rút cáp USB-C. Đo thông mạch cáp 16 dây: chân n ↔ chân n; GND ở chân 2,
    4, 6, 8, 10, 12, 14; chân 1 (3V3) không chập GND. Cắm cáp vào J2 và J1 (đúng khe
    khóa), vẫn chưa cấp nguồn, đo xuyên cả hệ (thêm 2026-10-27, để bắt J1 hàn nhầm mặt
