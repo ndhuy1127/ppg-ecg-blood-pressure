@@ -16,7 +16,9 @@ ECG. Sản phẩm hiện chỉ phục vụ nghiên cứu, không phải thiết 
 ## Câu hỏi nghiên cứu
 
 Chi tiết trong
-[docs/research_questions_v0.1.md](docs/research_questions_v0.1.md):
+[docs/research_questions_v0.1.md](docs/research_questions_v0.1.md) (bài 2, thiết bị của nhóm;
+câu hỏi của bài 1 trên dữ liệu công khai Aurora-BP và CAS-BP ở
+[docs/research_questions_paper1.md](docs/research_questions_paper1.md)):
 
 1. **RQ1 (câu hỏi chính):** Sau khi hiệu chuẩn bằng một lần đo cuff, việc bổ
    sung ECG để tính PAT có làm giảm sai số dự đoán ΔSBP và ΔDBP ở các phiên đo
