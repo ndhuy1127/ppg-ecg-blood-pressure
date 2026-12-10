@@ -104,9 +104,9 @@
 | 5 | Hàn và lắp | BU mục 5 | [ ] | |
 | 6 | Bo đế với bo Waveshare | BU mục 6 | [ ] | |
 | 7 | MAX30001 trên bo đế, nguồn SAMP | BU mục 7 | [ ] | |
-| 8 | Bo cổ tay qua cáp: nguồn, I²C, SPI, PPG, IMU | BU mục 8 bước 1–8 | [ ] | |
+| 8 | Bo cổ tay qua cáp: nguồn, I²C, SPI, PPG, IMU | BU mục 8 bước 1–8 | [x] | Bước 3, 5 (dấu trục), 6 làm 2026-11-26/27; bước 1, 2, 4–5, 8 bỏ, chốt 2026-12-10 ([báo cáo bring-up](2026-11-20_v1_bringup.md) mục 16) |
 | 9 | **VLED+:** V1 không tải 4,9–5,3 V; V2 đỉnh khởi động ≤ 5,5 V; V3 trong xung `0x7F` 4,5–5,5 V; V4 ghi chú nếu 5,0–5,3 V | AT mục 3 | [ ] | |
-| 10 | Nhiễu đèn trên PPG | BU mục 8 bước 10 | [ ] | |
+| 10 | Nhiễu đèn trên PPG | BU mục 8 bước 10 | [x] | 2026-12-11, đạt cả ba khe ([báo cáo bring-up](2026-11-20_v1_bringup.md) mục 12.20) |
 | 11 | Đo đồng bộ: thử trước 1 phút (kích thích PPG thấy được), 10 lần 10 phút (5 lần một ngày, khởi động lại MCU giữa các lần, rồi 5 lần vào một ngày khác, bo tắt nguồn giữa hai ngày; A5 cần đủ 10 lần, sửa 2026-11-15), 1 lần 120 phút; tiêu chí A1–A9 | BU mục 9, [sync_10min_test_plan.md](sync_10min_test_plan.md) mục 3, 4, 9 | [ ] | |
 | 12 | Chạy cả hệ 120 phút, gộp với thử nhiệt: `record --commands`, LED `0x7F`, nhiệt độ bo cổ tay ≤ 41 °C, đủ file và manifest, ghi đỉnh RAM | BU mục 8 bước 9; AT mục 4 | [ ] | |
 | 13 | Đo dòng rò: bệnh nhân và phụ, AC và DC, ≤ 50 % giới hạn | AT mục 2 | [ ] | |

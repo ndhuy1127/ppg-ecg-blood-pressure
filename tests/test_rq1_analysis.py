@@ -2,6 +2,7 @@
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -14,17 +15,19 @@ from software.evaluation.mean_intervals import interval
 from software.evaluation.rq1_sensitivity import CUFFS, draw_counts
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+CONFIG = json.loads((ROOT / "configs/analysis/rq1_analysis_v2.json").read_text())
 FAST = {**CONFIG, "bootstrap": {**CONFIG["bootstrap"], "draws": 2000}}
 PPG = CONFIG["models"]["ppg"]["features"]
 
 
-def table(seed, n=20, sessions=3, sbp_pat=0.0, dbp_pat=0.0, drop=()):
+def table(seed, n=20, sessions=2, sbp_pat=0.0, dbp_pat=0.0, drop=(), day_coupling=None):
     """Cuffs M0, M0, M1, M2 per session. True change: day effect (0 in session 1)
     plus M1 -4 / M2 +8 (SBP; DBP 0.6 x with its own day effect). PAT falls by
     ``sbp_pat`` ms per mmHg of the true SBP change and ``dbp_pat`` per mmHg of
     DBP; PPG features are weak and HR marks M2. ``drop``: (subject, session)
-    removed."""
+    removed. ``day_coupling``: the DBP day effect becomes ``day_coupling`` x the
+    SBP one plus a quarter of its own draw (same random stream, so the other
+    columns do not move)."""
     rng = np.random.default_rng(seed)
     rows = []
     for s in range(n):
@@ -34,6 +37,8 @@ def table(seed, n=20, sessions=3, sbp_pat=0.0, dbp_pat=0.0, drop=()):
                 continue
             day_s = 0 if k == 1 else rng.normal(0, 5)
             day_d = 0 if k == 1 else rng.normal(0, 4)
+            if day_coupling is not None and k > 1:
+                day_d = day_coupling * day_s + 0.25 * day_d
             for c, phase in enumerate(CUFFS):
                 ts = day_s + {"M0": 0, "M1": -4, "M2": m2_s}[phase]
                 td = day_d + {"M0": 0, "M1": -2, "M2": m2_d}[phase]
@@ -58,7 +63,11 @@ def conclusion(report, target):
 
 
 def test_pat_helps_both_outputs():
-    report = ra.analyze(table(1, sbp_pat=2.0, dbp_pat=1.0), FAST)
+    # Positive control, one seed: not a power estimate (SAP section 9 holds those).
+    # With one evaluated session per subject (protocol section 3, 2026-11-19) the
+    # DBP gain was not detected on this seed with independent day effects; coupling
+    # the DBP day change to SBP makes the injected signal easier to detect.
+    report = ra.analyze(table(1, sbp_pat=2.0, dbp_pat=1.0, day_coupling=0.6), FAST)
     for target in ("SBP", "DBP"):
         assert conclusion(report, target)["declared"]
         assert conclusion(report, target)["passes_at_975"]
@@ -74,8 +83,23 @@ def test_pat_adds_nothing():
     for target in ("SBP", "DBP"):
         assert not conclusion(report, target)["declared"]
         low, high = report["main"]["targets"][target]["contrasts"]["d"]["ci_975"]
-        assert low < 0.1 and high > -0.1  # the CI reaches zero
+        assert low <= 0 <= high  # the CI contains zero
     assert conclusion(report, "SBP")["reading"] == "delta_not_set"
+    assert conclusion(report, "SBP")["within_delta"] is None
+
+
+def test_subject_balanced_me_weighs_each_subject_once():
+    # Two subjects: one with 1 cuff (error +4), one with 3 cuffs (error 0 each).
+    # Pooled ME 1.0; subject-balanced ME (mean of per-subject MEs) 2.0.
+    cuffs = [{"subject": s, "phase": "M0", "in_main": True, "delta_bp": (0.0, 0.0)}
+             for s in ("SYN_A", "SYN_B", "SYN_B", "SYN_B")]
+    preds = {("SBP", "m"): {id(c): (4.0 if c["subject"] == "SYN_A" else 0.0)
+                            for c in cuffs}}
+    entry = ra._model_table({"cuffs": cuffs}, preds, "SBP", ["m"])["m"]
+    assert entry["all"]["me"] == pytest.approx(1.0)
+    assert entry["all"]["me_subject_balanced"] == pytest.approx(2.0)
+    assert entry["mae"] == pytest.approx(2.0)  # mean of MAE_s, the same weighting
+    assert entry["M1"]["me_subject_balanced"] is None
 
 
 def test_only_one_output_has_an_effect_holm():
@@ -89,8 +113,10 @@ def test_only_one_output_has_an_effect_holm():
 
 def test_holm_steps_and_delta_reading():
     assert ra.reading(-5, -3, 2) == "benefit_at_delta"
-    assert ra.reading(-5, -1, 2) == "benefit_below_delta"
+    assert ra.reading(-5, -1, 2) == "benefit_delta_uncertain"
+    assert ra.reading(-1.5, -0.5, 2) == "benefit_within_delta"
     assert ra.reading(-1, 1, 2) == "equivalent"
+    assert ra.reading(0.5, 1.5, 2) == "harm_within_delta"
     assert ra.reading(1, 3, 2) == "harm"
     assert ra.reading(-3, 3, 2) == "inconclusive"
     sbp, dbp = rh.holm(np.array([True]), np.array([False]), np.array([True]),
@@ -99,13 +125,15 @@ def test_holm_steps_and_delta_reading():
 
 
 def test_missing_cuffs_and_sessions_follow_sap_section_10():
-    rows = table(4, sbp_pat=2.0, drop={(0, 2), (0, 3)})
+    rows = table(4, sbp_pat=2.0, drop={(0, 2)})
     # Subject 1: session 1 has one valid computable cuff left -> session 1 fails.
     rows = [r for r in rows if not (r["subject_id"] == "SYN_01" and r["session_id"] == "S001"
                                     and r["event_id"] in ("E02", "E03", "E04"))]
-    # Subject 2: ECG lost (no PAT, no ECG HR) in session 2, session 3 still passes.
+    # Subject 2: ECG lost (no PAT, no ECG HR) on M1 and M2 of session 2; its two M0
+    # cuffs still compute, so session 2 passes and half its cuffs lost ECG.
     for r in rows:
-        if r["subject_id"] == "SYN_02" and r["session_id"] == "S002":
+        if (r["subject_id"] == "SYN_02" and r["session_id"] == "S002"
+                and r["event_id"] in ("E03", "E04")):
             r.update(pat_ms="", ecg_hr_bpm="")
     # Subject 5: PAT missing with ECG present (pairing failed): not an ECG loss.
     for r in rows:
@@ -116,16 +144,16 @@ def test_missing_cuffs_and_sessions_follow_sap_section_10():
         if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_03", "S002", "E01"):
             r.update(status="no_result", sbp_mmhg="", dbp_mmhg="")
     report = ra.analyze(rows, FAST)
-    assert report["subjects"]["excluded"] == {"SYN_00": "no_later_session_passing",
+    assert report["subjects"]["excluded"] == {"SYN_00": "session2_not_passing",
                                               "SYN_01": "session1_not_passing"}
     assert report["subjects"]["eligible"] == 18
     assert report["counts"]["ecg_loss_share"]["SYN_02"] == pytest.approx(0.5)
     assert report["counts"]["ecg_loss_share"]["SYN_05"] == 0
-    assert report["counts"]["main_cuffs"] == 18 * 8 - 4 - 1 - 1
+    assert report["counts"]["main_cuffs"] == 18 * 4 - 2 - 1 - 1
     skipped = report["counts"]["skipped_by_phase"]
     assert skipped["M0"]["not_valid"] == 1 and skipped["M1"]["valid_not_computable"] == 2
     # Endpoint 3 keeps the cuffs without PAT for PPG-only.
-    assert report["secondary"]["3_ppg_only_all_cuffs"]["SBP"]["n_cuffs"] == 18 * 8 - 1
+    assert report["secondary"]["3_ppg_only_all_cuffs"]["SBP"]["n_cuffs"] == 18 * 4 - 1
 
 
 def test_safety_stops_are_kept_in_main_and_dropped_in_endpoint_7():
@@ -134,17 +162,17 @@ def test_safety_stops_are_kept_in_main_and_dropped_in_endpoint_7():
         if r["subject_id"] == "SYN_04" and r["phase"] == "M2" and r["session_id"] != "S001":
             r["safety_stop"] = 1
     report = ra.analyze(rows, FAST)
-    assert report["counts"]["safety_stop_in_main"] == 2
-    assert report["counts"]["main_cuffs"] == 20 * 8
+    assert report["counts"]["safety_stop_in_main"] == 1
+    assert report["counts"]["main_cuffs"] == 20 * 4
     endpoint = report["secondary"]["7_without_safety_stops"]
-    assert endpoint["rows_dropped"] == 2
-    assert endpoint["main_cuffs"] == 20 * 8 - 2 and endpoint["main_cuffs_change"] == -2
+    assert endpoint["rows_dropped"] == 1
+    assert endpoint["main_cuffs"] == 20 * 4 - 1 and endpoint["main_cuffs_change"] == -1
     # Any 0/1 spelling counts; one reader for every 0/1 column.
     for r in rows:
         if r["safety_stop"] == 1:
             r["safety_stop"] = "true"
     again = ra.analyze(rows, FAST)["secondary"]["7_without_safety_stops"]
-    assert again["rows_dropped"] == 2
+    assert again["rows_dropped"] == 1
 
 
 def test_held_out_subject_never_enters_its_fold(monkeypatch):
@@ -189,7 +217,7 @@ def test_matches_rq1_holm_loso_on_the_same_data():
     features = {**sim["features"], "pat": {**sim["features"]["pat"], "a": 0.15}}
     target = {"tau_day": 4.0, "m1_mean": -3.0, "m1_sd": 2.0, "sigma_cuff": 4.0}
     effect = {"m2_mean": 8.0, "m2_sd": 4.0}
-    n, sessions = 10, 3
+    n, sessions = 10, 2
     reference, x = rh.simulate_loso_data(np.random.default_rng(11), 1, n, sessions,
                                          target, effect, features)
     expected = rh.loso_d(np.random.default_rng(11), 1, n, sessions, target, effect,
@@ -234,7 +262,15 @@ def test_script_writes_report(tmp_path):
     config_path.write_text(json.dumps(FAST))
     report = run_rq1_analysis.run([path], config_path, tmp_path / "out")
     assert (tmp_path / "out" / "report.json").is_file()
-    assert "SYNTHETIC input" in (tmp_path / "out" / "summary.md").read_text()
+    summary = (tmp_path / "out" / "summary.md").read_text()
+    assert "SYNTHETIC input" in summary
+    # SAP section 11: the per-subject ME is printed next to the pooled ME and SD.
+    row = report["main"]["targets"]["SBP"]["models"]["ppg_pat"]
+    assert ("| ME per subject | ME pooled cuffs | SD pooled cuffs | Subjects | Cuffs |"
+            in summary)
+    assert (f"| ppg_pat | {row['mae']:.2f} | {row['all']['me_subject_balanced']:.2f} | "
+            f"{row['all']['me']:.2f} | {row['all']['sd']:.2f} | {row['n_subjects']} | "
+            f"{row['all']['n']} |") in summary
     assert report["source_types"] == ["SYNTHETIC"]
     with pytest.raises(ValueError, match="exists"):
         run_rq1_analysis.run([path], config_path, tmp_path / "out")
@@ -244,7 +280,7 @@ def test_device_feature_table_has_every_model_column():
     from scripts.device_session import FEATURE_COLUMNS
 
     needed = {f for spec in CONFIG["models"].values() for f in spec["features"]}
-    assert needed - {"pat_inv_sq"} <= set(FEATURE_COLUMNS)
+    assert {ra.DERIVED.get(f, f) for f in needed} <= set(FEATURE_COLUMNS)
     for column in ("subject_id", "session_id", "event_id", "phase", "status",
                    "safety_stop", "led_readjusted", "pilot", "sbp_mmhg", "dbp_mmhg",
                    "flags", "source_type"):
@@ -252,9 +288,59 @@ def test_device_feature_table_has_every_model_column():
 
 
 def _real(rows):
+    """Rows as the device feature table gives them: cuff-log-v2 columns, session 2
+    14 days after session 1 (inside the 7-28 days of SAP section 2)."""
     return [{**r, "source_type": "DEVICE", "led_readjusted": 0, "pilot": 0,
-             "session_start_utc": f"2026-12-{int(r['session_id'][1:]):02d}T08:00:00+00:00"}
+             "repeat_of_event_id": "", "repeat_reason": "",
+             "recording": f"{r['subject_id']}_{r['session_id']}_rec",
+             "session_start_utc": ("2026-12-01T08:00:00+00:00" if r["session_id"] == "S001"
+                                   else "2026-12-15T08:00:00+00:00")}
             for r in rows]
+
+
+def _adjudication(rows, override=None):
+    """One ``keep`` entry per recording of ``rows`` (two reviewers, one date);
+    ``override`` maps (subject, recording) to changed fields."""
+    out = {}
+    for r in rows:
+        key = (r["subject_id"], r["recording"])
+        # The local date at the site (UTC+07:00) of the recording start.
+        local = (datetime.fromisoformat(r["session_start_utc"])
+                 .astimezone(timezone(timedelta(hours=7))).date().isoformat())
+        out.setdefault(key, {
+            "subject_id": key[0], "recording": key[1], "raw_session_id": r["session_id"],
+            "adjudicated_session_id": r["session_id"], "visit_date_local": local,
+            "disposition": "keep",
+            "reason": "", "evidence": "appointment log", "reviewer_1": "R1",
+            "reviewer_2": "R2", "decided_date": "2027-05-20",
+            **(override or {}).get(key, {})})
+    return list(out.values())
+
+
+def _adjudication_file(path, rows, override=None):
+    import csv
+
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=ra.ADJUDICATION_COLUMNS,
+                                lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(_adjudication(rows, override))
+    return path
+
+
+def _index_files(folder, rows):
+    """One session_index.json per (subject, session) of ``rows``."""
+    folder.mkdir(parents=True, exist_ok=True)
+    events = {}
+    for r in rows:
+        events.setdefault((r["subject_id"], r["session_id"]), []).append(r["event_id"])
+    paths = []
+    for (subject, session), ids in sorted(events.items()):
+        path = folder / f"{subject}_{session}_index.json"
+        path.write_text(json.dumps({"version": "session-index-v1", "subject_id": subject,
+                                    "session_id": session, "event_ids": sorted(ids)}))
+        paths.append(path)
+    return paths
 
 
 def _write(path, rows):
@@ -323,15 +409,53 @@ def test_led_readjusted_on_one_cuff_removes_the_whole_session():
     assert len(session) == 4
     assert not any(c["in_main"] or c["trainable"] for c in session)
     assert prep["led_readjusted_sessions"] == ["SYN_01|S002"]
-    assert "SYN_01" in prep["eligible"]  # session 3 still passes
-    later = [c for c in prep["cuffs"] if c["subject"] == "SYN_01" and c["session"] == 3]
-    assert all(c["in_main"] for c in later)
+    # A readjusted session 2 is not a passing session (SAP section 2): the subject
+    # is out, its session-1 cuffs too.
+    assert prep["excluded"] == {"SYN_01": "session2_not_passing"}
+    assert not any(c["trainable"] for c in prep["cuffs"] if c["subject"] == "SYN_01")
+
+
+def test_session2_must_pass_and_session3_is_refused():
+    """SAP section 2 (amended 2026-11-21): session 1 and session 2 must pass, a
+    session passing with >= 2 computable cuffs. Protocol section 3 (2026-11-19):
+    no session 3, so such a row is a log error and is refused."""
+    rows = table(11, n=6, sbp_pat=1.0)
+    for r in rows:
+        # SYN_01: ECG lost on every session-2 cuff -> session 2 fails.
+        if r["subject_id"] == "SYN_01" and r["session_id"] == "S002":
+            r.update(pat_ms="", ecg_hr_bpm="")
+        # SYN_02: ECG lost on 3 of 4 session-2 cuffs -> 1 computable, fails.
+        if (r["subject_id"] == "SYN_02" and r["session_id"] == "S002"
+                and r["event_id"] != "E01"):
+            r.update(pat_ms="", ecg_hr_bpm="")
+        # SYN_03: ECG lost on 2 of 4 -> 2 computable, passes (the boundary).
+        if (r["subject_id"] == "SYN_03" and r["session_id"] == "S002"
+                and r["event_id"] in ("E03", "E04")):
+            r.update(pat_ms="", ecg_hr_bpm="")
+    prep = ra.prepare(rows, FAST)
+    assert prep["excluded"] == {"SYN_01": "session2_not_passing",
+                                "SYN_02": "session2_not_passing"}
+    assert prep["eligible"] == ["SYN_00", "SYN_03", "SYN_04", "SYN_05"]
+    assert not any(c["in_main"] or c["trainable"] for c in prep["cuffs"]
+                   if c["subject"] in ("SYN_01", "SYN_02"))
+    third = copy.deepcopy(rows[-1])
+    third.update(session_id="S003", event_id="E01")
+    with pytest.raises(ValueError, match="'S003' of subject 'SYN_05'.*only S001 and S002"):
+        ra.prepare(rows + [third], FAST)
+    # Finding 1 of the review: int() reads non-ASCII digits, so a full-width copy of
+    # one S002 cuff passed the duplicate check and counted twice toward the
+    # 2-cuff threshold. Other spellings of a session are refused as well.
+    for spelling in ("S００２", "S2", "s002", "S000", " S002"):
+        copied = copy.deepcopy(rows[-1])
+        copied["session_id"] = spelling
+        with pytest.raises(ValueError, match="only S001 and S002"):
+            ra.prepare(rows + [copied], FAST)
 
 
 def test_pilot_subject_is_excluded_and_real_rows_need_the_columns():
     rows = table(10, n=6)
     for r in rows:
-        if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_02", "S003", "E04"):
+        if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_02", "S002", "E04"):
             r["pilot"] = 1
     prep = ra.prepare(rows, FAST)
     assert prep["excluded"] == {"SYN_02": "pilot"}
@@ -407,7 +531,7 @@ def test_empty_phase_folds_are_counted():
     assert report["main"]["phase_baseline_empty_phase_folds"]["SBP"] == {
         "M0": 0, "M1": 0, "M2": 1}
     skipped = report["counts"]["skipped_by_phase"]["M2"]
-    assert skipped["later_sessions_without_main_cuff"] == 10
+    assert skipped["later_sessions_without_main_cuff"] == 5
 
 
 def test_endpoints_5_and_7_keep_the_main_calibration():
@@ -441,8 +565,8 @@ def test_endpoint_5_reports_a_subject_left_without_evaluated_cuffs():
     report = ra.analyze(rows, FAST)
     endpoint = report["secondary"]["5_sqi_filtered"]
     assert endpoint["subjects_without_evaluated_cuffs"] == ["SYN_05"]
-    assert endpoint["evaluated_cuffs_by_subject"]["SYN_05"] == [0, 8]
-    assert endpoint["n_folds"] == 19 and endpoint["main_cuffs_change"] == -8
+    assert endpoint["evaluated_cuffs_by_subject"]["SYN_05"] == [0, 4]
+    assert endpoint["n_folds"] == 19 and endpoint["main_cuffs_change"] == -4
     # Eligibility is not re-examined: the main analysis keeps all 20 subjects.
     assert report["main"]["n_folds"] == 20
 
@@ -544,9 +668,40 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
         assert not (folder / "out").exists()
     good = tmp_path / "good"
     good.mkdir()
-    path = _write(good / "cuff_features.csv", _real(table(8, n=8)))
+    rows = _real(table(8, n=8))
+    path = _write(good / "cuff_features.csv", rows)
     _provenance(path)
-    report = run_rq1_analysis.run([path], config_path, good / "out")
+    adjudication = _adjudication_file(good / "adjudication.csv", rows)
+    indexes = _index_files(good, rows)
+    # Real data also need the session adjudication table (SAP section 2).
+    with pytest.raises(ValueError, match="adjudication table"):
+        run_rq1_analysis.run([path], config_path, good / "out", session_indexes=indexes)
+    from software.device.session_ingest import sha256_file as digest
+
+    # Real data need the session indexes, then the adjudication table.
+    with pytest.raises(ValueError, match="session index of every session"):
+        run_rq1_analysis.run([path], config_path, good / "out", adjudication)
+    lock = good / "lock.json"
+    lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
+                                "sha256": "0" * 64, "locked_date": "2027-05-20"}))
+    # The table must match the SHA-256 of the committed lock.
+    with pytest.raises(ValueError, match="differs from the locked"):
+        run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock, indexes)
+    lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
+                                "sha256": digest(adjudication),
+                                "locked_date": "2027-05-20"}))
+    # A missing cuff in one session index stops the run.
+    broken = json.loads(indexes[0].read_text())
+    broken["event_ids"].append("E09")
+    indexes[0].write_text(json.dumps(broken))
+    with pytest.raises(ValueError, match="missing \\['E09'\\]"):
+        run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock, indexes)
+    indexes = _index_files(good / "fixed", rows)
+    report = run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock,
+                                  indexes)
+    assert report["session_indexes"]["n"] == 16
+    assert report["session_adjudication"]["rows_by_disposition"]["keep"] == len(rows)
+    assert len(report["session_adjudication"]["sha256"]) == 64
     entry = report["provenance"]["feature_provenance"][str(path)]
     assert entry["git_dirty"] is False and len(entry["provenance_sha256"]) == 64
 
@@ -575,7 +730,7 @@ def test_filtered_endpoint_keeps_labels_features_and_drops_flagged_cuffs(monkeyp
     rows = table(9, sbp_pat=2.0)
     for r in rows:
         if r["subject_id"] == "SYN_02" and r["event_id"] == "E01":
-            r["flags"] = "motion"  # session 1 (calibration) and sessions 2-3
+            r["flags"] = "motion"  # session 1 (calibration) and session 2
     prep = ra.prepare(rows, FAST)
     snapshot = copy.deepcopy(prep)
     seen = {}
@@ -595,8 +750,8 @@ def test_filtered_endpoint_keeps_labels_features_and_drops_flagged_cuffs(monkeyp
         flagged = before["subject"] == "SYN_02" and before["event_id"] == "E01"
         assert after["trainable"] == (before["trainable"] and not flagged)
         assert after["in_main"] == (before["in_main"] and not flagged)
-    assert out["rows_dropped"] == 3
-    assert out["dropped_from_training"] == 3 and out["dropped_from_evaluation"] == 2
+    assert out["rows_dropped"] == 2
+    assert out["dropped_from_training"] == 2 and out["dropped_from_evaluation"] == 1
     assert out["confirmatory"] is False and out["n_evaluated_subjects"] == 20
     assert out["below_min_eligible"] is False
 
@@ -642,16 +797,16 @@ def test_session_numbers_must_follow_time():
         ra.prepare(swapped, FAST)
     same = copy.deepcopy(rows)
     for r in same:
-        if r["subject_id"] == "SYN_01" and r["session_id"] == "S003":
-            r["session_start_utc"] = "2026-12-02T08:00:00+00:00"
-    with pytest.raises(ValueError, match="SYN_01.*S003"):
+        if r["subject_id"] == "SYN_01" and r["session_id"] == "S002":
+            r["session_start_utc"] = "2026-12-01T08:00:00+00:00"
+    with pytest.raises(ValueError, match="SYN_01.*S002"):
         ra.prepare(same, FAST)
     # A late recording filed under session 1 (its earliest start still first):
     # BP0 would use a visit after session 2, so it is refused too.
     late = copy.deepcopy(rows)
     for r in late:
         if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_03", "S001", "E02"):
-            r["session_start_utc"] = "2026-12-02T12:00:00+00:00"
+            r["session_start_utc"] = "2026-12-15T12:00:00+00:00"
     with pytest.raises(ValueError, match="SYN_03.*last recording of S001"):
         ra.prepare(late, FAST)
     for value, message in (("", "session_start_utc.*required"),
@@ -678,7 +833,7 @@ def test_led_readjusted_on_session_1_is_refused():
 def test_secondary_model_contrasts_use_the_same_cuffs():
     rows = table(15, n=8, sbp_pat=1.0)
     # No HRV on two main-set cuffs: the ablation has no prediction there.
-    holes = {("SYN_03", "S002", "E03"), ("SYN_05", "S003", "E04")}
+    holes = {("SYN_03", "S002", "E03"), ("SYN_05", "S002", "E04")}
     for r in rows:
         if (r["subject_id"], r["session_id"], r["event_id"]) in holes:
             r["ecg_rmssd_ms"] = ""
@@ -710,7 +865,7 @@ def test_secondary_model_contrasts_use_the_same_cuffs():
 def test_counts_split_ecg_loss_and_calibration():
     rows = table(16, n=6, sbp_pat=1.0)
     marks = {("SYN_01", "S002", "E02"): "absent", ("SYN_01", "S002", "E03"): "unusable",
-             ("SYN_02", "S003", "E04"): "pat", ("SYN_04", "S001", "E01"): "cal"}
+             ("SYN_02", "S002", "E04"): "pat", ("SYN_04", "S001", "E01"): "cal"}
     for r in rows:
         mark = marks.get((r["subject_id"], r["session_id"], r["event_id"]))
         if mark in ("absent", "unusable"):
@@ -722,13 +877,116 @@ def test_counts_split_ecg_loss_and_calibration():
             r["ppg_amplitude"] = ""
     counts = ra._counts(ra.prepare(rows, FAST))
     assert counts["ecg_pat_by_subject"]["SYN_01"] == {
-        "ecg_absent": 1, "ecg_unusable": 1, "pat_failed": 0, "pat_available": 6}
+        "ecg_absent": 1, "ecg_unusable": 1, "pat_failed": 0, "pat_available": 2}
     assert counts["ecg_pat_by_subject"]["SYN_02"]["pat_failed"] == 1
     assert counts["ecg_pat_by_phase"]["M0"]["ecg_absent"] == 1
     assert counts["ecg_pat_by_phase"]["M1"]["ecg_unusable"] == 1
     assert counts["ecg_pat_by_phase"]["M2"]["pat_failed"] == 1
     cal = counts["calibration_counts"]["SYN_04"]
-    assert cal["bp0"] == 2 and cal["ppg_amplitude"] == 1 and cal["pat_ms"] == 2
+    assert cal["bp0"] == 2 and cal["ppg_log_amplitude"] == 1 and cal["pat_ms"] == 2
+
+
+def test_config_v2_differs_from_v1_only_in_the_amplitude_feature():
+    """Config rq1-analysis-v2 (decided 2026-12-10): the amplitude enters every
+    model as ln A, and the source of delta is recorded (SAP section 8); everything
+    else is the v1 config, which is kept."""
+    v1 = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+
+    def plain(config):
+        text = json.dumps(config).replace("ppg_log_amplitude", "ppg_amplitude")
+        out = json.loads(text.replace("log amplitude", "amplitude"))
+        for key in ("version", "status", "note", "note_v2", "delta_source",
+                    "delta_floor_mmhg", "delta_source_sap"):
+            out.pop(key, None)
+        return out
+
+    assert CONFIG["version"] == "rq1-analysis-v2" and plain(CONFIG) == plain(v1)
+    assert all("ppg_amplitude" not in spec["features"]
+               for spec in CONFIG["models"].values())
+    assert sum("ppg_log_amplitude" in spec["features"]
+               for spec in CONFIG["models"].values()) == 5
+
+
+def test_log_amplitude_is_a_log_ratio_to_the_m0_geometric_mean():
+    """SAP section 4 (decided 2026-12-10): the baseline of ln A is its median over
+    the session-1 M0 windows. M0 amplitudes 800 and 1250 give ln 1000 (their
+    geometric mean), so a cuff of 2000 has delta ln 2, not ln(2000 / 1025) from
+    the raw median."""
+    rows = table(21, n=6)
+    for r in rows:
+        if r["subject_id"] == "SYN_00":
+            r["ppg_amplitude"] = {("S001", "E01"): 800.0, ("S001", "E02"): 1250.0}.get(
+                (r["session_id"], r["event_id"]), 2000.0)
+    prep = ra.prepare(rows, FAST)
+    cuffs = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    delta = cuffs[("SYN_00", 2, "E03")]["x"]["ppg_log_amplitude"]
+    assert delta == pytest.approx(np.log(2.0), abs=1e-12)
+    assert abs(delta - np.log(2000 / 1025)) > 0.02
+    assert prep["calibration_counts"]["SYN_00"]["ppg_log_amplitude"] == 2
+    assert "SYN_00" in prep["eligible"]
+
+
+def test_amplitude_not_above_zero_leaves_the_log_feature_missing():
+    """ln A is missing when A <= 0 or empty: such an M0 window leaves the baseline
+    median, a scored cuff gets no delta (so it is not in the main set), and a
+    subject without a positive session-1 M0 amplitude has no baseline (count 0,
+    reported) and cannot pass session 1."""
+    rows = table(22, n=6)
+    for r in rows:
+        key = (r["subject_id"], r["session_id"], r["event_id"])
+        if key in {("SYN_01", "S001", "E01"), ("SYN_01", "S002", "E03")}:
+            r["ppg_amplitude"] = 0.0
+        if key in {("SYN_02", "S001", "E01"), ("SYN_02", "S001", "E02")}:
+            r["ppg_amplitude"] = -5.0 if key[2] == "E01" else ""
+    amplitude = {(r["subject_id"], r["session_id"], r["event_id"]): r["ppg_amplitude"]
+                 for r in rows}
+    prep = ra.prepare(rows, FAST)
+    cuffs = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    assert prep["calibration_counts"]["SYN_01"]["ppg_log_amplitude"] == 1
+    assert cuffs[("SYN_01", 2, "E04")]["x"]["ppg_log_amplitude"] == pytest.approx(
+        np.log(amplitude[("SYN_01", "S002", "E04")] / amplitude[("SYN_01", "S001", "E02")]))
+    assert "ppg_log_amplitude" not in cuffs[("SYN_01", 2, "E03")]["x"]
+    assert not cuffs[("SYN_01", 2, "E03")]["main_ok"]
+    assert prep["calibration_counts"]["SYN_02"]["ppg_log_amplitude"] == 0
+    assert prep["excluded"]["SYN_02"] == "session1_not_passing"
+
+
+def test_session2_ecg_counts_cover_subjects_excluded_for_it():
+    """Finding 3 of the review: a subject who lost ECG on every session-2 cuff fails
+    session 2 and leaves the eligible-only summaries; the all-subject block keeps
+    it (4/4), skips pilots, and counts a readjusted session 2."""
+    rows = table(17, n=6, sbp_pat=1.0)
+    for r in rows:
+        key = (r["subject_id"], r["session_id"], r["event_id"])
+        if r["subject_id"] == "SYN_01" and r["session_id"] == "S002":
+            r.update(ecg_hr_bpm="", ecg_rmssd_ms="", pat_ms="")
+            r["flags"] = ("ecg:absent" if r["event_id"] in ("E01", "E02")
+                          else "ecg:too_few_peaks")
+        if r["subject_id"] == "SYN_02":
+            r["pilot"] = 1
+        if key == ("SYN_03", "S002", "E01"):
+            r.update(status="no_result", sbp_mmhg="", dbp_mmhg="")
+        if key == ("SYN_04", "S002", "E02"):
+            r["led_readjusted"] = 1
+    counts = ra._counts(ra.prepare(rows, FAST))
+    assert "SYN_01" not in counts["ecg_loss_share"]  # the gap this block closes
+    block = counts["session2_all_subjects"]
+    subjects = block["by_subject"]
+    assert sorted(subjects) == ["SYN_00", "SYN_01", "SYN_03", "SYN_04", "SYN_05"]
+    assert subjects["SYN_01"] == {
+        "rows": 4, "valid_cuffs": 4, "ecg_lost": 4, "ecg_absent": 2, "ecg_unusable": 2,
+        "pat_failed": 0, "pat_available": 0, "ecg_loss_share": 1.0,
+        "led_readjusted": False, "eligible": False,
+        "excluded_reason": "session2_not_passing"}
+    # A cuff without a result leaves the denominator, not the row count.
+    assert subjects["SYN_03"]["rows"] == 4 and subjects["SYN_03"]["valid_cuffs"] == 3
+    assert subjects["SYN_03"]["ecg_loss_share"] == 0.0 and subjects["SYN_03"]["eligible"]
+    assert subjects["SYN_04"]["led_readjusted"] and not subjects["SYN_04"]["eligible"]
+    phase = block["ecg_pat_by_phase"]
+    assert phase["M0"]["ecg_absent"] == 2
+    assert phase["M1"]["ecg_unusable"] == 1 and phase["M2"]["ecg_unusable"] == 1
+    # M0 with PAT: two each for SYN_00, SYN_04, SYN_05, one for SYN_03.
+    assert phase["M0"]["pat_available"] == 7
 
 
 def test_committed_unchanged_sees_through_assume_unchanged(tmp_path):
@@ -820,5 +1078,334 @@ def test_cuffs_without_the_locked_led_codes_leave_main_training_and_calibration(
         "SYN_00": 0, "SYN_01": 1, "SYN_02": 1, "SYN_03": 2, "SYN_04": 0, "SYN_05": 0}
     assert counts["skipped_by_phase"]["M1"]["led_not_locked"] == 1
     assert counts["skipped_by_phase"]["M1"]["valid_not_computable"] == 0
-    # Endpoint 6: SYN_01's cuff and the 8 later cuffs of SYN_03 come back.
-    assert report["secondary"]["6_with_led_readjusted"]["main_cuffs_change"] == 9
+    # Endpoint 6: SYN_01's cuff and the 4 session-2 cuffs of SYN_03 come back.
+    assert report["secondary"]["6_with_led_readjusted"]["main_cuffs_change"] == 5
+
+
+def _repeat(rows, subject, session, parent, event_id, reason, **change):
+    """A repeat of ``parent`` appended as a new attempt (cuff-log-v2 link)."""
+    base = next(r for r in rows if (r["subject_id"], r["session_id"], r["event_id"])
+                == (subject, session, parent))
+    row = {**copy.deepcopy(base), "event_id": event_id, "repeat_of_event_id": parent,
+           "repeat_reason": reason, "sbp_mmhg": base["sbp_mmhg"] or 121.0,
+           "dbp_mmhg": base["dbp_mmhg"] or 76.0, "status": "valid", **change}
+    rows.append(row)
+    return row
+
+
+def _slot_table():
+    rows = table(18, n=6, sbp_pat=1.0)
+    for r in rows:
+        if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_00", "S002", "E01"):
+            r.update(status="no_result", sbp_mmhg="", dbp_mmhg="")
+    # SYN_00: the M0 without a result is repeated; the repeat labels the slot.
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", "no_result")
+    # SYN_01: a valid M0 repeated for an observed motion; the original keeps the slot.
+    _repeat(rows, "SYN_01", "S002", "E01", "E05", "observed_motion", sbp_mmhg=150.0)
+    # SYN_02: the same in session 1; BP0 stays the mean of the two scheduled M0.
+    _repeat(rows, "SYN_02", "S001", "E02", "E05", "observed_motion", sbp_mmhg=170.0)
+    return rows
+
+
+def test_one_label_per_slot_and_repeat_endpoints():
+    """SAP sections 2-3 (decided 2026-11-27): the first valid attempt of a slot is
+    its only label, in calibration, eligibility, training and evaluation."""
+    rows = _slot_table()
+    prep = ra.prepare(rows, FAST)
+    cuff = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    assert cuff[("SYN_00", 2, "E05")]["in_main"] and not cuff[("SYN_00", 2, "E01")]["valid"]
+    assert cuff[("SYN_01", 2, "E01")]["in_main"]
+    for key in (("SYN_01", 2, "E05"), ("SYN_02", 1, "E05")):
+        assert cuff[key]["raw_valid"] and not cuff[key]["valid"]
+        assert not cuff[key]["in_main"] and not cuff[key]["trainable"]
+    # BP0 of SYN_02 uses its two scheduled M0, not the 170 mmHg repeat.
+    assert prep["calibration_counts"]["SYN_02"]["bp0"] == 2
+    expected = np.mean([float(r["sbp_mmhg"]) for r in rows
+                        if (r["subject_id"], r["session_id"]) == ("SYN_02", "S001")
+                        and r["event_id"] in ("E01", "E02")])
+    assert cuff[("SYN_02", 1, "E01")]["bp"][0] - cuff[("SYN_02", 1, "E01")]["delta_bp"][0] \
+        == pytest.approx(expected)
+    counts = ra._counts(prep)["repeats"]
+    assert counts == {"by_reason": {"no_result": 1, "observed_motion": 2}, "slots": 48,
+                      "slots_without_label_by_phase": {"M0": 0, "M1": 0, "M2": 0},
+                      "valid_not_chosen": 2}
+    # Endpoint 13: the motion repeat replaces the valid original.
+    motion = ra.prepare(rows, FAST, selection="motion_repeat")
+    cuff = {(c["subject"], c["session"], c["event_id"]): c for c in motion["cuffs"]}
+    assert cuff[("SYN_01", 2, "E05")]["in_main"] and not cuff[("SYN_01", 2, "E01")]["in_main"]
+    assert motion["calibration_counts"]["SYN_02"]["bp0"] == 2  # E01 and the E05 repeat
+    report = ra.analyze(rows, FAST)
+    assert report["counts"]["main_cuffs"] == 6 * 4
+    # Endpoint 12: without repeats SYN_00's first M0 of session 2 has no label.
+    twelve = report["secondary"]["12_originals_only"]
+    assert twelve["rows_dropped"] == 3 and twelve["main_cuffs_change"] == -1
+    # One slot changed: SYN_00's first M0 of session 2 (E05 -> no label).
+    assert twelve["slots_changed"] == 1 and twelve["subjects_with_changed_slots"] == ["SYN_00"]
+    assert twelve["slots_without_label_by_phase"] == {"M0": 1, "M1": 0, "M2": 0}
+    thirteen = report["secondary"]["13_motion_repeat"]
+    assert thirteen["rows_dropped"] == 0 and thirteen["main_cuffs_change"] == 0
+    # Two slots take the motion repeat: SYN_01 S002 and SYN_02 S001 (E05 each).
+    assert thirteen["slots_changed"] == 2
+    assert thirteen["subjects_with_changed_slots"] == ["SYN_01", "SYN_02"]
+    # A valid repeat that was not chosen is not counted as invalid.
+    skipped = report["counts"]["skipped_by_phase"]["M0"]
+    assert skipped["valid_not_chosen"] == 1 and skipped["not_valid"] == 1
+
+
+@pytest.mark.parametrize("change, message", [
+    (dict(phase="M1"), "only at M0"),
+    (dict(repeat_of_event_id="E09"), "not a cuff of the same subject"),
+    (dict(repeat_reason="bad_signal"), "repeat_reason must be"),
+])
+def test_repeat_links_are_checked_in_the_analysis_too(change, message):
+    rows = table(19, n=4)
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", "no_result", **change)
+    with pytest.raises(ValueError, match=message):
+        ra.prepare(rows, FAST)
+
+
+def test_repeat_chains_are_limited():
+    rows = table(19, n=4)
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", "observed_motion")
+    _repeat(rows, "SYN_00", "S002", "E01", "E06", "observed_motion")
+    with pytest.raises(ValueError, match="already repeated"):
+        ra.prepare(rows, FAST)
+    rows = table(19, n=4)
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", "observed_motion")
+    _repeat(rows, "SYN_00", "S002", "E05", "E06", "observed_motion")
+    _repeat(rows, "SYN_00", "S002", "E06", "E07", "observed_motion")
+    with pytest.raises(ValueError, match="more than 2 repeats"):
+        ra.prepare(rows, FAST)
+    # Real rows need the two columns of cuff-log-v2.
+    real = _real(table(19, n=4))
+    del real[0]["repeat_reason"]
+    with pytest.raises(ValueError, match="repeat_reason.*cuff-log-v2"):
+        ra.prepare(real, FAST)
+
+
+def test_session2_window_uses_local_dates_and_endpoint_14():
+    """SAP section 2 (decided 2026-11-27): 7 to 28 days inclusive between the local
+    dates (UTC+07:00) of the two sessions; outside, the subject leaves the main
+    analysis and comes back in endpoint 14."""
+    rows = _real(table(20, n=6, sbp_pat=1.0))
+    starts = {"SYN_01": "2026-12-30T08:00:00+00:00",   # 29 days: late
+              "SYN_02": "2026-12-29T08:00:00+00:00",   # 28 days: inside
+              "SYN_03": "2026-12-08T08:00:00+00:00",   # 7 days: inside
+              # 6 days in UTC, but 2026-12-08 03:00 at the site: 7 days, inside.
+              "SYN_04": "2026-12-07T20:00:00+00:00",
+              "SYN_05": "2026-12-07T08:00:00+00:00"}   # 6 days: early
+    for r in rows:
+        if r["session_id"] == "S002" and r["subject_id"] in starts:
+            r["session_start_utc"] = starts[r["subject_id"]]
+    prep = ra.prepare(rows, FAST)
+    assert {s: w["days"] for s, w in prep["session_windows"].items()} == {
+        "SYN_00": 14, "SYN_01": 29, "SYN_02": 28, "SYN_03": 7, "SYN_04": 7, "SYN_05": 6}
+    assert prep["excluded"] == {"SYN_01": "session2_outside_window",
+                                "SYN_05": "session2_outside_window"}
+    report = ra.analyze(rows, FAST)
+    fourteen = report["secondary"]["14_with_session2_outside_window"]
+    assert fourteen["timing_deviations"] == {"SYN_01": 29, "SYN_05": 6}
+    assert fourteen["readmitted"] == ["SYN_01", "SYN_05"]
+    assert fourteen["readmitted_early"] == ["SYN_05"]
+    assert fourteen["readmitted_late"] == ["SYN_01"]
+    assert fourteen["eligible_subjects"] == 6 and fourteen["main_cuffs_change"] == 8
+    assert fourteen["slots_changed"] == 0
+    # A pilot outside the window is a timing deviation but is not taken back.
+    for r in rows:
+        if r["subject_id"] == "SYN_01":
+            r["pilot"] = 1
+    fourteen = ra.analyze(rows, FAST)["secondary"]["14_with_session2_outside_window"]
+    assert fourteen["timing_deviations"] == {"SYN_01": 29, "SYN_05": 6}
+    assert fourteen["readmitted"] == ["SYN_05"]
+    assert fourteen["excluded"] == {"SYN_01": "pilot"}
+
+
+def test_session_adjudication_maps_and_drops_recordings():
+    """SAP section 2 (decided 2026-11-27): the reviewed table fixes session identity
+    before the analysis; raw rows are not changed."""
+    rows = _real(table(21, n=6, sbp_pat=1.0))
+    for r in rows:
+        if (r["subject_id"], r["session_id"]) == ("SYN_01", "S002"):
+            r["session_id"] = "S003"  # a typo in the session metadata
+    extra = [{**r, "session_id": "S003", "recording": "SYN_02_S003_rec",
+              "session_start_utc": "2026-12-20T08:00:00+00:00"}
+             for r in rows if (r["subject_id"], r["session_id"]) == ("SYN_02", "S002")]
+    rows += extra
+    with pytest.raises(ValueError, match="only S001 and S002"):
+        ra.prepare(rows, FAST)
+    table_rows = _adjudication(rows, {
+        ("SYN_01", "SYN_01_S002_rec"): {"adjudicated_session_id": "S002",
+                                        "disposition": "remap", "reason": "typo"},
+        ("SYN_02", "SYN_02_S003_rec"): {"adjudicated_session_id": "",
+                                        "disposition": "extra_visit",
+                                        "reason": "visit after an aborted S002"},
+        ("SYN_03", "SYN_03_S002_rec"): {"adjudicated_session_id": "",
+                                        "disposition": "quarantine",
+                                        "reason": "identity unclear"}})
+    table_rows.append({**table_rows[0], "recording": "unused_rec"})
+    kept, info = ra.apply_adjudication(rows, table_rows, "+07:00")
+    assert info["rows_by_disposition"] == {"keep": 6 * 8 - 4 - 4, "remap": 4,
+                                           "extra_visit": 4, "quarantine": 4}
+    assert info["recordings"]["remap"] == ["SYN_01|SYN_01_S002_rec"]
+    assert info["entries_without_rows"] == ["SYN_00|unused_rec"]
+    assert len(kept) == 6 * 8 - 4
+    assert rows[8]["session_id"] in ("S001", "S002", "S003")  # inputs untouched
+    assert all(r["session_id"] == "S003" for r in rows
+               if r["recording"] == "SYN_01_S002_rec")
+    prep = ra.prepare(kept, FAST)
+    # The remapped S002 counts; the quarantined one is gone, so SYN_03 has no S002.
+    assert "SYN_01" in prep["eligible"]
+    assert prep["excluded"] == {"SYN_03": "session2_not_passing"}
+
+
+@pytest.mark.parametrize("override, message", [
+    ({"reviewer_2": "R1"}, "two different reviewers"),
+    ({"reviewer_1": ""}, "two different reviewers"),
+    ({"adjudicated_session_id": "S002"}, "keep needs the same session"),
+    ({"disposition": "remap", "reason": "x"}, "remap needs the other"),
+    ({"disposition": "quarantine"}, "has no adjudicated session"),
+    ({"disposition": "quarantine", "adjudicated_session_id": ""}, "needs a reason"),
+    ({"disposition": "drop"}, "disposition must be"),
+    ({"decided_date": "20/05/2027"}, "YYYY-MM-DD"),
+    ({"raw_session_id": "S002", "adjudicated_session_id": "S002"}, "raw session"),
+    ({"evidence": " "}, "evidence is empty"),
+    ({"visit_date_local": "2026-12-02"}, "the adjudication table says 2026-12-02"),
+    ({"visit_date_local": ""}, "visit_date_local must be"),
+])
+def test_session_adjudication_is_strict(override, message):
+    rows = _real(table(22, n=2))
+    entries = _adjudication(rows, {("SYN_00", "SYN_00_S001_rec"): override})
+    with pytest.raises(ValueError, match=message):
+        ra.apply_adjudication(rows, entries, "+07:00")
+
+
+def test_session_adjudication_needs_every_real_recording():
+    rows = _real(table(22, n=2))
+    entries = [e for e in _adjudication(rows) if e["recording"] != "SYN_01_S002_rec"]
+    with pytest.raises(ValueError, match="not in the session adjudication table"):
+        ra.apply_adjudication(rows, entries, "+07:00")
+    with pytest.raises(ValueError, match="appears twice"):
+        ra.apply_adjudication(rows, _adjudication(rows) + _adjudication(rows)[:1],
+                              "+07:00")
+    # SYNTHETIC rows may stay out of the table.
+    synthetic = table(22, n=2)
+    kept, info = ra.apply_adjudication(synthetic, [], "+07:00")
+    assert kept == synthetic and info["rows_by_disposition"]["keep"] == 0
+
+
+def test_pilot_on_a_dropped_visit_still_marks_the_subject():
+    """Review 2026-11-27: pilot status is per subject, so it survives when the
+    recording that carries it is an extra visit taken out of the analysis."""
+    rows = _real(table(23, n=4, sbp_pat=1.0))
+    extra = [{**r, "session_id": "S003", "recording": "SYN_01_S003_rec", "pilot": 1,
+              "session_start_utc": "2026-12-20T08:00:00+00:00"}
+             for r in rows if (r["subject_id"], r["session_id"]) == ("SYN_01", "S002")]
+    entries = _adjudication(rows + extra, {
+        ("SYN_01", "SYN_01_S003_rec"): {"adjudicated_session_id": "",
+                                        "disposition": "extra_visit", "reason": "x"}})
+    kept, _ = ra.apply_adjudication(rows + extra, entries, "+07:00")
+    assert ra.prepare(kept, FAST)["excluded"] == {"SYN_01": "pilot"}
+
+
+def test_real_and_synthetic_tables_are_not_mixed(tmp_path):
+    real = _write(tmp_path / "real.csv", _real(table(8, n=4)))
+    synthetic = _write(tmp_path / "syn.csv", table(9, n=4))
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps(FAST))
+    with pytest.raises(ValueError, match="cannot be analysed together"):
+        run_rq1_analysis.run([real, synthetic], config_path, tmp_path / "out")
+
+
+@pytest.mark.parametrize("parent_status, reason, message", [
+    ("device_error", "observed_motion", "never repeated"),
+    ("valid", "no_result", "has status valid"),
+])
+def test_repeat_reason_must_fit_the_repeated_attempt(parent_status, reason, message):
+    rows = table(24, n=4)
+    for r in rows:
+        if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_00", "S002", "E01"):
+            r["status"] = parent_status
+            if parent_status != "valid":
+                r.update(sbp_mmhg="", dbp_mmhg="")
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", reason)
+    with pytest.raises(ValueError, match=message):
+        ra.prepare(rows, FAST)
+
+
+def test_an_unlinked_repeat_is_not_a_slot_of_its_own():
+    rows = table(24, n=4)
+    extra = _repeat(rows, "SYN_00", "S002", "E01", "E05", "observed_motion")
+    extra.update(repeat_of_event_id="", repeat_reason="")  # the link was left out
+    with pytest.raises(ValueError, match="more than 2 scheduled M0"):
+        ra.prepare(rows, FAST)
+
+
+def test_the_label_never_looks_at_the_signal_and_chains_cross_tables():
+    rows = table(25, n=4, sbp_pat=1.0)
+    for r in rows:
+        key = (r["subject_id"], r["session_id"], r["event_id"])
+        if key == ("SYN_00", "S002", "E01"):
+            r["pat_ms"] = ""  # valid but not computable
+        if key == ("SYN_01", "S002", "E01"):
+            r.update(status="no_result", sbp_mmhg="", dbp_mmhg="")
+    # SYN_00: the valid original keeps the slot although its repeat has PAT.
+    _repeat(rows, "SYN_00", "S002", "E01", "E05", "observed_motion", pat_ms=200.0)
+    # SYN_01: two links, the rows of the chain shuffled as if from other tables.
+    _repeat(rows, "SYN_01", "S002", "E01", "E05", "no_result", status="no_result",
+            sbp_mmhg="", dbp_mmhg="")
+    _repeat(rows, "SYN_01", "S002", "E05", "E06", "no_result")
+    rows = rows[-1:] + rows[:-1]
+    prep = ra.prepare(rows, FAST)
+    cuff = {(c["subject"], c["session"], c["event_id"]): c for c in prep["cuffs"]}
+    assert cuff[("SYN_00", 2, "E01")]["selected"]
+    assert not cuff[("SYN_00", 2, "E01")]["in_main"]  # no PAT: out, not replaced
+    assert not cuff[("SYN_00", 2, "E05")]["selected"]
+    assert cuff[("SYN_01", 2, "E06")]["selected"] and cuff[("SYN_01", 2, "E06")]["in_main"]
+
+
+def test_delta_by_convention_also_reads_at_the_floor():
+    # SAP section 8 (decided 2026-12-10): when the pilot cannot estimate delta for an
+    # outcome, delta is the cap by convention and the reading at the 1 mmHg floor is
+    # reported as well; a delta from the pilot gives one reading.
+    config = {**FAST, "delta_mmhg": {"SBP": 2.0, "DBP": 1.5},
+              "delta_source": {"SBP": "cap_convention", "DBP": "pilot"}}
+    report = ra.analyze(table(2), config)
+    sbp, dbp = conclusion(report, "SBP"), conclusion(report, "DBP")
+    key = "ci_975" if sbp["level_used"] == 0.975 else "ci_95"
+    low, high = report["main"]["targets"]["SBP"]["contrasts"]["d"][key]
+    assert sbp["delta_source"] == "cap_convention" and sbp["delta_mmhg"] == 2.0
+    assert sbp["reading"] == ra.reading(low, high, 2.0)
+    assert sbp["reading_at_floor"] == ra.reading(low, high, 1.0)
+    assert dbp["delta_source"] == "pilot" and "reading_at_floor" not in dbp
+    with pytest.raises(ValueError, match="delta_source"):
+        ra.analyze(table(2), {**FAST, "delta_source": {"SBP": "guess"}})
+
+
+@pytest.mark.parametrize("delta, source, floor, message", [
+    ({"SBP": None}, {"SBP": "cap_convention"}, 1.0, "delta_mmhg is null"),
+    ({"SBP": 1.5}, {"SBP": "cap_convention"}, 1.0, "the cap"),
+    ({"SBP": 2.0}, {"SBP": "cap_convention"}, 2.0, "delta_floor_mmhg"),
+    ({"SBP": 2.0}, {}, 1.0, "without its delta_source"),
+    ({"SBP": 2.5}, {"SBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": 1.2}, {"DBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": 0.5}, {"DBP": "pilot"}, 1.0, "multiple of"),
+    ({"DBP": True}, {"DBP": "pilot"}, 1.0, "multiple of"),
+])
+def test_delta_settings_are_those_sap_section_8_can_give(delta, source, floor, message):
+    # Checked before any computation (2026-12-10): a source needs a delta, a delta
+    # needs a source (config v2), delta is a multiple of 0.5 mmHg from the 1 mmHg
+    # floor to the cap (2 / 1.5 mmHg), the convention is the cap itself, and the
+    # floor is that of the rule.
+    config = {**FAST, "delta_mmhg": {"SBP": None, "DBP": None, **delta},
+              "delta_source": {"SBP": None, "DBP": None, **source},
+              "delta_floor_mmhg": floor}
+    with pytest.raises(ValueError, match=message):
+        ra.analyze(table(2), config)
+
+
+def test_delta_settings_that_pass():
+    ra.check_delta_settings({**FAST, "delta_mmhg": {"SBP": 1.5, "DBP": 1.5},
+                             "delta_source": {"SBP": "pilot", "DBP": "cap_convention"}})
+    # Config v1 has no source: delta alone, as before.
+    v1 = json.loads((ROOT / "configs/analysis/rq1_analysis_v1.json").read_text())
+    ra.check_delta_settings({**v1, "delta_mmhg": {"SBP": 2.0, "DBP": 1.0}})

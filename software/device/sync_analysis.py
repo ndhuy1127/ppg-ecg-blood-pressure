@@ -8,7 +8,10 @@ runs. The edge rule is fixed in section 5 of the plan ("Quy tắc cạnh", decid
 2026-11-21 before any measurement) and repeated in ``EDGE``. v2 (same day, before
 any measurement): a time-axis model per run (line or segmented-60s, plan section
 9), A11 on a time axis refitted to each block, offsets per minute (report only),
-A5 over runs of one model.
+A5 over runs of one model. 2026-11-27: the model may also be the pair decided on
+2026-11-26 (``session_ingest.PAIR_MODEL``: ECG line, PPG segmented-10s with A3 on
+30 s blocks); the version is unchanged because every run report names its model
+and runs of the earlier models give the same results as before.
 
 Inputs come from ``session_ingest.load_recording`` (a verified logger
 recording). Pure functions: no file access, no printing. SYNTHETIC tests only
@@ -44,7 +47,9 @@ BOOT_B, BOOT_SEED, BLOCK_S = 2000, 20261121, 60.0
 LIMITS = {"a2_ecg_ppm": 1000.0, "a2_ppg_fraction": 0.03, "a3_us": 200.0,
           "a4_half_ci_us": 150.0, "a5_range_us": 300.0, "a6_range_us": 400.0,
           "a9_bin_fraction": 0.05, "a11_diff_us": 300.0}
-A6_BLOCK_S, A6_BLOCKS = 1200.0, 6
+# A6 (amended 2026-12-06): three 20-min blocks from 600 s after the first code 3
+# event, i.e. minutes 10-70 of a battery run (was six blocks over 120 min).
+A6_BLOCK_S, A6_BLOCKS, A6_WARMUP_S = 1200.0, 3, 600.0
 A11 = {"boundaries": 13, "block_s": 120.0, "spacing_tolerance_s": 2.0, "guard_s": 10.0}
 
 
@@ -206,8 +211,11 @@ def analyze_run(recording, session_index=0, stabilization_s=STABILIZATION_S,
                 timebase_model="line"):
     """One sync run of one device session; see the module docstring.
     ``timebase_model`` is chosen for the whole validation series (plan section
-    9): "line", or "segmented-60s" for every run once one run fails A3 with the
-    line; never from A4-A6 or A11."""
+    9), never from A4-A6 or A11: from 2026-11-26 the fixed pair
+    ``session_ingest.PAIR_MODEL`` (ECG line, PPG segmented-10s); from
+    2026-12-06 the ECG axis is segmented (``session_ingest.ECG300_PAIR`` or
+    ``ECG60_PAIR``, chosen on a separate cold-start run); "line" and
+    "segmented-60s" stay for reports made before."""
     decode = recording["decode"]
     session = decode["sessions"][session_index]
     sid = session["session_id"]
@@ -370,20 +378,36 @@ def _a2(timebase):
 
 
 def _a3(timebase, model="line"):
+    """A3 per chain on the statistic of its fit model: 10 s blocks, except the
+    PPG chains of the pair model (segmented-10s, 30 s blocks; plan section 9,
+    amended 2026-11-26). The pair also reports the PPG statistics the plan asks
+    for alongside: 10 s blocks, the line and 60 s segments."""
     rows = [r for r in timebase if r["channel"] in (ECG, *PPG_SLOTS)]
-    values = {f"{r['channel']}:chain{r['chain_id']}": r.get("residual_block_max_us")
-              for r in rows}
+
+    def name(r):
+        return f"{r['channel']}:chain{r['chain_id']}"
+
+    values = {name(r): r.get("residual_block_max_us") for r in rows}
     passed = _combine(None if v is None else v <= LIMITS["a3_us"] for v in values.values())
-    out = {"model": model, "block_max_us": values, "passed": passed, "note": None}
-    if model == "segmented-60s":
-        out["line_block_max_us"] = {f"{r['channel']}:chain{r['chain_id']}":
-                                    r.get("line_residual_block_max_us") for r in rows}
-        out["segment_problems"] = {f"{r['channel']}:chain{r['chain_id']}":
-                                   r.get("segment_problem") for r in rows
+    out = {"model": model, "block_max_us": values, "passed": passed, "note": None,
+           "fit_models": {name(r): r.get("model") for r in rows},
+           "block_s": {name(r): si.A3_BLOCK_US_BY_MODEL.get(r.get("model"), si.A3_BLOCK_US)
+                       / 1e6 for r in rows}}
+    if model != "line":
+        out["line_block_max_us"] = {name(r): r.get("line_residual_block_max_us")
+                                    for r in rows if r.get("model") != "line"}
+        out["segment_problems"] = {name(r): r.get("segment_problem") for r in rows
                                    if r.get("segment_problem")}
+    if model in si.PAIR_MODELS:
+        out["ppg_block10_max_us"] = {name(r): r.get("residual_block10_max_us")
+                                     for r in rows if r["channel"] in PPG_SLOTS}
+        out["ppg_segmented60_block_max_us"] = {
+            name(r): r.get("segmented60_residual_block_max_us")
+            for r in rows if r["channel"] in PPG_SLOTS}
     if passed is False and model == "line":
         out["note"] = ("A3 fails with one line: analyse every run of the validation "
-                       "series again with timebase_model segmented-60s (plan section 9)")
+                       f"series with timebase_model {si.PAIR_MODEL} (plan section 9, "
+                       "amended 2026-11-26; segmented-60s before)")
     elif passed is not True:
         out["note"] = "A4-A6 and A11 not evaluable"
     return out
@@ -401,30 +425,50 @@ def _slope(t, y):
     return float(np.polyfit(x, y, 1)[0]), (float(lo), float(hi))
 
 
+def a6_origin(stim_times):
+    """Start of the first A6 block: ``A6_WARMUP_S`` after the first code 3 event
+    of the session (all events, before any stabilization cut)."""
+    return min(stim_times) + A6_WARMUP_S * 1e6
+
+
 def _a6(used, stim_times):
-    """Six fixed 20-min blocks from the first analysed stimulus (plan 9, A6),
-    judged only when the stimulus spans all of them; a shorter run reports the
-    offset slope with its CI (no threshold)."""
+    """A6 (plan 9 and 11.9, amended 2026-12-06): ``A6_BLOCKS`` fixed half-open
+    blocks of ``A6_BLOCK_S`` from ``a6_origin`` (600-1800, 1800-3000,
+    3000-4200 s after the first code 3 event), judged only when the stimulus
+    covers the last block (an event at or after its last second); range of the
+    block means <= 0.4 ms. ``stim_times``: every code 3 event of the session.
+    The warm-up (events before the origin) is reported, not judged: its mean,
+    its difference from block 1, and the events per block. A shorter run
+    reports the offset slope with its CI (no threshold); a run meant for A6
+    without the full coverage is not evaluable (plan)."""
     t = np.array([r["t_event_us"] for r in used], float)
     y = np.array([r["offset_us"] for r in used], float)
     slope, ci = _slope(t, y) if len(used) else (None, None)
     if not stim_times:
         return {"status": "not_evaluable"}
-    start = min(stim_times)
-    span_s = (max(stim_times) - start) / 1e6
-    if span_s < A6_BLOCKS * A6_BLOCK_S - 2.0:
+    first, start = min(stim_times), a6_origin(stim_times)
+    width = A6_BLOCK_S * 1e6
+    span_s = (max(stim_times) - first) / 1e6
+    if max(stim_times) < start + A6_BLOCKS * width - 1e6:
         return {"status": "short_run", "span_s": span_s, "slope_us_per_min": slope,
                 "slope_ci": ci}
-    block = np.floor((t - start) / (A6_BLOCK_S * 1e6)).astype(int)
+    block = np.floor((t - start) / width).astype(int)
     means = [float(y[block == b].mean()) if np.any(block == b) else None
              for b in range(A6_BLOCKS)]
+    counts = [int(np.sum(block == b)) for b in range(A6_BLOCKS)]
+    warm = y[t < start]
+    warm_mean = float(warm.mean()) if len(warm) else None
+    out = {"block_means_us": means, "block_events": counts,
+           "warmup_mean_us": warm_mean, "warmup_events": int(len(warm)),
+           "warmup_minus_block1_us": (warm_mean - means[0]
+                                      if warm_mean is not None and means[0] is not None
+                                      else None),
+           "slope_us_per_min": slope, "slope_ci": ci}
     if any(m is None for m in means):
-        return {"status": "not_evaluable", "reason": "a 20-min block has no event",
-                "block_means_us": means}
+        return {"status": "not_evaluable", "reason": "a 20-min block has no event", **out}
     spread = max(means) - min(means)
-    return {"status": "evaluated", "block_means_us": means, "range_us": spread,
-            "passed": spread <= LIMITS["a6_range_us"], "slope_us_per_min": slope,
-            "slope_ci": ci}
+    return {"status": "evaluated", "range_us": spread,
+            "passed": spread <= LIMITS["a6_range_us"], **out}
 
 
 def _anchor_residuals(packets, timebase):
@@ -465,9 +509,13 @@ def _block_refit(packets, series, values, clip, model):
                 s = series[key]
                 chain = int(s.chain[_nearest(s.t_us, r["t_event_us"])])
                 if (key, chain) not in axes:
-                    inside = [p for p in by_chain.get((key, chain), [])
-                              if lo <= p["t_anchor_us"] < hi]
-                    fit = si.fit_timebase(inside, s.fs_nominal_hz, model)
+                    fit_model = si.chain_model(model, key)
+                    pool = by_chain.get((key, chain), [])
+                    if fit_model == "segmented-10s":
+                        # One PPG axis for the slots, as in session_series.
+                        pool = si.shared_ppg_packets(by_chain, chain) or pool
+                    inside = [p for p in pool if lo <= p["t_anchor_us"] < hi]
+                    fit = si.fit_timebase(inside, s.fs_nominal_hz, fit_model)
                     if fit is None or fit["nominal_rate"] or fit.get("segment_problem"):
                         return None
                     mask = s.chain == chain

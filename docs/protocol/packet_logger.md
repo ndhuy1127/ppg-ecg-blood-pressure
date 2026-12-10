@@ -58,7 +58,7 @@ biến, rồi ghi session manifest có hash. Phiên bản logger: `packet-logger
   manifest v2: nó chỉ dùng hash và `logger_version`, không dùng các khóa đã đổi tên.
   `decode.json` của v3 khác v2 (thêm `ppg_led_lock` ở mỗi phiên), nên so với manifest
   v2 sẽ lệch hash `decode.json` và `logger_version`.
-- **Sửa theo review ngày 2026-11-07 (vẫn là `packet-logger-v3`):** `decode.json`,
+- **Sửa ngày 2026-11-07 (vẫn là `packet-logger-v3`):** `decode.json`,
   `packets.csv`, `samples.csv` trùng từng byte với trước khi sửa. Đã kiểm trên 98
   luồng mô phỏng (cả luồng làm hỏng byte ngẫu nhiên) và một luồng 100 103 packet.
   `tests/test_packet_streaming.py` so 98 luồng đó với hash do code ở `a7e0ea1` sinh ra
@@ -102,7 +102,31 @@ là hết phiên. CLI có hai nguồn:
   qua `SerialSource`. `read` của serial trả `b""` khi hết timeout (0,1 s); ở đây đó
   chỉ là chưa có byte, nên logger đọc tiếp tới khi hết `--duration-s`. Ctrl+C trong
   lúc đọc kết thúc phiên bình thường: raw, decode và manifest vẫn được ghi. Manifest
-  ghi `source = {kind: "serial", name, baudrate, duration_s, stopped_by, pyserial}`.
+  ghi `source = {kind: "serial", name, baudrate, duration_s, stopped_by, stop_file,
+  pyserial}`.
+- `--stop-file <đường dẫn>` (thêm 2026-11-27, [đặc tả ứng dụng buổi đo](session_app_spec_v0.md)
+  mục 3.2, L1): chương trình khác (ứng dụng buổi đo) kết thúc lần ghi bằng cách tạo file này,
+  vì trên Windows không gửi Ctrl+C cho tiến trình con một cách tin cậy được. File được kiểm
+  trước mỗi lần đọc, có byte hay không; thấy file thì kết thúc như hết `--duration-s`, với
+  `stopped_by = "stop_file"`. File phải chưa có lúc bắt đầu; chỉ dùng với `--port`.
+- `--wait-port-s <giây>` (chốt 2026-12-05, cho khởi động nguội ở
+  [phép thử đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 11.9): chạy logger
+  trước, rồi mới cắm bo. Logger nạp sẵn các module, rồi thử mở cổng mỗi 5 ms tới khi mở được hoặc
+  hết số giây này (thì dừng với lỗi). Lý do: lần chạy logger bằng tay 1–2 s sau khi COM4 hiện ra
+  đã mất 10–13 gói ở khoảng 0,7 s thời gian thiết bị. Manifest thêm `source.port_wait = {wait_s,
+  attempts, waited_s, opened_utc, first_byte_after_open_s}`; không dùng cờ này thì `source` như
+  cũ. Chỉ dùng với `--port`. Chưa kiểm trên bo khi cắm nguội.
+- `--compress-tables` (thêm 2026-11-27): `packets.csv`, `samples.csv`, `rx_chunks.csv`,
+  `t_rx_packets.csv` lưu thành `<tên>.gz` (gzip mức 6, header không tên và thời điểm 0, nên cùng
+  nội dung thì cùng byte). `outputs_sha256` của manifest vẫn là SHA-256 của **nội dung chưa nén**;
+  `compressed_outputs` ghi tên nào nằm ở file nào (rỗng khi không nén). `raw.bin`, `decode.json`,
+  manifest và các bản sao đầu vào không nén. Ingest (`session_ingest.verify_recording`,
+  `load_recording`) đọc cả hai dạng và kiểm hash trên nội dung. Trên bản ghi thật 21 phút: 134,6 MB
+  thành 33,7 MB ([quy ước dữ liệu](../data_convention.md) mục 3). Mặc định vẫn không nén; `replay`
+  không nén.
+- Từ 2026-11-27 (L2), `raw.bin` được flush sau mỗi chunk, nên chương trình khác đọc được
+  `raw.bin` trong lúc nó đang lớn (test đọc song song khi logger đang giữ file `xb`). Byte và
+  hash không đổi; `fsync` vẫn chỉ ở cuối. Chưa thử trên laptop đo.
   Cổng được mở với DTR và RTS ở mức không kích hoạt, vì USB Serial/JTAG của
   ESP32-S3 khởi động lại chip với một số chuyển trạng thái DTR/RTS (như esptool
   dùng); chưa kiểm trên bo thật. Cổng USB gốc bỏ qua baud. Ghi xuống cổng có
@@ -176,7 +200,7 @@ tính:
   trong một cửa sổ `device_info_anchor_tolerance_us` (1 000 000 µs, tạm, chốt
   2026-10-26; bản 2026-10-25 là 50 000 µs, quá chặt vì task gửi `0xD1` có ưu tiên thấp
   nhất và có thể chạy trễ) cùng ít nhất một packet khác (nhóm đông nhất); packet lệch
-  pha báo `device_info_anchor_inconsistent` và không tính (sửa 2026-10-25 theo review:
+  pha báo `device_info_anchor_inconsistent` và không tính (sửa 2026-10-25:
   trước đó một `0xD1` mang timestamp sai kéo dài được phiên). **Giới hạn đã biết:**
   hai `0xD1` sai cùng một độ lệch thắng một `0xD1` đúng (nhóm đông hơn), và cả nhóm
   lệch cùng lượng thì không thấy; chỉ xảy ra khi firmware tạo timestamp sai, nên không
@@ -195,7 +219,7 @@ có packet mà không có anchor tin được nào, `from_us`, `to_us`, `packets
 bị bỏ trước khi có `SEQ`). `packets_inside` = 0 và không có bit 1: kênh không gửi gì,
 báo `channel_silent`.
 Ngược lại kênh vẫn sống nhưng không biết lúc nào, có thể vẫn im phần lớn quãng: báo
-`channel_timing_unknown` (sửa 2026-10-25 theo review: trước đó một packet không kiểm
+`channel_timing_unknown` (sửa 2026-10-25: trước đó một packet không kiểm
 anchor nằm trong quãng là đủ để bỏ qua cả quãng, dù quãng dài bao nhiêu). Luồng của
 generator (metadata `simulation` khác null) không kiểm (`channel_holes` = null), vì
 generator cố ý cho các kênh dài khác nhau.
@@ -390,7 +414,7 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
   `0xD3` kết quả 0 nghĩa là sự kiện đã vào hàng đợi của firmware; packet `0xC1` vẫn có
   thể mất (logger báo như mọi sự kiện mất). Sự kiện mã 2 và 4 nằm trong `events` của
   phiên trong `decode.json`.
-- **Hạn tuổi của `mark` (đề xuất 2026-11-07, chờ duyệt):** một `mark` chỉ được gửi, kể cả gửi lại,
+- **Hạn tuổi của `mark` (chốt 2026-12-10):** một `mark` chỉ được gửi, kể cả gửi lại,
   khi chưa quá **1,0 s** kể từ lúc vòng ghi đọc khối hộp thư chứa nó (mọi dòng của
   một lần đọc cùng một mốc, nên dòng lỗi đứng trước không làm `mark` trẻ ra)
   (`MARK_EVENT_MAX_AGE_S` trong `command_desk.py`). Lý do: firmware đóng dấu thời gian
@@ -406,7 +430,7 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
     `0xD3` tới muộn vẫn khớp và ghi `late_ack`.
   - Tuổi được kiểm trên đồng hồ đọc **ngay trước khi ghi cổng**. Vì vậy các dòng nhật
     ký và dòng báo in ngay trước đó (cũng tốn thời gian) không đẩy được `mark` quá hạn
-    (sửa sau review, 2026-11-07).
+    (sửa 2026-11-07).
   - Tuổi tính từ lúc đọc hộp thư, nên chưa gồm khoảng chờ tối đa khoảng 0,1 s từ
     `device_command.py` tới lần đọc hộp thư, và chưa gồm USB và firmware. 1,0 s là
     giới hạn chờ gửi phía PC, không bảo đảm sai số đầu cuối của mốc nhỏ hơn 1 s.
@@ -572,8 +596,8 @@ Với firmware khung (`firmware/README.md`), lấy các giá trị sau:
   Ghi khác phiên bản ứng dụng trong `0xD1` thì logger báo
   `firmware_metadata_mismatch`. `firmware_commit`: commit đã build. `SESSION_ID` có
   trong mọi packet.
-- `electrode_placement`: theo protocol v0.2 mục 5.2 (LA cổ tay trái, RA cổ tay
-  phải, RL cẳng tay trái).
+- `electrode_placement`: theo protocol v0.2 mục 5.2 (LA cẳng tay trái, RA cổ tay
+  phải, RL cẳng tay trái; LA dời từ cổ tay, chốt 2026-12-10).
 - Mỗi kênh trong luồng phải có mục trong `channels`, kể cả `0xC1`; thiếu thì logger
   báo `channel_without_metadata`.
 - `afe_config` của PPG ghi cả ánh xạ khe → LED (schema mục 7, 11).

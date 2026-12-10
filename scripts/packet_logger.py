@@ -151,13 +151,17 @@ def _file_sha256(path):
     return sha256.hexdigest()
 
 
-def _write_decode(packets, decoder, config, metadata, output):
+def _write_decode(packets, decoder, config, metadata, output, compress=False):
     """Analyse and write decode.json, packets.csv, samples.csv line by line into
-    ``output`` (exclusive create); returns ``(result, {name: sha256})``."""
+    ``output`` (exclusive create); returns ``(result, {name: sha256})``. With
+    ``compress`` the two CSV tables go to ``<name>.gz``; the hashes are always
+    those of the uncompressed content (software/data_io/output_files.py)."""
+    from software.data_io.output_files import COMPRESSIBLE, open_new
     from software.data_io.packet_receiver import analyze_stream, write_outputs
 
     result, rows, samples = analyze_stream(packets, decoder, config, metadata)
-    hashes = write_outputs(result, rows, samples, lambda name: (output / name).open("xb"))
+    hashes = write_outputs(result, rows, samples, lambda name: open_new(
+        output / name, compress and name in COMPRESSIBLE))
     return result, hashes
 
 
@@ -171,8 +175,11 @@ class _CsvOut:
     The bytes are header and rows, each line ending in ``\n``. A context
     manager: the file is closed on the way out even if the last write fails."""
 
-    def __init__(self, path, columns):
-        self.handle, self.sha256, self.lines = path.open("xb"), hashlib.sha256(), []
+    def __init__(self, path, columns, compress=False):
+        from software.data_io.output_files import open_new
+
+        self.handle, self.sha256, self.lines = (open_new(path, compress),
+                                                hashlib.sha256(), [])
         try:
             self._put((",".join(columns) + "\n").encode("utf-8"))
         except BaseException:
@@ -274,27 +281,69 @@ def check_location(output, metadata, repo, raw_root=None, subject_id=None,
 
 
 class SerialSource:
-    """A serial port as a byte source that ends after ``duration_s`` or Ctrl+C.
+    """A serial port as a byte source that ends after ``duration_s``, Ctrl+C, or
+    when ``stop_file`` appears.
 
     pyserial's ``read`` returns b"" on timeout; here that only means no bytes
     yet, so reading continues until the deadline. Ctrl+C during a read ends the
-    session normally (raw, decode and manifest are still written).
+    session normally (raw, decode and manifest are still written). ``stop_file``
+    is how another program (the session app) ends a recording, since Ctrl+C cannot
+    be sent reliably to a child process on Windows; it is checked before every
+    read, with or without bytes, and ends the session the same normal way
+    (session app spec section 3.2, L1; added 2026-11-27).
+
+    With ``opener`` instead of ``port`` (``--wait-port-s``, cold boot) the port
+    is opened by the first ``read``, after ``record`` has made its files, so
+    nothing slow sits between the open and the first read; ``opener()`` returns
+    ``(port, port_wait info)``. Then reads ask for one byte until the first,
+    so ``first_byte_after_open_s`` is the time the first byte was seen. The
+    duration counts from the open.
     """
 
-    def __init__(self, port, duration_s, name, clock=time.monotonic):
+    def __init__(self, port, duration_s, name, clock=time.monotonic, stop_file=None,
+                 opener=None):
+        if (port is None) == (opener is None):
+            raise ValueError("give either port or opener")
         if not duration_s > 0:
             raise ValueError("duration_s must be > 0")
+        self.stop_file = None if stop_file is None else Path(stop_file)
+        if self.stop_file is not None and self.stop_file.exists():
+            raise ValueError(f"Stop file {self.stop_file} exists already")
         self.port, self.name, self.clock = port, name, clock
         self.duration_s = duration_s
-        self.deadline = clock() + duration_s
+        self.opener = opener
         self.stopped_by = None
         self.on_idle = None  # called after each read timeout with no bytes
+        # With opener: how the port was waited for and opened (wait_open_serial).
+        self.port_wait = None
+        self.first_byte_after_open_s = None
+        self.opened_at = self.deadline = None
+        if port is not None:
+            self._opened()
+
+    def _opened(self):
+        self.opened_at = self.clock()
+        self.deadline = self.opened_at + self.duration_s
 
     def read(self, n):
+        if self.port is None:
+            if self.stopped_by is not None:
+                return b""
+            self.port, self.port_wait = self.opener()
+            if self.port is None:  # stop file while waiting for the port
+                self.stopped_by = "stop_file"
+                return b""
+            self._opened()
         try:
             while self.clock() < self.deadline:
-                chunk = self.port.read(n)
+                if self.stop_file is not None and self.stop_file.exists():
+                    self.stopped_by = "stop_file"
+                    return b""
+                first = self.opener is not None and self.first_byte_after_open_s is None
+                chunk = self.port.read(1 if first else n)
                 if chunk:
+                    if self.first_byte_after_open_s is None:
+                        self.first_byte_after_open_s = self.clock() - self.opened_at
                     return bytes(chunk)
                 if self.on_idle is not None:
                     self.on_idle()
@@ -312,9 +361,15 @@ class SerialSource:
     def describe(self):
         import serial
 
-        return {"kind": "serial", "name": self.name, "baudrate": self.port.baudrate,
-                "duration_s": self.duration_s, "stopped_by": self.stopped_by,
-                "pyserial": serial.__version__}
+        baudrate = None if self.port is None else self.port.baudrate
+        out = {"kind": "serial", "name": self.name, "baudrate": baudrate,
+               "duration_s": self.duration_s, "stopped_by": self.stopped_by,
+               "stop_file": None if self.stop_file is None else str(self.stop_file),
+               "pyserial": serial.__version__}
+        if self.port_wait is not None:
+            out["port_wait"] = {**self.port_wait,
+                                "first_byte_after_open_s": self.first_byte_after_open_s}
+        return out
 
 
 def open_serial(name, baudrate, timeout_s=0.1, write_timeout_s=0.5):
@@ -338,6 +393,38 @@ def open_serial(name, baudrate, timeout_s=0.1, write_timeout_s=0.5):
     return port
 
 
+def wait_open_serial(name, baudrate, wait_s, clock=time.monotonic, sleep=time.sleep,
+                     poll_s=0.005, opener=None, should_stop=None):
+    """Open ``name`` as soon as it exists: retry ``opener`` (``open_serial``)
+    every ``poll_s`` until it succeeds or ``wait_s`` has passed (then the last
+    error is raised as OSError). For a cold boot (the board plugged in after the
+    logger starts), so that the first bytes are read within milliseconds of the
+    port appearing (decided 2026-12-05: a logger started by hand 1-2 s after
+    the port appeared lost packets at about 0.7 s of device time). Returns
+    ``(port, info)``: wait limit, attempts, seconds waited, UTC of the open.
+    ``should_stop()`` true before the open (the stop file) gives ``(None, info)``
+    with ``"stopped": True``."""
+    opener = open_serial if opener is None else opener
+    start, attempts = clock(), 0
+    while True:
+        if should_stop is not None and should_stop():
+            return None, {"wait_s": wait_s, "attempts": attempts,
+                          "waited_s": clock() - start, "opened_utc": None,
+                          "stopped": True}
+        attempts += 1
+        try:
+            port = opener(name, baudrate)
+        except OSError as exc:
+            if clock() - start >= wait_s:
+                raise OSError(f"{name} did not open within {wait_s:g} s "
+                              f"({attempts} attempts): {exc}") from exc
+            sleep(poll_s)
+            continue
+        return port, {"wait_s": wait_s, "attempts": attempts,
+                      "waited_s": clock() - start,
+                      "opened_utc": datetime.now(timezone.utc).isoformat()}
+
+
 def _lock_reminder(session_id, lock, output):
     return (f"SESSION_ID {session_id}: send the locked LED codes now "
             f"(protocol 6.1): python scripts/device_command.py --recording {output} "
@@ -347,8 +434,13 @@ def _lock_reminder(session_id, lock, output):
 
 def record(source, output, config_path, metadata_path, repo, source_name,
            commands=False, clock=time.monotonic, subject_id=None, session_id=None,
-           raw_root=None, notify=None, dc_every_s=None, dc_window_s=10.0):
+           raw_root=None, notify=None, dc_every_s=None, dc_window_s=10.0,
+           compress=False):
     """Log ``source`` until ``read`` returns b"" (end of session).
+
+    With ``compress`` (added 2026-11-27) packets.csv, samples.csv, rx_chunks.csv
+    and t_rx_packets.csv are stored gzip-compressed as ``<name>.gz``; the manifest
+    lists them in ``compressed_outputs`` and hashes their uncompressed content.
 
     ``source`` is any object with ``read(n) -> bytes``: an open file, or a
     ``SerialSource`` (its ``describe()`` goes into the manifest). With
@@ -415,8 +507,10 @@ def record(source, output, config_path, metadata_path, repo, source_name,
     # Every file of the capture is registered as soon as it is open, so that each
     # is closed (journal after the desk's last lines) whatever fails.
     with ExitStack() as stack:
-        rx = stack.enter_context(_CsvOut(output / "rx_chunks.csv", RX_CHUNKS_COLUMNS))
-        t_rx = stack.enter_context(_CsvOut(output / "t_rx_packets.csv", T_RX_COLUMNS))
+        rx = stack.enter_context(_CsvOut(output / "rx_chunks.csv", RX_CHUNKS_COLUMNS,
+                                         compress))
+        t_rx = stack.enter_context(_CsvOut(output / "t_rx_packets.csv", T_RX_COLUMNS,
+                                           compress))
         desk = None
         if commands:
             from software.data_io.command_desk import CommandDesk
@@ -456,6 +550,10 @@ def record(source, output, config_path, metadata_path, repo, source_name,
                 break
             received = time.monotonic_ns() - origin
             raw.write(chunk)
+            # Each chunk reaches the file at once, so another program can read
+            # raw.bin while it grows (session app spec 3.2, L2; added 2026-11-27).
+            # The bytes and their hash do not change; fsync stays at the end.
+            raw.flush()
             raw_sha256.update(chunk)
             raw_size += len(chunk)
             rx.row((len(starts), decoder.bytes_seen, len(chunk), received))
@@ -488,7 +586,8 @@ def record(source, output, config_path, metadata_path, repo, source_name,
     # Offline replay of the stored raw must equal the live chunked decode.
     if offline_digest != live_digest:
         raise ValueError("Offline decode of raw.bin differs from the live decode")
-    result, decode_hashes = _write_decode(packets, offline, config, metadata, output)
+    result, decode_hashes = _write_decode(packets, offline, config, metadata, output,
+                                          compress)
     del packets
 
     # A session that mixes versions appears once per version in the result. The
@@ -542,6 +641,11 @@ def record(source, output, config_path, metadata_path, repo, source_name,
                      if commands else None),
         "inputs_sha256": input_hashes, "outputs_sha256": outputs_sha256,
         "provenance": _provenance(repo),
+        # Name -> file holding it, for outputs stored gzip-compressed (their hash
+        # in outputs_sha256 is that of the uncompressed content).
+        "compressed_outputs": ({name: name + ".gz" for name in (
+            "packets.csv", "samples.csv", "rx_chunks.csv", "t_rx_packets.csv")}
+            if compress else {}),
         "limitations": result["limitations"],
     }
     # The manifest is written last: without it the session is incomplete.
@@ -643,6 +747,9 @@ def main():
                                  help="Recording length for --port (Ctrl+C stops early)")
             command.add_argument("--baud", type=int, default=115200,
                                  help="Baud rate for --port (ignored by native USB)")
+            command.add_argument("--compress-tables", action="store_true",
+                                 help="Store packets/samples/rx CSV tables as .gz "
+                                      "(hashes stay those of the content)")
             command.add_argument("--commands", action="store_true",
                                  help="With --port: send commands written to the "
                                       "recording's command_inbox.jsonl "
@@ -656,6 +763,13 @@ def main():
             command.add_argument("--dc-every-s", type=float,
                                  help="Show the PPG DC level (%% of ADC full scale, "
                                       "protocol 6.1) every this many seconds")
+            command.add_argument("--stop-file", type=Path,
+                                 help="End the recording when this file appears "
+                                      "(another program stops it; must not exist yet)")
+            command.add_argument("--wait-port-s", type=float,
+                                 help="With --port: wait up to this long for the port "
+                                      "to appear and open it at once (cold boot: start "
+                                      "the logger, then plug the board in)")
             command.add_argument("--dc-window-s", type=float, default=10.0,
                                  help="Seconds of samples in each DC mean (default "
                                       "10, protocol 6.1)")
@@ -676,6 +790,11 @@ def main():
         parser.error("--port and --duration-s go together")
     if args.command == "record" and args.commands and args.port is None:
         parser.error("--commands needs --port")
+    if args.command == "record" and args.stop_file is not None and args.port is None:
+        parser.error("--stop-file needs --port")
+    wait_port_s = getattr(args, "wait_port_s", None)
+    if wait_port_s is not None and (args.port is None or not wait_port_s > 0):
+        parser.error("--wait-port-s needs --port and must be > 0")
     if args.command == "record" and (
         (args.dc_every_s is not None and not args.dc_every_s > 0)
         or not args.dc_window_s > 0
@@ -687,7 +806,8 @@ def main():
     ids = ({"subject_id": subject, "session_id": args.session_id}
            if args.command == "record" else {})
     live = ({"notify": None, "dc_every_s": args.dc_every_s,
-             "dc_window_s": args.dc_window_s} if args.command == "record" else {})
+             "dc_window_s": args.dc_window_s, "compress": args.compress_tables}
+            if args.command == "record" else {})
     if args.output is None:
         args.output = default_output(repo, args.command, stamp, **ids)
 
@@ -699,14 +819,29 @@ def main():
 
     try:
         if args.command == "record" and args.port is not None:
-            port = open_serial(args.port, args.baud)
+            if wait_port_s is not None:
+                # record() makes its files first; the first read() then waits
+                # for the board and opens the port (SerialSource opener).
+                def opener():
+                    notify(f"Waiting up to {wait_port_s:g} s for {args.port}: plug "
+                           "the board in now")
+                    stop = args.stop_file
+                    return wait_open_serial(
+                        args.port, args.baud, wait_port_s,
+                        should_stop=None if stop is None else stop.exists)
+                source = SerialSource(None, args.duration_s, args.port,
+                                      stop_file=args.stop_file, opener=opener)
+            else:
+                source = SerialSource(open_serial(args.port, args.baud),
+                                      args.duration_s, args.port,
+                                      stop_file=args.stop_file)
             try:
-                source = SerialSource(port, args.duration_s, args.port)
                 summary = record(source, args.output, args.config, args.metadata,
                                  repo, args.port, commands=args.commands,
                                  **live, **ids)
             finally:
-                port.close()
+                if source.port is not None:
+                    source.port.close()
         elif args.command == "record":
             with args.source_file.open("rb") as source:
                 summary = record(source, args.output, args.config, args.metadata,

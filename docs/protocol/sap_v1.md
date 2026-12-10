@@ -1,6 +1,6 @@
 # Kế hoạch phân tích thống kê (SAP) v1 cho RQ1
 
-> **Trạng thái: đề xuất ngày 2026-11-07; mọi mục chốt ngày 2026-11-12 (báo thầy); chưa khóa.**
+> **Trạng thái: đề xuất ngày 2026-11-07; mọi mục chốt ngày 2026-11-12; chưa khóa.**
 > Các giá trị ghi "chốt sau pilot" và ngưỡng SQI (khóa trên bản ghi G2) vẫn để trống theo quy
 > tắc ở đây.
 >
@@ -15,29 +15,43 @@
 >   pilot hay dữ liệu chính, để chốt bất kỳ mục nào.
 > - **Dữ liệu:** SAP này không phụ thuộc dữ liệu người nào. Mô phỏng ở mục 9 chỉ dùng giả định.
 > - **RQ2b và RQ3:** dùng lại các quy tắc ở đây; RQ3 là thăm dò.
-> - **Sửa 2026-11-10 (chốt 2026-11-12), sau rà soát tài liệu và thảo luận:**
+> - **Sửa 2026-11-10 (chốt 2026-11-12), sau thảo luận:**
 >   mục 5 đổi kiểu khoảng tin cậy chính, vì kiểu percentile thiếu phủ ở 15–35 người; mục 6 và 7
 >   thêm giới hạn của cách đọc; mục 9 chạy lại mô phỏng với config v2 (cùng giả định, thêm so
 >   sánh các kiểu CI và bảng xác suất của từng cách đọc theo δ); mục 13 cập nhật.
 > - **Sửa 2026-11-11 (chốt 2026-11-12):** mục 9 thêm hai mô phỏng còn thiếu (SBP và DBP chung
 >   một nghiên cứu với Holm; Ridge huấn luyện thật trong LOSO), mục 4 thêm thang trọng số, mục 5
 >   và 6 ghi kết quả, mục 13 cập nhật.
-> - **Sửa 2026-11-15 (đề xuất, chờ duyệt), sau rà soát toàn dự án và thảo luận:**
+> - **Sửa 2026-11-15 (chốt 2026-12-10), sau thảo luận:**
 >   lần cuff có cờ `ppg:led_not_locked` ra khỏi hiệu chuẩn, tập phân tích chính và tập học,
 >   rồi vào lại endpoint 6 (mục 2, 3, 4); mục 4 ghi rõ tập học bỏ phiên `led_readjusted` và thêm
 >   bộ lọc vào các lựa chọn khóa trên pilot; mục 11 chọn phương pháp LoA cho đo lặp; mục 13 cập nhật.
-> - **Sửa 2026-11-12 (chốt, báo thầy), sau khi thảo luận:** thêm hai baseline
+> - **Sửa 2026-11-12 (chốt), sau khi thảo luận:** thêm hai baseline
 >   không dùng tín hiệu (trung bình theo pha, độ lệch hằng số) và endpoint phụ bắt buộc dᴾ (mục
 >   3, 4, 7, 11); thêm hai endpoint phụ (biến chỉ pha, trung vị theo pha; mục 3); mục 9 thêm kết
 >   quả 9 và 10; mục 13 cập nhật.
-> - **Sửa 2026-11-19 (chốt, báo thầy), sau mô phỏng v3 và phản biện độc lập:** mục 9 thêm kết
+> - **Sửa 2026-11-19 (chốt), sau mô phỏng v3:** mục 9 thêm kết
 >   quả 11 (nhiễu cuff 3–7 mmHg, M6, đo lặp cuff); mục 8 thêm trần δ; mục 13 thêm điểm 11–14
 >   (trần δ, điều kiện để M6 vào endpoint chính, đo lặp cuff, máy cuff).
-> - **Sửa 2026-11-21 (theo quyết định chốt 2026-11-19, báo thầy):** mỗi người đúng 2 phiên, phiên
+> - **Sửa 2026-11-21 (theo quyết định chốt 2026-11-19):** mỗi người đúng 2 phiên, phiên
 >   2 cách phiên 1 từ 7 ngày tới 4 tuần ([protocol](protocol_outline_v0.2.md) mục 3). Mục 1, 2
 >   đổi "phiên 2–3"/"ít nhất một phiên sau" thành phiên 2; mục 9 bỏ việc chọn phân bổ phiên sau
 >   pilot (quy tắc chỉ còn chọn số người); mục 13 điểm 6 sửa theo. "Phiên ≥ 2" ở các mục khác
 >   giữ nguyên chữ, nay nghĩa là phiên 2.
+> - **Sửa 2026-11-27 (chốt):** code phân tích từng nhận "phiên 1
+>   đạt và có một phiên ≥ 2 bất kỳ đạt", nay đòi đúng phiên 2 đạt. Mục 2 thêm: một nhãn cho mỗi vị
+>   trí trong lịch đo và quy tắc đo lại; xét duyệt mã phiên và khoảng 7–28 ngày trước khi xem kết
+>   quả. Mục 3 thêm endpoint phụ 12–14. Mục 13 thêm điểm 15–17. Code cài cùng ngày (mục 13,
+>   "Còn lại").
+> - **Sửa 2026-12-03 (chốt):** mục 13 thêm điểm 18 (C2: không thêm lần bơm cuff, σ_rep từ
+>   cặp M0) và điểm 19 (M6: phương án (b), kèm rủi ro P(kết luận chính) thấp khi không có M6), cùng
+>   một việc còn lại trước pilot.
+> - **Sửa 2026-12-10 (chốt):** mục 3 ghi endpoint 8 là mô tả, chưa có trong code, và
+>   thêm endpoint 15 (miền thời gian đã kiểm của đồng bộ ECG–PPG); mục 4 đưa biên độ PPG vào mô
+>   hình dạng log (config `rq1-analysis-v2`); mục 5 ghi cách xử lý lượt rút bootstrap-t suy biến;
+>   mục 7 tách thành bảy nhóm đọc theo δ; mục 8 thêm cách làm khi pilot không ước lượng được δ;
+>   mục 9 ghi rõ các tỷ lệ "tương đương" của lần chạy cũ là tỷ lệ CI nằm trong ±δ; mục 11 tách ME
+>   theo người khỏi ME và SD gộp cuff; mục 13 cập nhật.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -54,7 +68,27 @@
 ## 2. Dữ liệu và tập phân tích
 
 - **Lần cuff hợp lệ:** có SBP và DBP từ máy cuff, không bị dừng vì lỗi máy (protocol 6.4, mục
-  "Số lần bơm"). Lần đo lại thay cho lần hỏng, không thêm nhãn.
+  "Số lần bơm").
+- **Một nhãn cho mỗi vị trí trong lịch đo (chốt 2026-11-27).** Mỗi buổi có các vị trí cuff định
+  trước (M0 ×2, M1, M2). Lần bơm đầu ở một vị trí là lượt gốc; lượt đo lại mang
+  `repeat_of_event_id` và `repeat_reason` (`cuff-log-v2`,
+  [quy ước dữ liệu](../data_convention.md) mục 4.4).
+  - *Khi nào được đo lại:* chỉ ở **M0**, và chỉ khi lượt trước là `no_result`, hoặc người vận hành
+    **thấy** người tham gia cử động trong 60 s trước cuff và ghi lại (sự kiện mã 4 loại cử động,
+    có giờ) **trước khi bấm `t0`**, tức lúc chưa biết số đo. Quan sát ghi sau `t0` chỉ là sai lệch,
+    không cho đo lại. Không đo lại vì số huyết áp, vì tín hiệu, SQI, thiếu PAT hay kết quả mô hình.
+  - *Không đo lại ở M1, M2:* lượt đo lại phải chờ ≥ 2 phút, nên rơi vào thời điểm khác của nghiệm
+    pháp (sau phút 15 của thở chậm, sau 90 s tính nhẩm). Vị trí M1 hay M2 không có số thì để trống
+    nhãn.
+  - *Nhãn được chọn:* lượt `valid` **đầu tiên** theo thời gian của vị trí, kể cả lượt gốc có đánh
+    dấu cử động. Lượt gốc `no_result` thì lấy lượt đo lại hợp lệ đầu tiên, với cửa sổ tín hiệu của
+    chính lượt đo lại. Không có lượt hợp lệ thì vị trí đó thiếu nhãn. Chọn nhãn **trước** khi xét
+    tín hiệu: thiếu PAT hay SQI kém không làm đổi lượt được chọn. Mọi phần sau (BP₀, đặc trưng nền,
+    ngưỡng ≥ 2 lần cuff của phiên đạt, tập học, tập đánh giá) chỉ dùng nhãn được chọn. Lượt không
+    được chọn vẫn giữ trong raw và trong bảng đặc trưng.
+  - *An toàn:* mọi số đo, kể cả lượt đo lại và lượt sàng lọc, đều được xét theo ngưỡng an toàn
+    ngay khi có; một số đo sau không gỡ được lệnh dừng hay lệnh bỏ nghiệm pháp.
+  - Phân tích độ nhạy: endpoint phụ 12, 13 (mục 3).
 - **Người đạt chuẩn** (định nghĩa của [kịch bản bài báo](../paper_scenarios_v0.1.md), chép lại
   để khóa):
   - đã qua sàng lọc;
@@ -63,10 +97,30 @@
     được PAT và đặc trưng PPG ([SQI v1](sqi_specification_v1.md) mục 4);
   - phiên 2 có cờ `led_readjusted` không được tính là phiên đạt;
   - người làm pilot không được tính.
-- **Tập phân tích chính:** mọi lần cuff hợp lệ ở phiên ≥ 2 (M0, M1, M2) của người đạt chuẩn,
+- **Tập phân tích chính:** mọi nhãn được chọn ở phiên ≥ 2 (M0, M1, M2) của người đạt chuẩn,
   tính được cả PAT lẫn đặc trưng PPG. Không lọc theo SQI. Phiên `led_readjusted` không thuộc tập
   này.
-- **Lần cuff không chạy với mã LED đã khóa (sửa 2026-11-15, đề xuất, chờ duyệt):** cờ
+- **Xét duyệt mã phiên và khoảng cách phiên (chốt 2026-11-27).** Protocol mục 3: mỗi người đúng
+  2 phiên, phiên 2 cách phiên 1 từ 7 tới 28 ngày.
+  - *Ai, khi nào:* hai người cùng xét, gồm người quản lý dữ liệu và một thành viên không vận hành
+    buổi đó, dựa trên lịch hẹn, phiếu ghi buổi đo và manifest của bản ghi, **trước khi xem** huyết
+    áp, PAT, SQI hay kết quả mô hình. Kết quả ghi vào một bảng xét duyệt có version (mã người, bản
+    ghi, mã phiên gốc và sau xét, ngày và khoảng cách, bằng chứng, quyết định, lý do, hai người xét,
+    ngày xét), khóa trước khi chạy phân tích. Raw và metadata không bao giờ bị sửa.
+  - *Một buổi:* lịch hẹn bị hủy trước khi bắt đầu thủ tục thì không tính là buổi. Đã bắt đầu thì
+    tính, kể cả buổi bị dừng. Nhiều bản ghi của một buổi (MCU khởi động lại) giữ cùng một mã phiên.
+  - *Gõ nhầm mã phiên:* chỉ ánh xạ lại khi bằng chứng cùng lúc chỉ ra đúng một buổi; kiểm lại thứ
+    tự thời gian và trùng `event_id` sau khi ánh xạ. Không chắc thì cách ly bản ghi và báo cáo.
+  - *Buổi thứ ba thật* (ví dụ phiên 2 bị dừng rồi hẹn lại): tính vào an toàn và số lần bơm, loại
+    khỏi mọi mô hình và endpoint của RQ1. Phiên 2 gốc, kể cả khi dở dang, xét theo quy tắc thường;
+    trượt thì người đó không đạt chuẩn. Một buổi sau không thay được phiên 2.
+  - *Phiên 2 ngoài 7–28 ngày* (hiệu số ngày lịch tại nơi đo giữa hai ngày bắt đầu buổi, tính cả
+    ngày 7 và 28): giữ mã S002, gắn cờ sai lệch, người đó ra khỏi tập phân tích chính; endpoint phụ
+    14 đưa họ vào lại.
+  - Code phân tích nhận **bảng đã xét duyệt** và vẫn dừng khi gặp mã khác S001, S002.
+  - Báo: số lần sửa mã, ca chưa giải quyết, buổi thứ ba, buổi bị dừng, sai lệch khoảng cách, và số
+    người mất khỏi phân tích chính vì từng lý do.
+- **Lần cuff không chạy với mã LED đã khóa (sửa 2026-11-15, chốt 2026-12-10):** cờ
   `ppg:led_not_locked` ([SQI v1](sqi_specification_v1.md) mục 3.3) bật khi trạng thái MAX30101
   trong cửa sổ không mang mã LED đã khóa, khi bản ghi của người tham gia không có mã khóa, hay
   khi không xác minh được trạng thái đó. Protocol 6.1 chỉ cho đo sau khi mã khóa có hiệu lực,
@@ -112,7 +166,9 @@
   6. có cả các phiên `led_readjusted` và các lần cuff có cờ `ppg:led_not_locked` (thêm
      2026-11-15), chạy lại cả hiệu chuẩn và tư cách đạt chuẩn;
   7. bỏ các lần cuff mang cờ dừng an toàn (protocol 10);
-  8. RQ2b: cùng phiên so với khác phiên (RQ mục 5.B);
+  8. RQ2b: cùng phiên so với khác phiên (RQ mục 5.B); chỉ mô tả (RQ cập nhật 2026-12-01). Ghi
+     2026-12-10: code `rq1-analysis` chưa tính endpoint này (báo `not_computed`), vì cần dự đoán
+     vòng ngoài cho cuff nghiệm pháp phiên 1; cài trước lần chạy bài 2 (mục 13, "Còn lại");
   9. Pearson r giữa ΔBP tham chiếu và dự đoán; tỷ lệ |sai số| ≤ 5 và ≤ 10 mmHg (chỉ mô tả).
   10. **PAT khi mô hình đã biết pha** (chốt 2026-11-12): pha + PPG so với
       pha + PPG + PAT. Hai mô hình thêm cùng ba biến chỉ pha (mục 4), cùng cách chia SD, cùng
@@ -121,6 +177,37 @@
       nên không thay phép so chính. Độ nhạy thấp (mục 9, kết quả 10), nên chỉ dùng để mô tả.
   11. Baseline theo pha dùng trung vị thay trung bình (mục 4; chốt 2026-11-12): MAE tối ưu ở trung vị, nên vượt
       trung bình theo pha có thể chỉ nhờ phân bố ΔBP lệch.
+  12. **Chỉ lượt gốc** (chốt 2026-11-27): bỏ mọi lượt đo lại; vị trí có lượt gốc `no_result` thì
+      thiếu nhãn.
+  13. **Thay lượt cử động** (chốt 2026-11-27): ở vị trí M0 có lượt gốc `valid` mang đánh dấu cử
+      động (trước `t0`) và có lượt đo lại hợp lệ, dùng lượt đo lại đầu tiên cùng cửa sổ của nó; các
+      vị trí khác giữ như phân tích chính.
+  14. **Có người phiên 2 ngoài 7–28 ngày** (chốt 2026-11-27): đưa phiên 2 gốc của họ vào, mọi quy
+      tắc khác giữ nguyên; báo số người sớm, muộn và khoảng cách thật. Buổi thứ ba vẫn bị loại.
+  15. **Miền thời gian đã kiểm của đồng bộ ECG–PPG** (chốt 2026-12-10). Phép đo A6
+      chỉ kiểm độ trôi offset ECG–PPG từ phút 10 tới phút 70 tính từ sự kiện mã 3 đầu tiên, trên
+      một lượt khoảng 72 phút chạy pin, và chấm trung bình của ba khối 20 phút, không chứng nhận
+      từng lần cuff ([kế hoạch đo đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md),
+      A6; lượt đạt 2026-12-08 ở [báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md)).
+      Buổi đo có thể dài tới 120 phút và luôn bắt đầu bằng cắm USB.
+      - Cờ xét trên **toàn bộ** cửa sổ đặc trưng danh định [t0 − L, t0) (các mẫu cho mốc và đặc
+        trưng), cả cửa sổ M0 phiên 1 (đặc trưng nền) lẫn cửa sổ chấm, kể cả phần trước phút 10:
+        cửa sổ có phần nằm ngoài miền đã kiểm thì mang cờ. Đệm lọc 5 s của `device-features-v5`
+        không tính, vì chỉ làm ổn định bộ lọc của từng kênh và không cho mốc nào, còn độ lệch thời
+        gian giữa hai kênh chỉ ảnh hưởng tới việc ghép R với chân sóng. Ví dụ: cửa sổ
+        [602,04; 632,04) s không mang cờ dù đệm bắt đầu ở 597,04 s; cửa sổ [602,00; 632,00) s mang
+        cờ (thêm 2026-12-10).
+      - Quy đổi thời gian (khóa cùng SAP): gốc là lúc đồng hồ MCU của lần khởi động đó bắt đầu.
+        Ở lượt đạt, sự kiện mã 3 đầu tiên đến 2,04 s sau gốc đó (2,29 s sau lúc cắm USB trên
+        logic analyzer; lượt trước cho cùng 2,29 s), nên miền đã kiểm là [602,04; 4 202,04) s
+        trên đồng hồ MCU. MCU khởi động lại giữa buổi thì gốc là lần khởi động mới.
+      - Endpoint chạy lại phép so chính chỉ trên người không có cửa sổ hiệu chuẩn nào mang cờ (bỏ
+        cả người, vì tính lại đặc trưng nền từ một phần các lần M0 làm nền lệch mốc với BP₀). Với
+        người còn lại, cách tính như endpoint 5 và 7 (dưới đây): mọi lần cuff mang cờ, kể cả
+        M1, M2 phiên 1, bỏ khỏi tập học và tập đánh giá, học lại theo mục 4; không xét lại ngưỡng
+        ≥ 2 lần cuff mỗi phiên; người không còn lần cuff đánh giá thì không có d_s (thêm
+        2026-12-10). Báo số người bị bỏ, số người không còn lần cuff đánh giá và số lần cuff mất,
+        riêng ΔSBP và ΔDBP.
 - **Cách tính endpoint 5 và 7 (đề xuất và duyệt 2026-11-14).** BP₀, đặc trưng nền và tư cách
   đạt chuẩn giữ nguyên như phân tích chính. Bộ lọc của endpoint (cờ SQI thuộc tập loại; cờ dừng
   an toàn) chỉ bỏ lần cuff khỏi tập học và tập đánh giá, rồi học lại theo mục 4; không xét lại
@@ -130,7 +217,9 @@
   nhắc và không chọn: lọc cả lần cuff hiệu chuẩn (đổi BP₀ nên đổi nhãn ΔBP của mọi lần cuff,
   trộn hai hiệu ứng và có thể loại người); giữ BP₀ nhưng tính lại đặc trưng nền từ lần cuff qua
   lọc (BP₀ và đặc trưng nền lệch mốc với nhau). Endpoint 6 vẫn chạy lại toàn bộ vì nó đổi chính
-  tập phân tích.
+  tập phân tích. Endpoint 12, 13, 14 cũng chạy lại toàn bộ (hiệu chuẩn, tư cách đạt chuẩn, học,
+  đánh giá), vì chúng đổi nhãn hay tập người; báo số người và số vị trí thay đổi so với phân tích
+  chính, riêng ΔSBP và ΔDBP, kèm số lượt đo lại theo lý do và số vị trí thiếu nhãn theo pha.
 
 ## 4. Hiệu chuẩn và đặc trưng
 
@@ -143,10 +232,24 @@
   cùng các lần cuff cho BP₀; mỗi đặc trưng dùng các cửa sổ có đặc trưng đó, và số cửa sổ được
   báo theo người.
 - **Bộ đặc trưng** (RQ mục 4.B), khóa trên pilot, mỗi mô hình một tập cố định:
-  - PPG-only: thời gian lên, độ rộng tại 50 % biên độ, biên độ xung, HR từ PPG;
+  - PPG-only: thời gian lên, độ rộng tại 50 % biên độ, log biên độ xung (dưới đây), HR từ PPG;
   - PPG + PAT: thêm ΔPAT;
   - PAT-only: Δ(1/PAT²);
   - ablation: thêm HR và HRV từ ECG.
+
+  **Biên độ dạng log (chốt 2026-12-10; config `rq1-analysis-v2`):**
+  - đặc trưng của một cửa sổ là ln A (`ppg_log_amplitude`, A là `ppg_amplitude`), thiếu khi
+    A ≤ 0; nền và Δ theo quy tắc chung ở trên, nên Δ = ln A − trung vị của ln A trên các cửa sổ
+    M0 phiên 1 có A > 0;
+  - với hai cửa sổ M0, nền là ln của trung bình nhân hai biên độ, khác ln của trung vị biên độ
+    thô (trung bình cộng); chọn cách này để mọi đặc trưng dùng một quy tắc nền;
+  - lý do: biên độ có thang riêng từng người (mã LED khóa riêng, vị trí, da); chia SD trên tập
+    học không khử hệ số nhân đó, còn hiệu log thì khử. Bài 1 dùng cùng dạng log tỉ số
+    ([SAP bài 1](sap_paper1_v0.md) mục 5);
+  - log chỉ khử hệ số nhân không đổi trong người; đổi lực tiếp xúc hay vị trí đeo giữa mốc và lần
+    chấm vẫn vào kết quả, nêu là giới hạn (RQ mục 4.F);
+  - áp cho mọi mô hình có biên độ: PPG-only, PPG + PAT, ablation và hai mô hình có biến chỉ pha.
+    Config `rq1-analysis-v1` (biên độ thô) giữ để đối chiếu.
 
   Cửa sổ, bộ lọc (thêm 2026-11-15; giá trị dùng cho pilot ở
   [pipeline thiết bị](device_session_pipeline.md) mục 3.4), phương pháp mốc R và chân sóng, quy
@@ -202,7 +305,19 @@
   - 10 000 lượt, seed cố định ghi trong commit khóa.
 - **Khoảng tin cậy chính (đổi ngày 2026-11-10, chốt 2026-11-12; bản 2026-11-07 dùng
   percentile):** khoảng bao của hai khoảng sau, tức lấy cận rộng hơn ở mỗi phía:
-  - bootstrap-t theo người: mỗi lượt rút chia cho sai số chuẩn của chính lượt đó;
+  - bootstrap-t theo người: mỗi lượt rút chia cho sai số chuẩn của chính lượt đó. Lượt rút mà
+    mọi người được rút có cùng một giá trị (sai số chuẩn bằng 0, nhận ra từ chính các giá trị chứ
+    không từ phương sai tính ra) cho t* = 0 khi trung bình của lượt bằng trung bình gốc trong mức
+    làm tròn; ngược lại t* mang dấu của hiệu đó, với độ lớn bằng |t*| lớn nhất của các lượt khác
+    (sửa 2026-12-10, `mean_intervals.constant_draws`; trước đó t* = 0). Với 15–35 người và d_s
+    liên tục, lượt như vậy gần như không xảy ra. Có lượt như vậy nằm xa trung bình gốc mà không có
+    t* khác 0 để thay (mọi lượt khác có t* = 0, như khi chỉ có hai người) thì CI bootstrap-t, và cả
+    khoảng bao, không xác định (NaN): không tuyên bố, cách đọc theo δ là "chưa kết luận" (thêm
+    2026-12-10). Mẫu có mọi d_s bằng nhau không thuộc trường hợp này: mọi lượt trùng trung bình,
+    sai số chuẩn bằng 0 và CI là [trung bình; trung bình]. Trung bình và phương sai của từng lượt
+    tính trên độ lệch so với trung bình gốc; phương sai của một lượt gần như chỉ có một giá trị tính
+    lại trên các giá trị của lượt trừ một giá trị của nó, để không mang sai số làm tròn của giá trị
+    (`mean_intervals.draw_variances`, sửa 2026-12-10);
   - Student t trên d_s: trung bình ± t(n − 1) × SD / √n.
 
   Khoảng bao nằm dưới 0 chỉ khi **cả hai** khoảng cùng nằm dưới 0.
@@ -267,13 +382,23 @@ Ghi chú thêm ngày 2026-11-10:
 
 ## 7. Đọc kết quả theo δ
 
-Dùng CI của trung bình d_s ở mức thật của mục 6, ký hiệu [L; U]. Đọc đúng như RQ mục 4.E:
+Dùng CI của trung bình d_s ở mức thật của mục 6, ký hiệu [L; U]. Đọc đúng như RQ mục 4.E (bảy
+nhóm, sửa 2026-12-10):
 
-- U < −δ: thêm PAT giảm sai số ít nhất δ;
-- U < 0 và L < −δ ≤ U: có lợi, chưa chắc đạt δ;
-- −δ ≤ L và U ≤ δ: tương đương trong phạm vi δ. Đây là kết quả âm tính có thông tin;
-- L > 0 và U > δ: sai số tăng;
-- còn lại: chưa kết luận, không viết "PAT không giúp".
+1. U < −δ: thêm PAT giảm sai số ít nhất δ;
+2. L < −δ ≤ U < 0: có lợi, chưa chắc đạt δ;
+3. −δ ≤ L và U < 0: có lợi, không quá δ;
+4. −δ ≤ L ≤ 0 ≤ U ≤ δ: tương đương trong phạm vi δ; chỉ nhóm này là kết quả âm tính có thông tin;
+5. L > 0 và U ≤ δ: sai số tăng, không quá δ;
+6. L > 0 và U > δ: sai số tăng;
+7. còn lại: chưa kết luận, không viết "PAT không giúp".
+
+Nhóm 3, 4, 5 hợp lại là "CI nằm trong ±δ" (`within_delta` trong báo cáo), đúng nghĩa của nhóm
+"tương đương" trước 2026-12-10; báo kèm dấu của CI và việc CI có chứa 0. Bản trước gọi cả CI nằm
+hẳn dưới hay hẳn trên 0 là "âm tính có thông tin"; tách ra để một lợi ích hay một thiệt hại đã
+thấy không bị đọc thành "tương đương". Cách đọc theo δ là mô tả trên chính CI của kết luận chính,
+không có kiểm định riêng cho từng nhóm. Code: `software/evaluation/rq1_sensitivity.reading`, dùng
+chung cho mô phỏng và cho `rq1_analysis`.
 
 Ghi chú 2026-11-10: cách đọc thứ hai nghĩa là có lợi nhưng CI chưa loại được khả năng lợi ích
 nhỏ hơn δ; nó không khẳng định lợi ích nhỏ hơn δ. Với dải ΔBP dự kiến, cách đọc thứ nhất gần như
@@ -299,14 +424,30 @@ mục 4.E: "thêm PAT làm giảm sai số so với PPG-only và vượt zero-ch
     pilot có hai lần M0 hợp lệ. Đây là SD lặp lại của một lần đo cuff.
   - δ_X = min(trần_X; max(1 mmHg; 0,5 × σ_rep,X)), làm tròn lên bước 0,5 mmHg, với trần_SBP =
     2 mmHg và trần_DBP = 1,5 mmHg (trần thêm 2026-11-19 sau mục 9, kết quả 11.6: nhiễu cuff lớn
-    làm δ không trần tăng tới 3,5 mmHg và biến một lợi ích thật thành "tương đương"). Khi trần
-    có hiệu lực, báo cả δ không trần trong bài.
+    làm δ không trần tăng tới 3,5 mmHg và biến một lợi ích thật thành "tương đương" theo cách đọc
+    trước 2026-12-10, nay là CI nằm trong ±δ, mục 7). Khi trần có hiệu lực, báo cả δ không trần
+    trong bài.
+- **Khi pilot không ước lượng được σ_rep (chốt 2026-12-10; mục 13 điểm 18):** với
+  đầu ra có ít hơn hai cặp M0 đủ, ghi "δ theo pilot không ước lượng được". δ của đầu ra đó lấy
+  bằng trần (2 / 1,5 mmHg) như một **quy ước**, không có căn cứ từ độ lặp lại của cuff. Trần là δ
+  lớn nhất quy tắc cho phép, nên làm nhóm "CI nằm trong ±δ" dễ đạt nhất; vì vậy báo thêm cách đọc
+  ở sàn 1 mmHg. Vài cặp cũng chỉ cho SD với rất ít bậc tự do (hai cặp: một bậc), nên mọi trường
+  hợp đều báo số cặp đủ, số cặp thiếu và số người theo đầu ra. Trong config `rq1-analysis-v2`:
+  `delta_source` của đầu ra đó là `cap_convention`, và báo cáo có thêm `reading_at_floor` ở
+  `delta_floor_mmhg` = 1 (code 2026-12-10).
 - **Lý do:** cải thiện MAE nhỏ hơn một nửa sai số lặp lại của chính tham chiếu thì khó tách khỏi
   nhiễu tham chiếu trong ứng dụng; sàn 1 mmHg tránh δ quá nhỏ khi pilot ít phiên.
 - **Trước pilot**, mô phỏng dùng các kịch bản δ_SBP ∈ {1; 2; 3} và δ_DBP ∈ {1; 1,5; 2} mmHg.
 - δ không đổi sau khi chốt, kể cả sau khi thấy dữ liệu chính.
 
 ## 9. Mô phỏng độ nhạy (2026-11-07, chạy lại 2026-11-10, v3 2026-11-19; chỉ giả định)
+
+> **Ghi 2026-12-10:** mọi số trong mục này là của các lần chạy ghi ở tiêu đề, với code lúc đó.
+> Tỷ lệ "tương đương" của các lần chạy đó là tỷ lệ CI nằm trong ±δ, tức nhóm 3–5 của mục 7 hiện
+> nay: số giữ nguyên, chỉ đổi tên. Các lần chạy đó không tách theo dấu, nên không suy ra được tỷ
+> lệ của từng nhóm 3, 4, 5. P(kết luận chính) (ví dụ 0,19 / 0,10 ở kết quả 11.2) không phụ thuộc
+> cách đọc theo δ. Lượt rút bootstrap-t suy biến nay xử lý khác (mục 5); một lần chạy lại với code
+> hiện nay ghi phiên bản riêng và có thể cho số hơi khác.
 
 **Cách làm.** Code: `scripts/simulate_rq1_sensitivity.py` và
 `software/evaluation/rq1_sensitivity.py`. Config: `configs/analysis/rq1_sensitivity_v2.json`
@@ -359,8 +500,10 @@ code ghi trong `report.json`). Bản 2026-11-07 dùng CI percentile vẫn ở
    phiên 1 từ 7 ngày tới 4 tuần, không có phiên 3 ([protocol](protocol_outline_v0.2.md) mục 3).
    Các dòng "× 3 phiên" ở đây và ở các kết quả sau chỉ còn để đối chiếu.
 2. **Khi PAT không thêm gì,** CI dài 0,9–2,0 mmHg (SBP) và 0,7–1,5 mmHg (DBP). Với
-   δ_SBP = 2 và δ_DBP = 1,5, ít nhất 92 % nghiên cứu (SBP) và 94 % (DBP) cho kết quả "tương đương
-   trong phạm vi δ", tức kết quả âm tính có thông tin.
+   δ_SBP = 2 và δ_DBP = 1,5, ít nhất 92 % nghiên cứu (SBP) và 94 % (DBP) cho CI nằm trong ±δ.
+   Bản 2026-11-10 gọi đó là "tương đương trong phạm vi δ", tức kết quả âm tính có thông tin; theo
+   mục 7 từ 2026-12-10 đó là nhóm 3–5, chỉ nhóm 4 là âm tính có thông tin, và lần chạy này không
+   tách theo dấu.
 3. **Dải ΔBP và năng lực của mô hình cùng quyết định khả năng đạt kết luận chính.** Zero-change
    khó vượt khi ΔBP nhỏ. Tỷ lệ đạt kết luận chính (cả d_s lẫn d⁰_s dưới 0, mức 95 %, một đầu ra),
    trên mọi cách chia từ 15 người:
@@ -397,7 +540,7 @@ code ghi trong `report.json`). Bản 2026-11-07 dùng CI percentile vẫn ở
 6. **Xác suất của từng cách đọc theo δ (thêm 2026-11-10).** Mức 95 %, δ_SBP = 2 và δ_DBP = 1,5,
    hai thiết kế 25 người × 2 phiên và 20 người × 3 phiên; d là hiệu ứng thật được giả định:
 
-   | Đầu ra, kịch bản M2, mô hình | d (mmHg) | Giảm ít nhất δ | Có lợi, chưa chắc đạt δ | Tương đương trong δ |
+   | Đầu ra, kịch bản M2, mô hình | d (mmHg) | Giảm ít nhất δ | Có lợi, chưa chắc đạt δ | CI trong ±δ (cũ: "tương đương") |
    | --- | --- | --- | --- | --- |
    | SBP, hẹp, "benefit" | −0,61 | 0 % | 3–6 % | 93–97 % |
    | SBP, hẹp, "strong" | −1,17 | 0 % | 36–46 % | 53–64 % |
@@ -412,9 +555,11 @@ code ghi trong `report.json`). Bản 2026-11-07 dùng CI percentile vẫn ở
    - **Cách đọc "giảm ít nhất δ" gần như ngoài tầm.** Chỉ kịch bản có hiệu ứng thật lớn hơn δ
      (SBP, rộng, "strong") mới đạt, và cũng chỉ 8–10 %. Mọi hiệu ứng giả định khác đều nhỏ hơn δ,
      nên kết quả tốt nhất có thể là "có lợi, chưa chắc đạt δ".
-   - **Khi PAT giúp ở mức vừa, kết quả dễ gặp nhất là "tương đương trong δ"** (85–99 % ở kịch
-     bản hẹp và vừa), dù hiệu ứng thật khác 0. Bài báo khi đó phải viết là lợi ích, nếu có, nhỏ
-     hơn δ; không viết là PAT không có tác dụng.
+   - **Khi PAT giúp ở mức vừa, kết quả dễ gặp nhất là CI nằm trong ±δ** (85–99 % ở kịch bản
+     hẹp và vừa; bản 2026-11-10 gọi là "tương đương trong δ"), dù hiệu ứng thật khác 0. Theo bảy
+     nhóm của mục 7, phần CI nằm hẳn dưới 0 là "có lợi, không quá δ", phần CI chứa 0 là "tương
+     đương"; lần chạy này không tách hai phần đó (sửa 2026-12-10). Bài báo khi đó phải viết là lợi
+     ích, nếu có, không quá δ; không viết là PAT không có tác dụng.
 7. **SBP và DBP chung một nghiên cứu, áp Holm (thêm 2026-11-11).** Code
    `software/evaluation/rq1_holm_loso.py`, `scripts/simulate_rq1_holm_loso.py`, config
    `configs/analysis/rq1_holm_loso_v1.json` (dùng nguyên target và mô hình của config v2); mọi
@@ -537,7 +682,7 @@ bài báo đã sửa theo):**
 
 1. **Độ rộng CI gần như không đổi theo nhiễu cuff.** Với 32 × 2, M2 vừa, mô hình "null":
    - CI rộng 1,48 / 1,53 / 1,56 mmHg (SBP) và 1,08 / 1,10 / 1,12 mmHg (DBP);
-   - tỷ lệ "tương đương trong δ cố định" (2 / 1,5 mmHg) là 1,00.
+   - tỷ lệ CI nằm trong ±δ cố định (2 / 1,5 mmHg; v3 gọi là "tương đương", tiêu chí R1) là 1,00.
 
    Tiêu chí R1 (≥ 80 %) vì vậy đạt ở mọi mức. Nhưng R1 đạt cả ở 25 × 2, nên nó **không phân biệt
    được** các thiết kế và không phải điểm nghẽn. Giữ nguyên R1 như đã ghi, không sửa sau khi xem
@@ -577,9 +722,12 @@ bài báo đã sửa theo):**
      để dùng M6.
 6. **δ theo quy tắc mục 8 tăng theo nhiễu cuff:** 1,5 / 2,5 / 3,5 mmHg (SBP), 1,5 / 2 / 2,5 mmHg
    (DBP).
-   - Ở kịch bản "strong", nhiễu 5 mmHg, 32 × 2, tỷ lệ đọc "tương đương trong δ" là 0,87 với δ
-     theo quy tắc (2,5) và 0,45 với δ cố định 2 mmHg; nhiễu 7 mmHg cho 1,00 và 0,68.
-   - Nhiễu cuff lớn làm một lợi ích thật bị đọc thành "tương đương".
+   - Ở kịch bản "strong", nhiễu 5 mmHg, 32 × 2, tỷ lệ CI nằm trong ±δ (v3 gọi là "tương đương
+     trong δ") là 0,87 với δ theo quy tắc (2,5) và 0,45 với δ cố định 2 mmHg; nhiễu 7 mmHg cho
+     1,00 và 0,68.
+   - Nhiễu cuff lớn làm một lợi ích thật bị đọc thành "tương đương" theo cách đọc cũ. Theo mục 7
+     từ 2026-12-10, phần CI nằm hẳn dưới 0 trong số đó là "có lợi, không quá δ"; δ lớn vẫn kéo một
+     lợi ích thật về "không quá δ" (v3 không tách theo dấu).
    - Vì vậy quy tắc ở mục 8 có thêm trần 2 / 1,5 mmHg (chốt 2026-11-19, mục 13 điểm 11). Lần chạy
      v3 không áp trần (R4).
 7. **Giới hạn:**
@@ -620,13 +768,17 @@ Theo protocol mục 10, khóa lại ở đây:
 
 ## 11. Báo cáo
 
-- Bảng chính theo đầu ra: MAE, ME ± SD của sai số, cho zero-change, độ lệch hằng số, trung bình
-  theo pha, PAT-only, PPG-only và PPG + PAT; trung bình d_s và d⁰_s, CI ở mức thật; trung bình
-  dᴾ_s, CI 95 %; cách đọc theo δ. Thêm MAE và ME theo từng pha cho mọi dòng, vì giảm độ lệch
-  thôi chưa đủ để nói mô hình theo được BP.
+- Bảng chính theo đầu ra, cho zero-change, độ lệch hằng số, trung bình theo pha, PAT-only,
+  PPG-only và PPG + PAT: MAE (trung bình đều theo người của MAE từng người); ME theo người (trung
+  bình đều theo người của sai số trung bình từng người, cùng trọng số với MAE); ME gộp cuff và SD
+  gộp cuff (mọi lần cuff như nhau, người nhiều cuff nặng hơn); sai số = ΔBP dự đoán − ΔBP tham
+  chiếu; kèm số người và số lần cuff. Ba cột ME/SD tách riêng (sửa 2026-12-10), vì "ME ± SD" dễ
+  ghép ME theo người với SD gộp cuff. Thêm trung bình d_s và d⁰_s, CI ở mức thật; trung bình dᴾ_s,
+  CI 95 %; cách đọc theo δ. Thêm MAE và ME theo từng pha cho mọi dòng, vì giảm độ lệch thôi chưa
+  đủ để nói mô hình theo được BP.
 - Luôn báo SD của ΔBP tham chiếu và tỷ lệ |ΔBP| > 5 mmHg, gộp và theo nghiệm pháp.
 - **Hình:** d_s theo người; phân bố ΔBP theo nghiệm pháp; Bland–Altman cho dữ liệu đo lặp.
-- **Bland–Altman cho đo lặp (chọn 2026-11-15, trước khi có dữ liệu; đề xuất, chờ duyệt):** chỉ để
+- **Bland–Altman cho đo lặp (chọn 2026-11-15, trước khi có dữ liệu; đề xuất):** chỉ để
   mô tả, không xác nhận.
   - Trên tập phân tích chính, riêng SBP và DBP, riêng PPG + PAT và PPG-only: mỗi lần cuff cho một
     hiệu e = ΔBP dự đoán − ΔBP tham chiếu.
@@ -660,7 +812,7 @@ Theo protocol mục 10, khóa lại ở đây:
 
 ## 13. Các quyết định đã chốt và việc còn lại
 
-Đã chốt 2026-11-12, báo thầy (nhóm tự quyết; mỗi mục có lý do và phương án đã cân nhắc ở mục
+Đã chốt 2026-11-12 (nhóm tự quyết; mỗi mục có lý do và phương án đã cân nhắc ở mục
 tương ứng):
 
 1. Phương án A cho đa kiểm định (mục 6); không chọn B.
@@ -677,11 +829,11 @@ tương ứng):
 10. Hai baseline không dùng tín hiệu, endpoint phụ bắt buộc dᴾ (không phải điều kiện của kết luận
     chính) và cách dùng khi viết bài (mục 3, 4, 7; mục 9, kết quả 9).
 
-Đã chốt 2026-11-19 sau mô phỏng v3 (mục 9, kết quả 11), báo thầy:
+Đã chốt 2026-11-19 sau mô phỏng v3 (mục 9, kết quả 11):
 
 11. **Trần δ:** δ_SBP ≤ 2 mmHg, δ_DBP ≤ 1,5 mmHg, ghi vào quy tắc ở mục 8. Lý do: nhiễu cuff lớn
     làm δ không trần tăng tới 3,5 mmHg và biến một lợi ích thật thành "tương đương" (kết quả
-    11.6). Phương án đã cân nhắc: giữ quy tắc không trần (bỏ, vì lý do trên); dùng δ cố định
+    11.6; cách đọc trước 2026-12-10, nay là CI nằm trong ±δ). Phương án đã cân nhắc: giữ quy tắc không trần (bỏ, vì lý do trên); dùng δ cố định
     không phụ thuộc pilot (bỏ, vì mất căn cứ từ độ lặp lại của cuff).
 12. **Điều kiện để M6 vào endpoint chính** (nếu M6 có trong hồ sơ và đạt các tiêu chí pilot):
     - d và d⁰ tính trên các lần cuff M0–M2 được báo riêng, cạnh kết quả chính;
@@ -695,6 +847,61 @@ tương ứng):
 14. **Máy cuff:** ưu tiên model có validation và SD lặp lại nhỏ, vì nhiễu cuff làm giảm khả năng
     đạt kết luận chính nhiều hơn mọi lựa chọn thiết kế khác ngoài M6 (kết quả 11.2).
 
+Đã chốt 2026-11-27:
+
+15. **Một nhãn cho mỗi vị trí, đo lại chỉ ở M0** (mục 2). Phương án đã cân nhắc: giữ mọi lượt
+    hợp lệ (bỏ, vì một vị trí có thể đóng góp hai nhãn và lượt đo lại có thể được chọn sau khi
+    thấy số); cho M1 đo lại khi `no_result` bằng cách kéo dài thở chậm (bỏ, vì đổi thời lượng
+    nghiệm pháp đã nộp hội đồng).
+16. **Xét duyệt mã phiên và khoảng 7–28 ngày trước khi xem kết quả** (mục 2). Phương án đã cân
+    nhắc: tự động bỏ dòng có mã lạ (bỏ, vì không phân biệt được gõ nhầm với buổi thứ ba); cho buổi
+    sau thay phiên 2 trượt (bỏ, vì chọn người theo kết quả).
+17. Endpoint phụ 12–14 (mục 3).
+
+Đã chốt 2026-12-03:
+
+18. **C2: không thêm lần bơm cuff.** Giữ lịch M0 × 2, M1 × 1, M2 × 1. Mỗi vị trí lấy nhãn hợp lệ
+    đầu tiên, chỉ đo lại ở M0 (điểm 15).
+    - Phương án đã cân nhắc:
+      - đo hai lần ở M1, M2 rồi lấy trung bình;
+      - thêm một lần cuff ở mỗi pha;
+      - lặp lại chu kỳ nghiệm pháp.
+    - Lý do không chọn: trong trường hợp tốt nhất của mô phỏng (lấy trung bình, không trôi), đo lặp chỉ
+      tăng P(kết luận chính) 0–0,11, phần lớn ≤ 0,07 (kết quả 11.4, điểm 13). Thêm lần bơm làm buổi đo
+      nặng hơn và có thể đổi thời điểm hay tỷ trọng các pha.
+    - σ_rep cho δ (mục 8) lấy từ các cặp M0 của pilot: mỗi phiên đủ cặp cho một hiệu giữa nhãn hợp lệ
+      đầu tiên ở hai vị trí M0. σ_rep = SD(M0₂ − M0₁)/√2, tính riêng SBP và DBP.
+    - Báo kèm δ: số người, số cặp đủ và số cặp thiếu. Giữ sàn, trần và cách làm tròn của mục 8.
+    - Cách xử lý khi có ít hơn hai cặp đủ (không tính được SD) phải ghi trước pilot (mục "Còn lại"
+      dưới đây); chốt 2026-12-10 ở mục 8.
+    - Máy cuff theo điểm 14: có validation, đủ cỡ vòng bít, độ lặp lại tốt.
+    - Không đổi số lần bơm theo kế hoạch hay lịch của ứng dụng buổi đo.
+19. **M6: phương án (b) cho kế hoạch nộp lần đầu, nghiệm pháp M0–M2**
+    ([đề xuất Tuần 7](../meetings/week_07_de_xuat_sua_protocol_va_ho_so.md) mục 2.5).
+    - Phương án (a), đưa M6 vào hồ sơ đầu và endpoint chính, có lợi về dải ΔBP. Nhưng tới ngày chốt
+      chưa đạt tiêu chí nào:
+      - chưa có thiết bị đo lực có phản hồi và biên bản thử trên bàn;
+      - chưa có quy trình (lực, dung sai, thời lượng, tư thế, thời điểm cuff, hồi phục, tiêu chí
+        dừng);
+      - chưa kiểm K2, K3, K6 trên thành viên nhóm;
+      - chưa có duyệt an toàn.
+    - Khi hồ sơ sẵn sàng nộp, đối chiếu lại các tiêu chí của mục 2.5 và ghi ngày cùng bằng chứng.
+      Chỉ xét lại (a) nếu đạt đủ. Không lùi ngày nộp để chờ M6.
+    - Gói sửa đổi M6 chuẩn bị song song: thiết bị đo lực và biên bản thử trên bàn; cách xác định lực
+      tối đa và rủi ro; tư thế, mức lực và dung sai, thời lượng, nhịp thở, thời điểm cuff, hồi phục,
+      tiêu chí loại và dừng; kiểm K2, K3, K6 khi được phép; duyệt an toàn; các biểu mẫu ở mục 13 của
+      [README hồ sơ đạo đức](../ethics/README.md).
+    - Chỉ xem xét nộp sửa đổi M6 khi P2 ở pilot **< 10 mmHg**. P2 là trung vị qua người của SBP ở M2
+      trừ trung bình M0 cùng buổi (điểm 5). Không tăng cường độ hay thời lượng M1, M2 để đạt P2.
+    - Chỉ dùng M6 sau khi được duyệt. Muốn M6 vào endpoint chính thì phải khóa trước pilot có M6:
+      tỷ trọng các pha trong MAE, cách áp δ, P2, R3, và tiêu chí đạt (giữ lực, cuff trong plateau, tín
+      hiệu, hồi phục, gánh nặng). Pilot M6 phải đạt; áp điểm 12. Duyệt sau khi đã bắt đầu thu chính
+      thì M6 chỉ vào phân tích phụ, endpoint chính và δ dùng M0–M2. Mỗi buổi ghi phiên bản protocol.
+    - **Rủi ro đã biết:** không có M6, mô phỏng v3 (32 × 2, M2 vừa, nhiễu cuff tham chiếu,
+      PAT có lợi "strong") cho P(kết luận chính) 0,19 với SBP và 0,10 với DBP, dưới mức báo động 0,50
+      của R2 (kết quả 11.2). Đây là ước lượng theo kịch bản. Với M0–M2, khả năng cao là không vượt
+      được zero-change. Chọn (b) là chấp nhận rủi ro này để hồ sơ không trễ.
+
 Còn lại trước khi khóa (cập nhật 2026-11-12):
 
 - ngưỡng SQI v1, khóa trên bản ghi G2;
@@ -705,14 +912,31 @@ Còn lại trước khi khóa (cập nhật 2026-11-12):
 - sau pilot, trước thu chính: δ (có trần, mục 8), số người, theo quy tắc ở mục 8
   và 9;
 - nếu M6 có trong hồ sơ: tỷ trọng các pha trong MAE, trước pilot (mục 13 điểm 12);
+- ~~thêm 2026-12-03: cách tính δ khi pilot có ít hơn hai cặp M0 đủ (không tính được σ_rep), trước
+  pilot (mục 13 điểm 18)~~ **chốt 2026-12-10** ở mục 8;
+- thêm 2026-12-10: duyệt biên độ dạng log và config `rq1-analysis-v2` (mục 4); bảy nhóm đọc theo δ
+  (mục 7); ba cột ME/SD (mục 11);
+- thêm 2026-12-10: code endpoint 8 (RQ2b, mô tả), trước lần chạy bài 2 (mục 3);
+- thêm 2026-12-10: endpoint 15, trước pilot: cờ miền thời gian đã kiểm trong code đặc trưng và
+  phân tích; thứ tự buổi đo để các cửa sổ M0 nằm sau phút 10 (ví dụ cắm USB lúc bắt đầu chuẩn
+  bị); kiểm trên pin cho đủ thời lượng buổi đo nếu làm được, khi đó mở rộng miền đã kiểm (mục 3);
 - thêm 2026-11-15: code Bland–Altman cho đo lặp (mục 11) có test đáp án biết trước, trước lần
   chạy xác nhận;
 - thêm 2026-11-15: kiểm mã LED khóa giống nhau giữa các phiên của cùng một người; hiện mỗi bản
   ghi chỉ được so với mã trong metadata của chính nó (mục 2), cần xong trước pilot;
 - thêm 2026-11-15: đánh giá bộ lọc (mép cửa sổ, độ lệch chân sóng sau lọc) trên bản ghi G2,
   rồi khóa trên pilot (mục 4).
+- ~~thêm 2026-11-27: code cho mục 13 điểm 15–17~~ **xong 2026-11-27**: ingest đọc `cuff-log-v2`,
+  phân tích chọn một nhãn cho mỗi vị trí, nhận bảng xét duyệt phiên, kiểm 7–28 ngày, endpoint 12–14,
+  có test đáp án biết trước ([pipeline](device_session_pipeline.md) mục 1, 4.1). Còn lại: phía ứng
+  dụng buổi đo, kiểm "cử động ghi trước `t0`" trên nhật ký buổi; trước khi chạy RQ1, đối chiếu
+  các bảng đặc trưng với nhật ký cuff đã khóa để không thiếu bản ghi hay phiên MCU nào (thiếu bảng
+  của lượt đo lại thì endpoint 12, 13 đổi mà không báo). Cách làm chốt 2026-11-27: `session_index.json`
+  mỗi buổi và `--session-indexes`; hash của bảng xét duyệt khóa trong
+  `configs/data/session_adjudication_lock.json` được commit ([đặc tả ứng dụng buổi đo](
+  session_app_spec_v0.md) mục 10.1). Đã cài 2026-11-27.
 
-Đề xuất 2026-11-15, chờ duyệt: cờ `ppg:led_not_locked` loại theo từng lần cuff (mục 2, 3, 4);
+Chốt 2026-12-10: cờ `ppg:led_not_locked` loại theo từng lần cuff (mục 2, 3, 4);
 phương pháp LoA cho đo lặp (mục 11).
 
 Đã xong: mô phỏng có huấn luyện Ridge thật trong LOSO và mô phỏng chung SBP và DBP (2026-11-11,

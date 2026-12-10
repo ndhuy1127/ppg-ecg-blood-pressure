@@ -1,6 +1,6 @@
 # Định nghĩa B2 trên PulseDB: nhân khẩu học cộng HR
 
-> **Trạng thái:** đề xuất ngày 2026-10-26, sửa ngày 2026-11-07 sau review (mục 7).
+> **Trạng thái:** đề xuất ngày 2026-10-26, sửa ngày 2026-11-07 (mục 7).
 > **v0** (`configs/models/b2_pulsedb_v0.json`) duyệt nguyên trạng ngày 2026-11-07 bằng commit
 > riêng, rồi chạy trên val cùng ngày và **dừng đúng chốt kiểm của mục 2** trước khi fit model
 > nào, nên không có số B2 nào (mục 9). **v1** (`configs/models/b2_pulsedb_v1.json`, đề xuất
@@ -161,7 +161,7 @@ XGBoost tối ưu sai số bình phương trong khi chỉ số chính là MAE.
   ghi `b2_table.md`, `hr_mask.csv`, `predictions_val_<bảng>.csv` (có ID người, ngoài
   Git) và `report.json` vào thư mục mới trong `runs/b2_pulsedb/`, không ghi đè. Phần
   kiểm đầu vào dùng chung `load_split` của `scripts/run_b3_pulsedb.py`.
-- **Chốt chặn (sửa 2026-10-26 theo review):** `status` chỉ nhận hai giá trị,
+- **Chốt chặn (sửa 2026-10-26):** `status` chỉ nhận hai giá trị,
   `PENDING_APPROVAL_NOT_RUN` và `APPROVED_NOT_TEST_EVALUATED`; giá trị khác (rỗng, gõ
   sai) làm config bị từ chối. Runner chỉ chạy với `APPROVED_NOT_TEST_EVALUATED`, và chỉ
   khi config, file định nghĩa này và mọi file mã trong `CODE_FILES` của runner (thêm

@@ -1,8 +1,10 @@
 # Chân sóng PPG cho dữ liệu thiết bị (`device-foot-v1`, bản nháp)
 
-> **Trạng thái (2026-11-25):** mục 2 (hướng tín hiệu) **chốt và đã cài**. Mục 3 **đã cài** cho PAT
-> của dữ liệu thiết bị (`fiducials.feet_after_r`, `rise-after-r-v1`, `device-features-v4`; config
-> `pat_foot` mang trạng thái `DRAFT_NOT_LOCKED`) sau hai vòng phản biện độc lập, nhưng các ngưỡng và
+> **Trạng thái (2026-11-25; sửa 2026-12-10):** mục 2 (hướng tín hiệu) **chốt và đã cài**. Mục 3
+> **đã cài** cho PAT của dữ liệu thiết bị (`fiducials.feet_after_r`, `rise-after-r-v1`, từ
+> `device-features-v4`; sửa 2026-12-10 trong `device-features-v5`: lọc có đệm, luật nối theo 10 ms,
+> sườn chỉ đủ cao sau R kế là `ambiguous`; config `pat_foot` mang trạng thái `DRAFT_NOT_LOCKED`),
+> nhưng các ngưỡng và
 > cả định nghĩa vẫn là **bản nháp, chưa khóa**: chỉ khóa sau khi thử trên bản ghi cổ tay có cả ECG
 > thật và PPG thật (mục 6), theo [protocol](protocol_outline_v0.2.md) mục 8.1. Đặc trưng chỉ dùng
 > PPG vẫn dùng chân sóng `tangent` của `features-sqi-v2`. Không chọn hay chỉnh định nghĩa theo huyết
@@ -26,7 +28,8 @@
 - Số đếm của MAX30101 là ánh sáng phản xạ về; máu tăng ở thì tâm thu hấp thụ nhiều hơn nên số đếm
   **giảm**. PPG thô của thiết bị vì vậy lộn ngược: lên chậm, xuống gắt (bản ghi bring-up ngày
   2026-11-22 và 2026-11-24, ngón tay và cổ tay).
-- `configs/data/device_session_v1.json`: `ppg_polarity = −1`, lật PPG trước mọi bước tìm mốc.
+- `configs/data/device_session_v1.json` và config hiện hành `device_session_v2.json`:
+  `ppg_polarity = −1`, lật PPG trước mọi bước tìm mốc.
   Bộ sinh SYNTHETIC (`synthetic-device-session-v2`) sinh số đếm giảm theo mạch như thiết bị, còn ánh
   sáng của xung kích thích đồng bộ vẫn làm số đếm tăng; `SessionSpec(ppg_raw_inverted=False)` tạo
   lại số đếm thẳng của v1. Mức DC, kiểm bão hòa ADC và phần hiển thị DC dùng số đếm thô, không lật.
@@ -36,16 +39,27 @@
 
 ## 3. Định nghĩa chân sóng (bản nháp, đã cài)
 
-Tín hiệu: PPG đã lật (mục 2), lọc zero-phase Butterworth bậc 2, 0,5–8 Hz trong từng cửa sổ, như
-`device-session-v1`. Các giá trị trong ngoặc là bản nháp của config `pat_foot`.
+Tín hiệu: PPG đã lật (mục 2), lọc zero-phase Butterworth bậc 2, 0,5–8 Hz, như `device-session-v1`
+và `device-session-v2`. Từ `device-features-v5` (sửa 2026-12-10) bộ lọc chạy trên tối đa 5 s tín
+hiệu liền mạch trước cửa sổ cộng cửa sổ, rồi mới cắt về cửa sổ; không dùng mẫu nào sau t0. Kiểm
+SYNTHETIC (200 sps): lọc trên cửa sổ đã cắt làm chân sóng lệch tới 1,2 ms ở nhịp cách mép dưới
+0,5 s và dưới 0,02 ms từ 2 s trở đi; mép t0 vẫn mang phần lệch này
+([pipeline](device_session_pipeline.md) mục 3.4). Cửa sổ có khoảng hở thì lọc trên chính cửa sổ như
+trước. Các giá trị trong ngoặc là bản nháp của config `pat_foot`.
 
 1. **Khoảng tìm của mỗi R:** [R, min(R kế tiếp, R + 0,9 s)).
 2. **Thang biên độ:** trung vị, qua mọi R của cửa sổ, của biên độ cục bộ (lớn nhất trừ nhỏ nhất)
    trong khoảng tìm. Một nhiễu lớn ở xa không đổi thang của các nhịp khác.
-3. **Đoạn đi lên:** chuỗi bước có độ dốc tiến dương. Hai đoạn cách nhau không quá 2 bước (10 ms ở
-   200 sps) mà phần không đi lên chỉ tụt không quá 2 % thang được nối thành một và giữ điểm bắt đầu
-   của đoạn đầu, để lượng tử hóa hay một bước phẳng không tách một sườn lên và đẩy B lên cao. Khuyết
-   thật giữa hai sóng dài hơn hoặc sâu hơn nên không bị nối.
+3. **Đoạn đi lên:** chuỗi bước có độ dốc tiến dương. Hai đoạn cách nhau khoảng 10 ms trở xuống mà phần không
+   đi lên chỉ tụt không quá 2 % thang được nối thành một và giữ điểm bắt đầu của đoạn đầu, để lượng
+   tử hóa hay một bước phẳng không tách một sườn lên và đẩy B lên cao. Khuyết thật giữa hai sóng dài
+   hơn hoặc sâu hơn nên không bị nối. Sửa 2026-12-10: 10 ms tính theo thời gian, số bước gần nhất với
+   10 ms theo chu kỳ mẫu trung vị (`fiducials.bridge_steps`; 2 bước ở 200 và 250 sps, 5 bước ở 500
+   và 512 sps); trước đó cố định 2 bước, nên ở 500 sps chỉ nối được 4 ms. Vì làm tròn số bước, khoảng
+   nối thật đúng 10 ms ở 200 và 500 sps nhưng có thể lệch tới nửa chu kỳ mẫu ở tần số khác (8 ms ở
+   250 sps, 12,5 ms ở 160 sps); cố ý, để tần số thật hơi dưới 200 sps vẫn nối 2 bước. Luôn nối ít
+   nhất một bước, nên dưới 50 sps một bước dài hơn 20 ms và giới hạn nửa chu kỳ không còn đúng
+   (sửa 2026-12-10).
 4. **Sườn lên tâm thu:** đoạn đi lên **đầu tiên** bắt đầu trong khoảng tìm và lên ít nhất 30 % thang.
    Không chọn theo đỉnh cao nhất: sóng sau (phản xạ) có thể cao hơn sóng tâm thu. Một đoạn đủ điều
    kiện xuất hiện **sau** sườn đã chọn không làm nhịp mơ hồ.
@@ -57,9 +71,15 @@ Tín hiệu: PPG đã lật (mục 2), lọc zero-phase Butterworth bậc 2, 0,5
    - `no_rise`: không có đoạn đủ điều kiện;
    - `ambiguous`: một đoạn đi lên **trước** sườn đã chọn, lên từ 15 % tới dưới 30 % thang, cũng cho
      chân sóng trong khoảng (có thể là điểm bắt đầu thật); hoặc chân sóng rơi vào hay sau R kế tiếp
-     (không biết thuộc R nào); hoặc chân sóng không sau chân sóng của nhịp trước;
+     (không biết thuộc R nào); hoặc sườn chỉ lên đủ 30 % thang ở hay sau R kế tiếp (thêm 2026-12-10:
+     phần đủ cao của sườn có thể là của nhịp sau, kể cả khi điểm bắt đầu còn trước R kế); hoặc chân
+     sóng không sau chân sóng của nhịp trước;
    - `edge`: chân sóng trong `edge_s` đầu cửa sổ, sườn chạm cuối cửa sổ (chưa lên xong), hoặc không có
      đoạn đủ điều kiện khi khoảng tìm bắt đầu trước PPG hay vượt cuối cửa sổ (không phải nhịp mất).
+
+   Mỗi R nhận đúng một trạng thái, xét theo thứ tự (ghi 2026-12-10, như `fiducials.feet_after_r`, để
+   hai bản cài cho cùng bảng nguyên nhân loại): không có đoạn đủ điều kiện thì `edge` hay `no_rise`;
+   có thì `edge`, rồi `out_of_range`, rồi `ambiguous`, còn lại `ok`.
 
    So với giới hạn 80 ms và 400 ms dùng cùng sai số làm tròn 1e-6 ms như `pat-validity-v1`.
 
@@ -134,11 +154,13 @@ thật và PPG thật, nên bộ tìm mục 3 mới chỉ chạy trên SYNTHETIC
 1. Ghi cổ tay có ECG sau khi chỉnh dòng LED (bring-up mục 8): độ phủ nhịp và số nhịp theo từng trạng
    thái, cả sau khi tháo và đeo lại; độ nhạy theo biên cửa sổ; thay đổi của `tangent` − `valley_min`
    và của thời gian lên giữa hai lần đeo. Huyết áp không được xem.
-2. Chốt ba ngưỡng của mục 3 (30 %, 15 %, 2 bước / 2 %) trên dữ liệu phát triển ở bước 1, không theo
+2. Chốt ba ngưỡng của mục 3 (30 %, 15 %, 10 ms / 2 %) trên dữ liệu phát triển ở bước 1, không theo
    PAT hay BP; nếu đổi thì tăng phiên bản.
 3. Kiểm hướng tín hiệu tự động theo phiên (trung vị PPG thô căn theo R) để gắn cờ khi hướng khác dự
    kiến hoặc không rõ.
-4. Kiểm bão hòa ở cả mức dưới của ADC (hiện `ppg:adc_saturation` chỉ kiểm trần).
+4. Đã cài 2026-12-10 (`device-features-v5`): `ppg:adc_saturation` kiểm cả mức dưới của ADC (mẫu
+   bằng 0), với trần theo trạng thái hiệu lực tại từng mẫu ([pipeline](device_session_pipeline.md)
+   mục 3.4).
 5. Phát lại dạng sóng có điểm bắt đầu biết trước (nhiễu, gờ, đáy phẳng, sóng sau cao hơn, sườn dài
    ngắn khác nhau) qua đúng bộ lọc của pipeline, báo ΔPAT biểu kiến và tỉ lệ nhịp giữ lại.
 6. Báo độ phủ theo cặp phiên, không chỉ theo nhịp. Màu xanh vẫn là màu chính đã chọn trước.

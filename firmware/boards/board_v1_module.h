@@ -132,13 +132,24 @@
 #ifndef BOARD_PPG_READ_PERIOD_MS
 #define BOARD_PPG_READ_PERIOD_MS 0
 #endif
+/* Bench diagnostic of the MAX30101 sample clock (bring-up report 12.4, approved
+ * 2026-11-26): the INT interrupt stores the time of every PPG_RDY edge and each
+ * PPG packet is anchored on the edge of its newest sample instead of the read
+ * time; UART0 prints the read latency (read time - edge) every 10 s. Not a
+ * research build: T_ANCHOR_US of PPG means something else here. */
+#ifndef BOARD_PPG_EDGE_ANCHOR
+#define BOARD_PPG_EDGE_ANCHOR 0
+#endif
+#if BOARD_PPG_EDGE_ANCHOR && (!BOARD_PPG_REAL || BOARD_PPG_READ_PERIOD_MS != 0)
+#error "BOARD_PPG_EDGE_ANCHOR needs BOARD_PPG_REAL and the PPG_RDY reader (BOARD_PPG_READ_PERIOD_MS 0)"
+#endif
 
 /* MAX30101 on the PPG I2C bus (I2C_NUM_0). BOARD_PPG_REAL 1 reads it (drivers/max30101.c, not run
  * on a chip yet) instead of the fake PPG source; 400 kHz, 100 kHz if the rising
  * edges through the cable are too slow (custom_board_proposal.md A.2). LED pulse
- * width 411 or 215 us, chosen at bring-up (A.6 section 3) and passed at build
- * time like the SAMP edge above; any other value does not build (the driver
- * would silently take 411). */
+ * width 411 or 215 us, passed at build time like the SAMP edge above; 411 us is
+ * the default and was decided at bring-up on 2026-11-27 (bring-up report 12.8).
+ * Any other value does not build (the driver would silently take 411). */
 #ifndef BOARD_PPG_REAL
 #define BOARD_PPG_REAL 0
 #endif
@@ -150,6 +161,21 @@
 #endif
 #if BOARD_PPG_LED_PW_US != 411 && BOARD_PPG_LED_PW_US != 215
 #error "BOARD_PPG_LED_PW_US must be 411 or 215"
+#endif
+/* SPO2_ADC_RGE (SPO2_CONFIG bits 6:5, p. 19): 3 = 16 384 nA, 2 = 8 192 nA,
+ * 1 = 4 096 nA, 0 = 2 048 nA. One constant for the whole study (protocol 6.1,
+ * "Dải ADC"), passed at build time for the wrist test of the three ranges; the
+ * value read back is in 0xD2. */
+/* Diagnostic only, never for a recording that counts: the MAX30001 internal
+ * calibration source on both ECG inputs, opened from the pins. */
+#ifndef BOARD_ECG_CAL
+#define BOARD_ECG_CAL 0
+#endif
+#ifndef BOARD_PPG_ADC_RGE
+#define BOARD_PPG_ADC_RGE 3
+#endif
+#if BOARD_PPG_ADC_RGE < 0 || BOARD_PPG_ADC_RGE > 3
+#error "BOARD_PPG_ADC_RGE must be 0, 1, 2 or 3"
 #endif
 #define BOARD_PPG_SDA_GPIO 8
 #define BOARD_PPG_SCL_GPIO 9

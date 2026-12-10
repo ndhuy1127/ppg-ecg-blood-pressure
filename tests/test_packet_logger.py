@@ -854,6 +854,7 @@ def test_serial_source_waits_through_timeouts_until_the_deadline(tmp_path):
     assert port.reads > 400
     assert manifest["source"] == {"kind": "serial", "name": "COM9", "baudrate": 115200,
                                   "duration_s": 5.0, "stopped_by": "duration",
+                                  "stop_file": None,
                                   "pyserial": __import__("serial").__version__}
     for name in ("decode.json", "packets.csv", "samples.csv"):
         assert manifest["outputs_sha256"][name] == from_file["outputs_sha256"][name]
@@ -948,3 +949,159 @@ def test_cli_replay_detects_changed_input(tmp_path):
     ], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert done.returncode == 1
     assert "input:session_metadata" in done.stdout
+
+
+class WatchedPort(FakePort):
+    """FakePort that runs ``hook(reads)`` before each read."""
+
+    def __init__(self, chunks, hook):
+        super().__init__(chunks)
+        self.hook = hook
+
+    def read(self, n):
+        self.hook(self.reads + 1)
+        return super().read(n)
+
+
+def test_stop_file_ends_the_recording_normally(tmp_path):
+    # Session app spec 3.2, L1 (added 2026-11-27): another program ends the
+    # recording by creating the stop file, also while no bytes arrive.
+    generated = tmp_path / "generated"
+    simulate(SIM_CONFIG, "valid", generated)
+    stream = (generated / "stream.bin").read_bytes()
+    stop = tmp_path / "stop"
+
+    def hook(read):
+        if read == 6:  # after the stream and a few timeouts
+            stop.write_text("")
+
+    port = WatchedPort([stream], hook)
+    source = packet_logger.SerialSource(port, 60.0, "COM9", clock=fake_clock(0.01),
+                                        stop_file=stop)
+    manifest = record(source, tmp_path / "rec", LOGGER_CONFIG,
+                      generated / "session_metadata.json", ROOT, "COM9")
+    assert (tmp_path / "rec" / "raw.bin").read_bytes() == stream
+    assert manifest["source"]["stopped_by"] == "stop_file"
+    assert manifest["source"]["stop_file"] == str(stop)
+    assert port.reads < 10  # long before the 60 s deadline (6 000 reads)
+    with pytest.raises(ValueError, match="exists already"):
+        packet_logger.SerialSource(FakePort([]), 5.0, "COM9", stop_file=stop)
+
+
+def test_raw_bin_can_be_read_while_it_grows(tmp_path):
+    # Session app spec 3.2, L2: each chunk is flushed, so a second reader sees it
+    # while the logger still holds raw.bin open ("xb").
+    generated = tmp_path / "generated"
+    simulate(SIM_CONFIG, "valid", generated)
+    stream = (generated / "stream.bin").read_bytes()
+    chunk = json.loads(LOGGER_CONFIG.read_bytes())["read_chunk_bytes"]
+    raw = tmp_path / "rec" / "raw.bin"
+    seen = []
+
+    def hook(read):
+        if raw.exists():
+            with open(raw, "rb") as handle:
+                seen.append(handle.read())
+
+    port = WatchedPort([stream], hook)
+    source = packet_logger.SerialSource(port, 0.05, "COM9", clock=fake_clock(0.01))
+    record(source, tmp_path / "rec", LOGGER_CONFIG, generated / "session_metadata.json",
+           ROOT, "COM9")
+    # Without the flush a chunk smaller than Python's write buffer would stay in
+    # memory; with it, the first non-empty snapshot is the first chunk exactly.
+    import io
+
+    assert chunk < io.DEFAULT_BUFFER_SIZE
+    assert [s for s in seen if s][0] == stream[:chunk]
+    assert raw.read_bytes() == stream[:len(raw.read_bytes())]
+
+
+# ------------------------------------------- --wait-port-s (cold boot, 2026-12-05)
+
+def test_wait_open_serial_retries_until_the_port_appears():
+    import serial
+
+    calls = []
+
+    def opener(name, baudrate):
+        calls.append((name, baudrate))
+        if len(calls) < 4:
+            raise serial.SerialException("could not open port 'COM9'")
+        return "port"
+
+    port, info = packet_logger.wait_open_serial("COM9", 115200, 5.0, clock=fake_clock(0.005),
+                                                sleep=lambda s: None, opener=opener)
+    assert port == "port" and calls == [("COM9", 115200)] * 4
+    assert info["attempts"] == 4 and info["wait_s"] == 5.0 and info["waited_s"] < 0.1
+
+
+def test_wait_open_serial_gives_up_after_the_wait():
+    def opener(name, baudrate):
+        raise OSError("absent")
+
+    with pytest.raises(OSError, match="did not open within 0.05 s"):
+        packet_logger.wait_open_serial("COM9", 115200, 0.05, clock=fake_clock(0.01),
+                                       sleep=lambda s: None, opener=opener)
+
+
+def test_port_wait_and_first_byte_go_into_the_manifest(tmp_path):
+    generated = tmp_path / "generated"
+    simulate(SIM_CONFIG, "valid", generated)
+    stream = (generated / "stream.bin").read_bytes()
+    opened = []
+    info = {"wait_s": 300.0, "attempts": 7, "waited_s": 12.3,
+            "opened_utc": "2026-12-05T00:00:00+00:00"}
+    port = FakePort([b"", b"", stream])
+    real_read = port.read
+    sizes = []
+
+    def read(n):
+        sizes.append(n)
+        return real_read(n)
+    port.read = read
+
+    def opener():
+        opened.append(True)
+        return port, info
+    source = packet_logger.SerialSource(None, 1.0, "COM9", clock=fake_clock(0.01),
+                                        opener=opener)
+    assert not opened  # the port opens on the first read, after record() set up
+    manifest = record(source, tmp_path / "s", LOGGER_CONFIG,
+                      generated / "session_metadata.json", ROOT, "COM9")
+    wait = manifest["source"]["port_wait"]
+    assert wait["attempts"] == 7 and wait["waited_s"] == 12.3
+    assert 0 < wait["first_byte_after_open_s"] < 0.1  # two empty reads of the fake clock
+    assert opened == [True] and sizes[:3] == [1, 1, 1]  # one byte until the first
+
+
+def test_stop_while_waiting_for_the_port_ends_the_session(tmp_path):
+    stop = tmp_path / "stop"
+    calls = []
+
+    def opener(name, baud):
+        calls.append(name)
+        if len(calls) == 3:
+            stop.touch()
+        raise OSError("absent")
+    port, info = packet_logger.wait_open_serial(
+        "COM9", 115200, 60.0, clock=fake_clock(0.005), sleep=lambda s: None,
+        opener=opener, should_stop=stop.exists)
+    assert port is None and info["stopped"] and info["attempts"] == 3
+    source = packet_logger.SerialSource(None, 1.0, "COM9", clock=fake_clock(0.01),
+                                        opener=lambda: (None, info))
+    assert source.read(10) == b"" and source.stopped_by == "stop_file"
+    assert source.describe()["baudrate"] is None
+
+
+def test_serial_source_needs_port_or_opener():
+    with pytest.raises(ValueError):
+        packet_logger.SerialSource(None, 1.0, "COM9")
+    with pytest.raises(ValueError):
+        packet_logger.SerialSource(FakePort([]), 1.0, "COM9", opener=lambda: None)
+
+
+def test_cli_wait_port_needs_port(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["packet_logger.py", "record", "--source-file", "x.bin",
+                                      "--wait-port-s", "5", "--metadata", "m.json"])
+    with pytest.raises(SystemExit):
+        packet_logger.main()

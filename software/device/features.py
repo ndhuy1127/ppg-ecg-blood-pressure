@@ -18,6 +18,8 @@ The features and flags are those of ``features-sqi-v2`` (week04.py) and
 not locked (SQI v1: locked on G2). BP is never read here.
 """
 
+from dataclasses import replace
+
 import numpy as np
 
 from software.data_io.live_monitor import adc_ceiling, led_codes
@@ -37,7 +39,23 @@ from software.signal_processing.pat_validity import (
 # v4 (2026-11-25): PAT feet anchored on R (fiducials.feet_after_r, rise-after-r-v1,
 # draft device-foot-v1: docs/protocol/device_ppg_foot_definition_v1.md); the PPG-only
 # features keep the feet of features-sqi-v2.
-VERSION = "device-features-v4"
+# v5 (2026-12-10): ECG samples tagged fast recovery (ETAG 001/011) keep their time
+# step but not their voltage (linear interpolation between valid samples before
+# filtering) and set ecg:fast_recovery, which stops PAT; a channel that leaves the
+# start or the end of the window uncovered sets stream:gap; each PPG sample is
+# compared with the ADC ceiling of the MAX30101 state in effect at its time, and a
+# sample at 0 counts as saturated whether or not that ceiling is known; each
+# channel, on its own, is filtered with up to FILTER_PAD_S of gap-free signal
+# before the window and then cut back (never a sample after t0); the PAT feet
+# follow the changes of fiducials.feet_after_r of the same date (bridge in
+# seconds, a rise reaching its size only after the next R is ambiguous).
+VERSION = "device-features-v5"
+# Seconds of gap-free signal before the window that the zero-phase filter may use
+# (2026-12-10): its start transient then falls before the window. SYNTHETIC check
+# of that date (200 sps, 0.5-8 Hz order 2): filtering the cut window alone moved
+# feet by up to 1.2 ms within 0.5 s of an edge, 0.16 ms at 1-2 s, < 0.02 ms from
+# 2 s on. The end of the window (t0) keeps that transient: nothing after t0 is used.
+FILTER_PAD_S = 5.0
 PPG_KEYS = ("0xF1", "0xF2", "0xF3", "0xF4")
 # LED lock states of a window (led_lock_status) that set ppg:led_not_locked.
 LOCK_NOT_HELD = ("no_lock_metadata", "not_applied", "applied_after_window_start",
@@ -46,12 +64,15 @@ LOCK_NOT_HELD = ("no_lock_metadata", "not_applied", "applied_after_window_start"
 A10_NOT_OK = ("flagged", "not_yet_scored")
 # Flags that stop PAT for a window (sync_10min_test_plan.md section 11.4).
 ECG_TIMING_FLAGS = ("ecg:timing_unverified", "ecg:afe_error")
-PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off")
+PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off", "ecg:fast_recovery")
 # MAX30001 CNFG_ECG (0x15) ECG_GAIN, D17:D16 (p. 53): the full scale of
 # sqi_hardware.ecg_full_scale_mv (50 mV = VREF 1 V / 20 V/V) holds for code 00 only.
 ECG_GAIN_SHIFT, ECG_GAIN_20 = 16, 0
 # ETAG of a valid ECG sample (000, 010 EOF; p. 65 Table 48): a fast-recovery word
-# (001, 011) carries no valid voltage and stays out of the lead-off level.
+# (001, 011) carries no valid voltage and stays out of the lead-off level and, from
+# v5, out of the filtered ECG (ecg_values). The firmware keeps no other tag as a
+# sample (firmware/drivers/max30001.c: FIFO empty ends the read, overflow and
+# reserved tags are dropped).
 ECG_VALID_ETAGS = (0, 2)
 LEAD_OFF_KEYS = ("ecg_lead_off_abs_mv", "ecg_lead_off_hold_s", "ecg_full_scale_mv")
 PAT_FOOT_KEYS = ("method", "rise_min_fraction", "ambiguous_fraction", "search_s")
@@ -112,6 +133,23 @@ def _valid_codes(series, rows):
     return codes[np.isin(etag, ECG_VALID_ETAGS)]
 
 
+def ecg_values(series, rows):
+    """(ECG values, number of fast-recovery samples) of ``rows`` (v5): every sample
+    keeps its time step; a sample whose ETAG is not valid gets the value
+    interpolated linearly in time between the nearest valid samples (held at the
+    ends), so its voltage bits never reach the filter or the R detector. NaN for
+    every sample when none is valid (the channel is then flagged nonfinite)."""
+    codes, etag = ecg_codes(series.value[rows])
+    invalid = ~np.isin(etag, ECG_VALID_ETAGS)
+    values = codes.astype(float)
+    if invalid.all():
+        return np.full(len(values), np.nan), int(invalid.sum())
+    if invalid.any():
+        t = series.t_us[rows]
+        values[invalid] = np.interp(t[invalid], t[~invalid], values[~invalid])
+    return values, int(invalid.sum())
+
+
 def ecg_lead_off(series, start_us, end_us, sqi):
     """(flag, quality) of the window [start_us, end_us), sync test plan 11.4 and
     SQI v1 section 3.3 (decided 2026-11-24): set when a valid ECG sample of
@@ -153,8 +191,10 @@ def check_ecg_gain(session, source_type):
 
 
 def load_config(config):
-    """(SignalConfig, PatRules) from ``configs/data/device_session_v1.json``; refuses
-    a config without the lead-off keys of device-features-v3."""
+    """(SignalConfig, PatRules) from a device session config (the current one is
+    ``configs/data/device_session_v2.json``; v1 has the same signal keys); refuses a
+    config without the lead-off keys of device-features-v3 or the ``pat_foot`` block
+    of device-features-v4."""
     missing = [k for k in LEAD_OFF_KEYS if k not in config.get("sqi_hardware", {})]
     if missing:
         raise ValueError(f"sqi_hardware lacks {missing} (device-features-v3, "
@@ -236,13 +276,43 @@ def led_lock_status(session, start_us, end_us, study):
     return "locked"
 
 
-def hardware_flags(series, rows_by_key, packets, session, colors, sqi, lock_status):
-    """SQI v1 section 3.3 flags and continuous indices for one window;
-    ``lock_status`` comes from ``led_lock_status``."""
+def ppg_adc_ceilings(session, t_us):
+    """ADC ceiling (``adc_ceiling``) in effect at each time of ``t_us``: that of the
+    last MAX30101 state at or before it (v5; before, the last configured state of
+    the whole session for every sample). NaN where no state is known yet or the
+    state in effect is not a configured chip state."""
+    states = sorted(((session.get("afe_config") or {}).get("MAX30101") or []),
+                    key=lambda s: (s["t_anchor_us"], s["first_seq"]))
+    ceilings = np.full(len(t_us), np.nan)
+    if not states:
+        return ceilings
+    anchors = np.array([s["t_anchor_us"] for s in states], dtype=float)
+    levels = np.array([adc_ceiling(s["registers"])
+                       if s["source"] == "chip" and s["configured"] else np.nan
+                       for s in states])
+    index = np.searchsorted(anchors, np.asarray(t_us, dtype=float), side="right") - 1
+    known = index >= 0
+    ceilings[known] = levels[index[known]]
+    return ceilings
+
+
+def uncovered(series, rows, start_us, end_us, gap_factor):
+    """True when the samples ``rows`` leave more than ``gap_factor`` sample periods
+    of [start_us, end_us) uncovered at its start or its end (v5): a gap at an edge
+    of the window, which the check between the first and the last sample misses."""
+    if not len(rows):
+        return True
+    t = series.t_us[rows]
+    limit = gap_factor * 1e6 / series.fs_nominal_hz
+    return bool(t[0] - start_us > limit or end_us - t[-1] > limit)
+
+
+def hardware_flags(series, rows_by_key, packets, session, colors, sqi, lock_status,
+                   window_us, gap_factor):
+    """SQI v1 section 3.3 flags and continuous indices for one window
+    ``window_us`` = (start_us, end_us); ``lock_status`` comes from
+    ``led_lock_status``; ``gap_factor`` is that of the signal config."""
     flags, quality = [], {}
-    states = [s for s in ((session.get("afe_config") or {}).get("MAX30101") or [])
-              if s["source"] == "chip" and s["configured"]]
-    ceiling = adc_ceiling(states[-1]["registers"]) if states else None
     # STATUS bit 2 (ECG lead-off) is no longer a flag (device-features-v3):
     # ecg:lead_off comes from the signal, see ecg_lead_off.
     bits = {0: "afe:fifo_overflow", 6: "ppg:alc_overflow"}
@@ -251,6 +321,8 @@ def hardware_flags(series, rows_by_key, packets, session, colors, sqi, lock_stat
         if not len(rows):
             flags.append("stream:gap")
             continue
+        if uncovered(s, rows, *window_us, gap_factor):
+            flags.append("stream:gap")
         for chain in np.unique(s.chain[rows]):
             idx = s.index[rows][s.chain[rows] == chain]
             for p in _packets_in(packets, key, int(chain), idx.min(), idx.max()):
@@ -273,16 +345,88 @@ def hardware_flags(series, rows_by_key, packets, session, colors, sqi, lock_stat
         if len(np.unique(s.chain[rows])) > 1:
             flags.append("stream:gap")
         if key in PPG_KEYS:
-            if ceiling is None:
-                quality[f"{colors.get(key, key)}_saturation_fraction"] = None
-            else:
-                fraction = float(np.mean(s.value[rows] >= ceiling))
-                quality[f"{colors.get(key, key)}_saturation_fraction"] = fraction
-                if fraction > sqi["adc_saturation_max_fraction"]:
-                    flags.append("ppg:adc_saturation")
+            # A sample at the ceiling of the state in effect at its time, or at 0
+            # (the floor: no light left, or ambient cancellation taking all of it),
+            # which needs no state (v5). The share of samples whose ceiling is not
+            # known is reported apart; the fraction then counts only their floor.
+            name = colors.get(key, key)
+            value = s.value[rows]
+            ceilings = ppg_adc_ceilings(session, s.t_us[rows])
+            known = np.isfinite(ceilings)
+            high = np.zeros(len(value), dtype=bool)
+            high[known] = value[known] >= ceilings[known]
+            fraction = float(np.mean(high | (value <= 0)))
+            quality[f"{name}_saturation_fraction"] = fraction
+            quality[f"{name}_ceiling_unknown_fraction"] = float(np.mean(~known))
+            if fraction > sqi["adc_saturation_max_fraction"]:
+                flags.append("ppg:adc_saturation")
     if lock_status in LOCK_NOT_HELD:
         flags.append("ppg:led_not_locked")
     return sorted(set(flags)), quality
+
+
+def _padded_rows(series, start_us, end_us, gap_factor):
+    """Rows of [start_us - FILTER_PAD_S, end_us) that run without a gap (over
+    ``gap_factor`` sample periods) into the window (v5); None when the window has no
+    sample or a gap of its own, which ``fiducials.prepare`` then flags on the window."""
+    window = _slice(series, start_us, end_us)
+    if not len(window):
+        return None
+    rows = _slice(series, start_us - FILTER_PAD_S * 1e6, end_us)
+    t = series.t_us[rows]
+    breaks = np.flatnonzero(np.diff(t) > gap_factor * 1e6 / series.fs_nominal_hz)
+    first = int(breaks[-1]) + 1 if len(breaks) else 0
+    if t[first] > series.t_us[window[0]]:
+        return None
+    return rows[first:]
+
+
+def _prefiltered(series, rows, values, signal, kind, clock_id, start_us):
+    """(Channel of the window, seconds of padding) from the padded ``rows``:
+    oriented and filtered once by ``fiducials.prepare``, then cut back to the
+    samples from ``start_us`` on. None when ``prepare`` flags the padded segment,
+    or the window's own unfiltered samples (flat, missing, nonfinite, timing): a
+    window flat inside, such as a PPG held at the ADC ceiling, keeps the flag it
+    had before v5 instead of carrying the filter's tail from the padding."""
+    t = series.t_us[rows]
+    keep = t >= start_us
+    _, _, issues, _ = fd.prepare(_channel(series, rows[keep], values[keep], clock_id),
+                                 replace(signal, filter_mode="none"), kind)
+    if issues:
+        return None
+    filtered, _, issues, _ = fd.prepare(_channel(series, rows, values, clock_id),
+                                        signal, kind)
+    if issues:
+        return None
+    pad_s = float((t[keep][0] - t[0]) / 1e6)
+    return _channel(series, rows[keep], filtered[keep], clock_id), pad_s
+
+
+def _prepared(series, rows, span, values_of, signal, kind, clock_id, start_us):
+    """How one channel enters ``extract_window`` under the plain config (v5; each
+    channel on its own, so the PPG features never depend on the ECG): (channel,
+    seconds of padding, rows the filter used). The channel is oriented and filtered
+    over its padding ``span`` (``_prefiltered``) or, failing that, over the window
+    alone as before v5 (padding None). A window whose own samples fail the checks
+    of ``fiducials.prepare`` (missing, flat, nonfinite, timing) goes in raw: those
+    checks come before the orientation and the filter, so the plain config flags
+    it as the configured one would. None when only the filter fails on the window
+    (too short for it): the caller passes that issue to ``extract_window`` for this
+    channel alone (2026-12-10; before, the whole ECG-colour pair went the pre-v5
+    way, so the PPG features depended on the ECG). Without a filter
+    (``filter_mode`` "none") there is no padding: it would change no sample."""
+    if span is not None and signal.filter_mode != "none":
+        padded = _prefiltered(series, span, values_of(span), signal, kind, clock_id,
+                              start_us)
+        if padded is not None:
+            return padded[0], padded[1], span
+    window = _channel(series, rows, values_of(rows), clock_id)
+    filtered, _, issues, _ = fd.prepare(window, signal, kind)
+    if not issues:
+        return _channel(series, rows, filtered, clock_id), None, rows
+    if fd.prepare(window, replace(signal, filter_mode="none"), kind)[2]:
+        return window, None, rows
+    return None
 
 
 def window_features(cuff, series, packets, session, config, identity):
@@ -290,8 +434,18 @@ def window_features(cuff, series, packets, session, config, identity):
 
     ``identity``: subject_id, session_id, recording, raw_sha256, source_type,
     clock_id. Every PPG colour is processed; ``pat_ppg_color`` names the one
-    reported as the cuff's PAT."""
+    reported as the cuff's PAT.
+
+    v5: each channel, on its own, is oriented and filtered over its gap-free
+    samples of [t0 - L - FILTER_PAD_S, t0) and cut back to the window before any
+    fiducial (``filter_pad_s`` gives the padding used, per channel); a channel that
+    cannot be padded (a gap in the window or right before it) is filtered on the
+    window alone, as before v5 (padding None), and the other channels keep theirs.
+    A channel whose window is too short for the filter enters raw, flagged with
+    that issue (``upstream_issues``), and gives no fiducial; the other channels
+    keep their own preparation (2026-12-10)."""
     signal, rules = load_config(config)
+    clock_id = identity["clock_id"]
     t0 = cuff["t0_us"]
     pre = config["window"]["primary_pre_s"]
     start = t0 - pre * 1e6
@@ -299,22 +453,40 @@ def window_features(cuff, series, packets, session, config, identity):
     rows = {key: _slice(s, start, t0) for key, s in series.items()}
     lock_status = led_lock_status(session, start, t0, bool(identity.get("subject_id")))
     hw_flags, hw_quality = hardware_flags(series, rows, packets, session, colors,
-                                          config["sqi_hardware"], lock_status)
+                                          config["sqi_hardware"], lock_status,
+                                          (start, t0), signal.gap_factor)
     if "0xE1" in series:
         check_ecg_gain(session, identity["source_type"])
         lead_off, quality = ecg_lead_off(series["0xE1"], start, t0, config["sqi_hardware"])
         hw_quality.update(quality)
         if lead_off:
             hw_flags = sorted({*hw_flags, "ecg:lead_off"})
+    # Orientation and filter are already applied to the prepared channels (v5).
+    plain = replace(signal, filter_mode="none", ecg_polarity=1, ppg_polarity=1)
+    has_ecg = "0xE1" in series and len(rows["0xE1"]) > 0
+    pads, ecg_prepared, ecg_issues = {}, None, []
+    if has_ecg:
+        s = series["0xE1"]
+        ecg = _channel(s, rows["0xE1"], ecg_values(s, rows["0xE1"])[0], clock_id)
+        span = _padded_rows(s, start, t0, signal.gap_factor)
+        ecg_prepared = _prepared(s, rows["0xE1"], span, lambda r: ecg_values(s, r)[0],
+                                 signal, "ecg", clock_id, start)
+        if ecg_prepared is None:
+            # Raw samples pass the checks, the filter does not (too short for it).
+            ecg_issues = fd.prepare(ecg, signal, "ecg")[2]
+        # Fast-recovery samples (ETAG 001/011) in the ECG the filter used: the window
+        # and the padding actually taken, none of what lies before a gap.
+        filtered_rows = rows["0xE1"] if ecg_prepared is None else ecg_prepared[2]
+        _, fast = ecg_values(s, filtered_rows)
+        hw_quality["ecg_fast_recovery_samples"] = fast
+        if fast:
+            hw_flags = sorted({*hw_flags, "ecg:fast_recovery"})
+        pads[s.name] = None if ecg_prepared is None else ecg_prepared[1]
     out = {"version": VERSION, "event_id": cuff["event_id"], "phase": cuff["phase"],
            "window_pre_s": pre, "hardware_flags": hw_flags,
            "hardware_quality": hw_quality, "led_lock_status": lock_status,
-           "by_color": {}}
-    has_ecg = "0xE1" in series and len(rows["0xE1"]) > 0
-    if has_ecg:
-        codes, _ = ecg_codes(series["0xE1"].value[rows["0xE1"]])
-        ecg = _channel(series["0xE1"], rows["0xE1"], codes, identity["clock_id"])
-    else:
+           "filter_pad_s": pads, "by_color": {}}
+    if not has_ecg:
         # No ECG sample in the window: PPG features are still computed, so the
         # cuff can enter PPG-only on every cuff (SAP endpoint 3, section 10); PAT
         # and ECG features stay empty (added 2026-11-14). The empty channel only
@@ -322,12 +494,25 @@ def window_features(cuff, series, packets, session, config, identity):
         out["missing"] = "ecg"
         out["hardware_flags"] = sorted({*hw_flags, "ecg:absent"})
         ecg = Channel(values=np.array([], dtype=np.int64),
-                      fs_hz=config["expected_rates_hz"]["0xE1"], unit="adc_code", clock_id=identity["clock_id"],
-                      timestamps=np.array([], dtype=float), timestamp_unit="s",
-                      processing_delay_s=None)
+                      fs_hz=config["expected_rates_hz"]["0xE1"], unit="adc_code",
+                      clock_id=clock_id, timestamps=np.array([], dtype=float),
+                      timestamp_unit="s", processing_delay_s=None)
     for key in [k for k in PPG_KEYS if k in series]:
-        ppg = _channel(series[key], rows[key], series[key].value[rows[key]],
-                       identity["clock_id"])
+        s = series[key]
+        span = _padded_rows(s, start, t0, signal.gap_factor)
+        ppg_prepared = _prepared(s, rows[key], span, lambda r, s=s: s.value[r], signal,
+                                 "ppg", clock_id, start)
+        upstream = {"ecg": ecg_issues, "ppg": []}
+        if ppg_prepared is None:
+            # Raw samples pass the checks, the filter does not (too short for it):
+            # the colour enters raw with that issue, and the ECG keeps its own
+            # preparation (2026-12-10).
+            ppg = _channel(s, rows[key], s.value[rows[key]], clock_id)
+            upstream["ppg"] = fd.prepare(ppg, signal, "ppg")[2]
+            pads[s.name] = None
+        else:
+            ppg, pads[s.name] = ppg_prepared[0], ppg_prepared[1]
+        ecg_used = ecg if ecg_prepared is None else ecg_prepared[0]
         timing_ok = not set(PAT_BLOCKING_FLAGS) & set(out["hardware_flags"])
         verified = has_ecg and timing_ok and all(series[k].latency_applied
                                                   for k in ("0xE1", key))
@@ -340,11 +525,11 @@ def window_features(cuff, series, packets, session, config, identity):
                     "source_type": identity["source_type"]}
         if identity.get("session_id"):
             metadata["session_id"] = identity["session_id"]
-        window = SignalWindow(metadata, ecg, ppg, alignment_verified=verified,
+        window = SignalWindow(metadata, ecg_used, ppg, alignment_verified=verified,
                               alignment_basis=("MCU esp_timer anchors, per-chain line "
                                                "fit, latency L from session metadata")
                               if verified else "")
-        result = extract_window(window, signal, VERSION_V2)
+        result = extract_window(window, plain, VERSION_V2, upstream_issues=upstream)
         validity = None
         color_flags = [f for f in result["flags"] if f not in LEGACY_PAT_FLAGS]
         legacy_flags = [f for f in result["flags"] if f in LEGACY_PAT_FLAGS]
@@ -364,17 +549,17 @@ def window_features(cuff, series, packets, session, config, identity):
             else:
                 # PAT feet anchored on R (v4); the PPG-only features above keep
                 # their own feet, found without R.
-                values, times, issues, _ = fd.prepare(ppg, signal, "ppg")
-                if issues:
+                values, times, issues, _ = fd.prepare(ppg, plain, "ppg")
+                if issues or upstream["ppg"]:
                     color_flags.append("pat:ppg_not_usable")
                 else:
                     pf = config["pat_foot"]
                     feet, foot_status, per_r = fd.feet_after_r(
-                        values, times, r, signal, rise_min_fraction=pf["rise_min_fraction"],
+                        values, times, r, plain, rise_min_fraction=pf["rise_min_fraction"],
                         ambiguous_fraction=pf["ambiguous_fraction"], search_s=pf["search_s"])
                     validity = pat_from_feet(r, feet, foot_status, per_r, rules)
                     color_flags.extend(validity["flags"])
-        out["by_color"][series[key].name] = {
+        out["by_color"][s.name] = {
             "channel": key, "features": result["features"],
             "flags": sorted(set(color_flags)), "legacy_pat_flags": legacy_flags,
             "quality": result["quality"], "fiducials": result["fiducials"],
@@ -411,6 +596,8 @@ def cuff_row(cuff, result, identity, color):
         "phase": cuff["phase"], "status": cuff["status"],
         "safety_stop": int(cuff["safety_stop"]),
         "led_readjusted": int(cuff["led_readjusted"]), "pilot": int(cuff["pilot"]),
+        "repeat_of_event_id": cuff.get("repeat_of_event_id") or "",
+        "repeat_reason": cuff.get("repeat_reason") or "",
         "sbp_mmhg": cuff["sbp_mmhg"],
         "dbp_mmhg": cuff["dbp_mmhg"], "window_pre_s": result["window_pre_s"],
         "ppg_color": color,

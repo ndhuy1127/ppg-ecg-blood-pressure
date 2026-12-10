@@ -187,6 +187,22 @@ class LiveMonitor:
                 window[name] -= value
         window["peak"] = max(b[2] for b in blocks)
 
+    def dc_summary(self):
+        """Per colour of the current windows: mean DC in % of the full scale,
+        samples at the ADC ceiling, packets with ALC overflow and the seconds of
+        samples held; a colour with no sample for ``DC_STALE_S`` is left out. For
+        the LED procedure of the session app (same windows as ``dc_line``)."""
+        out, now = {}, self.clock()
+        for channel in PPG_CHANNELS:
+            window = self.windows.get(channel)
+            if not window or not window["n"] or now - window["last_pc"] > DC_STALE_S:
+                continue
+            out[self.colors[channel]] = {
+                "mean_percent": 100 * window["total"] / window["n"] / ADC_FULL_SCALE,
+                "ceiling_samples": window["ceiling"], "alc_packets": window["alc"],
+                "samples": window["n"], "seconds": window["n"] * 1000 / window["fs_mhz"]}
+        return out
+
     def dc_line(self):
         """The DC text of the current windows, or None if none has samples."""
         parts, ceiling, alc, short = [], [], [], None

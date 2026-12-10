@@ -21,7 +21,7 @@ thuẫn, `quy_uoc_du_lieu.md` được ưu tiên.
 | Nguồn | ECG | PPG | Trạng thái |
 | --- | --- | --- | --- |
 | PulseDB Subset (công khai) | 125 Hz | 125 Hz | Suy ra từ shape: 1250 mẫu mỗi đoạn 10 giây; khớp với bài báo PulseDB, xem [provenance PulseDB](pulsedb_provenance.md), mục 6 |
-| Thiết bị prototype (V1-module) | 512 sps (MAX30001, chốt 2026-10-23) | 200 sps mỗi khe, MAX30101 ba khe xanh/đỏ/IR, `SMP_AVE = 1` (chốt 2026-10-24) | Giá trị danh định; tốc độ thực phải đo. Lý do và độ rộng xung PPG còn mở: [interface_power_sampling_v0.md, mục 4 và 6](../configs/hardware/interface_power_sampling_v0.md) |
+| Thiết bị prototype (V1-module) | 512 sps (MAX30001, chốt 2026-10-23) | 200 sps mỗi khe, MAX30101 ba khe xanh/đỏ/IR, `SMP_AVE = 1` (chốt 2026-10-24) | Giá trị danh định; tốc độ thực phải đo. Độ rộng xung PPG 411 µs (chốt 2026-11-27). Lý do: [interface_power_sampling_v0.md, mục 4 và 6](../configs/hardware/interface_power_sampling_v0.md) |
 
 Không giả định hai kênh dùng chung một tần số lấy mẫu hay một clock.
 
@@ -40,13 +40,24 @@ Không giả định hai kênh dùng chung một tần số lấy mẫu hay mộ
 
 Tính lại khi đổi số mẫu mỗi packet hay tốc độ lấy mẫu.
 
-## 4. Đầu ra của ingest phiên thiết bị (`device-session-v1`, đề xuất 2026-11-13, định dạng duyệt 2026-11-14)
+**Đo thật (2026-11-27, bo cổ tay ba chip, 21 phút ghi):** `raw.bin` 18,0 MB (khoảng 51 MB/giờ,
+khớp ước lượng); `samples.csv` 83,3 MB, `packets.csv` 22,5 MB, `t_rx_packets.csv` 10,5 MB,
+`rx_chunks.csv` 0,4 MB; tổng 134,6 MB. Với `packet_logger.py record --compress-tables` (thêm
+2026-11-27, ứng dụng buổi đo luôn bật) bốn bảng CSV lưu dạng `.gz`: 3,7 + 10,5 + 1,4 + 0,1 MB, tổng
+cả `raw.bin` 33,7 MB, tức khoảng **95 MB mỗi giờ ghi** thay vì khoảng 385 MB. Một buổi khoảng
+70 phút ghi: khoảng 110 MB kể cả đầu ra ingest; 70 buổi của nghiên cứu: khoảng 8 GB. Không file nào
+bị bỏ: `t_rx_packets.csv` (giờ PC nhận từng packet) không sinh lại được từ `raw.bin`.
+
+## 4. Đầu ra của ingest phiên thiết bị (`device-session-v2` hiện hành từ 2026-11-27; `device-session-v1` là lịch sử, đề xuất 2026-11-13, định dạng duyệt 2026-11-14)
 
 Giao diện giữa ingest, mốc/PAT và phân tích RQ1. Code:
 [session_ingest.py](../software/device/session_ingest.py),
 [features.py](../software/device/features.py), script
 [device_session.py](../scripts/device_session.py), config
-[device_session_v1.json](../configs/data/device_session_v1.json). Cách chạy và giới hạn ở
+[device_session_v2.json](../configs/data/device_session_v2.json) (từ 2026-11-27: v1 cộng mô hình
+trục thời gian ECG đường thẳng, PPG theo đoạn 10 s; v1 vẫn chạy với đường thẳng. Sửa 2026-12-06:
+trục ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng rồi mới ghi vào config; kế hoạch đo
+đồng bộ mục 9, "Sửa đổi 2026-12-06"). Cách chạy và giới hạn ở
 [device_session_pipeline.md](protocol/device_session_pipeline.md).
 
 ### 4.1. Đầu vào và nơi ghi
@@ -73,11 +84,13 @@ Giao diện giữa ingest, mốc/PAT và phân tích RQ1. Code:
   mục 7). Không có `0xD2` hoặc `LED_PW` đổi trong phiên thì không cộng và gắn cờ
   `slot_offset_unknown`.
 - L là null thì thời gian không trừ L, kênh mang cờ `latency_unknown`, và PAT không được tính
-  (`pat:upstream_delay_unknown`).
+  (`pat:upstream_delay_unknown`). Với mốc FIFO, L của ECG và PPG chỉ được ghi sau khi loạt xác
+  nhận của kế hoạch đo đồng bộ mục 11.9 đạt (Packet Schema V0.2, ghi chú đầu mục 7, chốt
+  2026-12-06).
 - `timebase.csv`: `device_session_id, channel, chain_id, n_anchors, a_us, b_us, fs_hz,
   residual_sd_us, residual_block_max_us, anchor_source, nominal_rate, latency_l_us`. Chuỗi chỉ có
   một mốc dùng tốc độ danh định (`nominal_rate = True`, cờ `single_anchor_nominal_rate`).
-  `residual_block_max_us` (thêm 2026-11-15, chờ duyệt) là trị tuyệt đối lớn nhất của trung vị
+  `residual_block_max_us` (thêm 2026-11-15, chốt 2026-12-10) là trị tuyệt đối lớn nhất của trung vị
   phần dư theo khối 10 s, đúng thống kê của tiêu chí A3 (khối cuối dưới 5 s gộp vào khối trước;
   trống khi chuỗi dưới 3 mốc); vượt 0,2 ms thì có cờ `timebase_residual_above_a3` (chỉ báo,
   thời gian mẫu không đổi).
@@ -116,6 +129,26 @@ pilot, note`
   thiếu `cuff_end` thì gắn cờ `cuff_end_missing`; M1/M2 thiếu mốc pha thì `phase_mark_missing`.
 - `recording` là tên thư mục bản ghi; một buổi nhiều bản ghi dùng chung một nhật ký.
 
+**`cuff-log-v2` (chốt 2026-11-27, [SAP v1](protocol/sap_v1.md) mục 2; cài cùng ngày trong
+`session_ingest.read_cuff_log`, `device_session.py` từ chối v1 với dữ liệu người).** Giữ nguyên mọi
+cột trên, thêm hai cột ở cuối:
+
+- `repeat_of_event_id`: trống ở lượt gốc; ở lượt đo lại là `event_id` của lượt ngay trước nó ở
+  cùng vị trí trong lịch. Lượt đó phải có trước, cùng người, cùng buổi và cùng `phase`, kể cả khi
+  hai lượt nằm ở hai bản ghi khác nhau (MCU khởi động lại).
+- `repeat_reason`: trống ở lượt gốc; ở lượt đo lại là `no_result` (lượt trước xả bình thường mà
+  không ra số) hoặc `observed_motion` (người vận hành thấy cử động trong 60 s trước cuff và ghi
+  trước `t0`).
+- Chỉ M0 được có lượt đo lại; ingest từ chối lượt đo lại ở M1, M2, liên kết tới lượt không có hay
+  ở dòng sau, lượt `device_error`, `no_result` khi lượt trước có số, một lượt bị đo lại hai lần,
+  quá 2 lượt đo lại mỗi buổi, lượt đo lại có `t0` không sau `t0` của lượt nó đo lại (cùng bản ghi và
+  phiên MCU), quá số lượt gốc của lịch (M0 hai, M1 một, M2 một; một lượt đo lại thiếu liên kết sẽ
+  vượt số này), và dòng thiếu hay thừa cột. Điều kiện "cử động ghi trước `t0`" của `observed_motion` do ứng dụng
+  buổi đo kiểm trên nhật ký buổi; ingest không thấy nhật ký đó.
+- Tên version ghi ở dòng đầu của nhật ký buổi của ứng dụng và trong provenance của ingest; đọc
+  nhầm version thì dừng.
+- Bảng đặc trưng (mục 4.6) mang hai cột này sang để phân tích chọn nhãn cho mỗi vị trí.
+
 `cuffs.json`: mỗi lần cuff có `t0_us`, `cuff_end_us`, cửa sổ lưu `stored_window_us` =
 `[t0 − 60 s, t0)`, các cửa sổ phân tích `pre_10s`, `pre_20s`, `pre_30s`, `pre_60s`
 (protocol 6.2), đoạn bơm `cuff_inflating_us` = `[t0, cuff_end]`, `inflation_s`,
@@ -135,7 +168,8 @@ sự kiện theo mã, số marker, số lần cuff theo `status`, `issue_counts`
 Đầu vào của [run_rq1_analysis.py](../scripts/run_rq1_analysis.py). Một dòng mỗi lần cuff:
 
 `subject_id, session_id, session_start_utc, recording, event_id, phase, status, safety_stop,
-led_readjusted, pilot, sbp_mmhg, dbp_mmhg, window_pre_s, ppg_color, ppg_rise_time_ms,
+led_readjusted, pilot, repeat_of_event_id, repeat_reason, sbp_mmhg, dbp_mmhg, window_pre_s,
+ppg_color, ppg_rise_time_ms,
 ppg_width50_ms, ppg_amplitude, ppg_hr_bpm, ecg_hr_bpm, ecg_rmssd_ms, pat_ms,
 pat_sqi_v2_median_ms, pat_n_valid, flags, source_type`
 
@@ -149,7 +183,7 @@ pat_sqi_v2_median_ms, pat_n_valid, flags, source_type`
   PAT và đặc trưng ECG để trống.
 - Kênh PPG phủ quá ít cửa sổ để tìm chân sóng (dưới 0,7 s) hay có thời gian không tăng thật sự
   thì có cờ `pat:no_foot_span` và PAT để trống (thêm 2026-11-15); buổi vẫn chạy tiếp.
-- `ppg:led_not_locked` (sửa 2026-11-15, chờ duyệt): máy không chạy với mã LED đã khóa trong cửa
+- `ppg:led_not_locked` (sửa 2026-11-15, chốt 2026-12-10): máy không chạy với mã LED đã khóa trong cửa
   sổ, hay không xác minh được điều đó; trạng thái chi tiết (`led_lock_status`) ghi ở
   `cuff_features.json` ([SQI v1](protocol/sqi_specification_v1.md) mục 3.3). Phân tích RQ1 bỏ
   lần cuff mang cờ này khỏi hiệu chuẩn, tập chính và tập học ([SAP v1](protocol/sap_v1.md) mục 2).

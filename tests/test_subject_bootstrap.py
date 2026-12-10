@@ -124,12 +124,12 @@ def test_contrast_ci_methods_known_answers(monkeypatch):
         assert got["percentile"]["bounds"] == pytest.approx([3, 5])
         # Student t, 50 %: t(1; 0.75) = 1, so 4 -/+ 1 * 2.
         assert got["student_t"]["bounds"] == pytest.approx([2, 6])
-        # Bootstrap-t: each draw's t is 0 ([A,B] is centred; [B,B] and [A,A] have
-        # SE 0), so the interval collapses on the mean.
-        assert got["bootstrap_t"]["bounds"] == pytest.approx([4, 4])
-        assert got["bootstrap_t"]["status"] == "degenerate"
-        # The envelope takes the wider limit on each side.
-        assert got["t_envelope"]["bounds"] == pytest.approx([2, 6])
+        # Bootstrap-t: [A,B] sits at the mean (t = 0); [B,B] and [A,A] have SE 0
+        # away from the mean, and no t* other than 0 can stand for them, so the
+        # interval is not defined, nor the envelope that takes its limits
+        # (2026-12-10; before, every t was 0 and the interval collapsed on the mean).
+        for method in ("bootstrap_t", "t_envelope"):
+            assert got[method] == {"bounds": None, "status": "undefined"}, method
         assert got["bca"]["status"] == "ok"
     # Without the methods, the result is exactly that of earlier versions.
     monkeypatch.setattr("software.evaluation.subject_bootstrap.np.random.default_rng",

@@ -96,13 +96,24 @@ def _unmatched(r_times, foot_times, pairs, ecg_times, ppg_times, config):
 
 
 def extract_window(window: SignalWindow, config: SignalConfig,
-                   version: str = VERSION) -> dict:
+                   version: str = VERSION, upstream_issues=None) -> dict:
     """Only read ECG/PPG; never read ABP, BP labels, demographics or future data.
 
     ``version`` is features-sqi-v1 (default, unchanged) or features-sqi-v2.
+    ``upstream_issues`` (added 2026-12-10 for device-features-v5): issues of
+    ``prepare`` that the caller already found for a channel, by kind ("ecg",
+    "ppg"), and that ``config`` cannot see, such as a window too short for the
+    filter of a channel prepared beforehand; the channel counts as if ``prepare``
+    had returned them. None (default) changes nothing.
     """
     if version not in VERSIONS:
         raise ValueError(f"version must be one of {VERSIONS}")
+    upstream_issues = {} if upstream_issues is None else dict(upstream_issues)
+    if set(upstream_issues) - {"ecg", "ppg"} or any(
+            not isinstance(v, (list, tuple))
+            or any(not isinstance(i, str) or not i for i in v)
+            for v in upstream_issues.values()):
+        raise ValueError("upstream_issues maps 'ecg'/'ppg' to lists of issue names")
     if (config.r_method, config.foot_method) != DEFAULT_METHODS:
         # Output would be labelled features-sqi-v1 without being v1. Using a
         # candidate method in features needs a new version once it is chosen.
@@ -148,6 +159,7 @@ def extract_window(window: SignalWindow, config: SignalConfig,
     for kind in ("ecg", "ppg"):
         channel = getattr(window, kind)
         values, times, issues, fraction = prepare(channel, config, kind)
+        issues = [*issues, *(i for i in upstream_issues.get(kind, ()) if i not in issues)]
         prepared[kind] = (values, times)
         channel_issues[kind] = [f"{kind}:{issue}" for issue in issues]
         quality[f"{kind}_finite_fraction"] = fraction
