@@ -67,7 +67,7 @@ Phần có thể vẫn là đóng góp thì hẹp hơn ([tổng quan](literature
 
 Giới hạn của nhận định này:
 
-- Nhận định chỉ dựa trên phạm vi đã tra: PubMed, Europe PMC, OpenAlex, giai đoạn 2022–2026; thêm lần tra ngày 2026-12-01 (OpenAlex 2010–2026 và tra web trên PubMed, PMC, arXiv, medRxiv, trang nhà xuất bản; tổng quan mục 2.3). Chưa tra IEEE Xplore, Scopus, Web of Science.
+- Nhận định chỉ dựa trên phạm vi đã tra: PubMed, Europe PMC, OpenAlex, giai đoạn 2022–2026; thêm lần tra ngày 2026-12-01 (OpenAlex 2010–2026 và tra web trên PubMed, PMC, arXiv, medRxiv, trang nhà xuất bản; tổng quan mục 2.3). Ngày 2026-12-11 thêm bốn truy vấn trên IEEE Xplore cho RQ-A của bài 1, cùng phép so với RQ1 ([tổng quan](literature/literature_update_2026-10-29.md) mục 2.5), trong tiêu đề của 47 bản ghi và 10 abstract đã xem chưa thấy mô tả phép so này. Chưa tra Scopus, Web of Science.
 - Đã đối chiếu với toàn văn N6 ngày 2026-10-30: N6 chỉ thỏa một phần điều kiện về khoảng cách giữa các phiên, không thỏa các điều kiện còn lại ([tổng quan](literature/literature_update_2026-10-29.md) mục 5.1).
 - Đã đối chiếu với toàn văn S4 ngày 2026-10-30: S4 thỏa một phần điều kiện về khoảng cách giữa các phiên và gần thỏa điều kiện về hiệu chuẩn, nhưng không tách riêng PAT, không so ghép cặp theo người, không có δ, ECG có điện cực ở ngực và không có nghiệm pháp ([tổng quan](literature/literature_update_2026-10-29.md) mục 5.1). Ngày 2026-10-29 nhóm đã định chỉ dùng abstract vì tưởng S4 chỉ có bản trả phí; bản miễn phí trên trang Microsoft Research được tìm thấy ngày 2026-10-30.
 - Khoảng cách phiên (sửa 2026-12-11): SAP v1 mục 2 khóa phiên 2 cách phiên 1 từ 7 tới 28 ngày (chốt 2026-11-27), nên không còn trùng mốc 24 giờ của S4. Bản trước ghi protocol cho phép cách một ngày.
