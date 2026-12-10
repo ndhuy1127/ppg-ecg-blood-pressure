@@ -47,7 +47,7 @@
 | Huy | Mã hóa bản Aurora-BP đã tải (đang ở ổ chưa mã hóa, lệch kế hoạch bài 1 mục 7.1) | Xong trước khi đọc dạng sóng; ghi ngày. **Xong 2026-12-10:** ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc`, SHA-256 17/17 file khớp ([kế hoạch bài 1](PAPER1_PUBLIC_DATA_16W.md) mục 7.1) |
 | Huy | **SAP bài 1, khung:** estimand, nhãn, mốc hiệu chuẩn, tập đánh giá, mô hình, đối chứng, đa kiểm định (kế hoạch bài 1, giai đoạn 1) | Bản khung có commit trước 13/12 |
 | Huy | Báo cáo Tuần 12 | Có commit |
-| Huy (nếu còn thời gian) | Đọc toàn văn bài gốc CAS-BP (Hình 5, Hình 8, Bảng V), N44 phần sau Bảng 3, N46; tách tài liệu câu hỏi nghiên cứu thành bài 1 và bài 2 | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44; nếu chưa xong chuyển Tuần 13 |
+| Huy (nếu còn thời gian) | Đọc toàn văn bài gốc CAS-BP (Hình 5, Hình 8, Bảng V), N44 phần sau Bảng 3, N46; tách tài liệu câu hỏi nghiên cứu thành bài 1 và bài 2 | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44; nếu chưa xong chuyển Tuần 13. **Xong 2026-12-11:** bảng ở [câu hỏi nghiên cứu bài 1](../research_questions_paper1.md) mục 4; tài liệu câu hỏi nghiên cứu đã tách, [v0.4](../research_questions_v0.1.md) giữ cho bài 2. Còn mở: N60 mới đọc abstract, phụ lục N44 chưa mở, N20 chưa loại trừ được |
 
 ## Phụ thuộc giữa các việc
 

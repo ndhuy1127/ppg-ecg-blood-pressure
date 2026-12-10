@@ -10,7 +10,8 @@
 >   mà không dùng huyết áp (mục 13). "Chốt 2026-12-08" là các mục điền từ tài liệu và cấu trúc file
 >   Aurora-BP trước Cổng A, chỉ đọc cột không phải huyết áp ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
 >   mục 7.4).
-> - **Nguồn:** kế hoạch bài 1 mục 1 và 7; [đề cương CAS-BP](../literature/cas_bp_access_request.md)
+> - **Nguồn:** kế hoạch bài 1 mục 1 và 7; [câu hỏi nghiên cứu bài 1](../research_questions_paper1.md)
+>   (lý do, đối chứng và bảng so thiết kế; thêm 2026-12-11); [đề cương CAS-BP](../literature/cas_bp_access_request.md)
 >   mục 4 (phạm vi được phép dùng dữ liệu); [ghi chép Aurora-BP](../literature/aurora_bp_access_and_variables.md);
 >   [SAP v1](sap_v1.md) của bài 2 (kiểu khoảng tin cậy, đa kiểm định và cách đọc theo δ dùng lại ở
 >   đây); [định nghĩa chân sóng](device_ppg_foot_definition_v1.md).
