@@ -97,7 +97,7 @@ Chú thích:
 | Suy luận thống kê | MAE theo người gộp lượt → ngày → người; hai mô hình chấm trên cùng hàng tính được ΔPAT và cả bốn đặc trưng; CI bootstrap theo người; Holm; SAP khóa trước khi mở biến huyết áp | 5-fold theo người; t-test giữa các ngày và giữa tổ hợp; không có CI theo người | Kiểm định chéo giữ nguyên người; 100 lần bootstrap 90 % số người, Welch t-test trên giá trị bootstrap; báo bias và SD, không báo MAE | Kiểm định theo người; tập người chấm đổi theo mốc chân sóng | 5-fold theo người | 3 × 5-fold theo người; CI bootstrap theo người; Holm chỉ cho hai endpoint chính, khoảng ở Bảng 4 là thăm dò, không hiệu chỉnh; preprint |
 | Kết quả liên quan tới RQ-A (mmHg) | — | Mô hình "PTT" có hiệu chuẩn: MAE SBP 9,20–9,26, DBP 6,59–6,78, so với baseline 8,46 / 5,78; tốt nhất SBP 7,38 (AdaBoost), DBP 5,13 (SVM), ở α = 0,6 (bài không nói α chọn trên tập nào) | SD SBP / DBP, nhánh nghe tim, mọi người: optical 10,0 / 7,60; smart watch 10,1 / 7,66; static 10,2 / 7,87; zero 10,3 / 8,12 | SBP: PAT tốt nhất 14,23 so với baseline 13,04 (p = 0,118); DBP: 9,67 so với 10,91 (p = 0,0018) | Thêm PAT, MAE SBP 10,25 → 9,32 (đái tháo đường) và 9,06 → 8,30 (không); DBP 4,87 → 4,68 và 4,94 → 4,82 | Bảng 4: có biến thời gian, PPG giảm MAE 0,315 / 0,209 (không ngữ cảnh) và 0,214 / 0,135 (có ngữ cảnh); nhánh hiệu chuẩn 8,426 / 6,472, bỏ biến thời gian 10,021 / 6,807; giữ ba lần cuff đầu 9,790 / 6,767 (Bảng 3) |
 | Bài 1 khác ở | — | Thêm riêng ΔPAT sau hiệu chuẩn, hiệu MAE theo người có CI; mốc một lượt; mức phạt chọn ở vòng trong; đặc trưng lấy hiệu so với mốc | Tách riêng ΔPAT; MAE và hiệu theo người | Có mô hình PPG; mọi mô hình chấm trên cùng tập người và hàng | Mốc chỉ từ lần đo ban đầu; chấm ở lần khám sau | Có ΔPAT; chỉ chấm lần khám sau |
-| Mức đã đọc | — | Toàn văn (2026-10-30); kiểm lại Hình 5–8, A1 và Bảng IV, V, A2 ngày 2026-12-11 | Toàn văn (2026-10-30) | Toàn văn bản tác giả (2026-12-01) | Toàn văn tới phần Kết quả (2026-12-01) | Toàn bộ phần chính bản HTML (2026-12-11); phụ lục chưa mở |
+| Mức đã đọc | — | Toàn văn (2026-10-30); kiểm lại Hình 5–8, A1 và Bảng IV, V, A2 ngày 2026-12-11 | Toàn văn (2026-10-30) | Toàn văn bản tác giả (2026-12-01) | Toàn văn tới phần Kết quả (2026-12-01) | Toàn bộ phần chính bản HTML (2026-12-11); Bảng S10 của phụ lục chưa xem được (mục 7) |
 
 ## 5. Các bài khác trên cùng dữ liệu hoặc cùng câu hỏi phụ
 
@@ -121,7 +121,15 @@ Chú thích:
   ở ngày sau; CAS-BP không có xanh lá.
 - **N20** (Liu và cộng sự, *IEEE JBHI* 2024; chỉ abstract, toàn văn đóng): cùng nhóm tác giả với N6,
   dùng cả CAS-BP và Aurora-BP. Abstract không cho biết bài có tách mô hình PPG với PPG + PAT hay chấm
-  ở ngày sau, nên chưa loại trừ được.
+  ở ngày sau, nên chưa loại trừ được. Ngày 2026-12-11 chưa tìm được bản mở qua OpenAlex hay Semantic
+  Scholar; IEEE Xplore yêu cầu đăng nhập để đọc tiếp.
+- **BP-LLaMA** (Liu và cộng sự, *IEEE Trans Comput Biol Bioinform*, bản sớm online 2026-10-30; chỉ
+  abstract, tìm thấy trên IEEE Xplore ngày 2026-12-11): chung tác giả với N6 và N20 (Liu ZD, Miao F,
+  Li Y); đặc trưng từ ECG và PPG đưa vào LLaMA3-8B, trên CAS-BP và Aurora-BP, có chế độ hiệu
+  chuẩn. Abstract báo lợi ích của tri thức BP và thông tin người dùng trong phép bỏ thành phần; phần đã
+  đọc không mô tả phép bỏ riêng PAT, mốc hiệu chuẩn hay ngày chấm.
+- **SO-MoE** (Chen và cộng sự, *Proc IEEE EMBC* 2025; chỉ abstract): CAS-BP hơn 700 người; abstract
+  không nói tín hiệu đầu vào, mốc hiệu chuẩn hay ngày chấm.
 - **S6** (Mehta và cộng sự, *Sci Rep* 2024; đọc lại toàn văn trên PMC ngày 2026-12-11): trên Aurora-BP,
   Bảng 8 đo thông tin tương hỗ giữa SBP và từng đặc trưng, kể cả rPAT và dạng lấy hiệu so với giá trị
   nền (hiệu giữa hai tư thế); mọi đặc trưng gộp lại chỉ chiếm 9,89 % entropy của SBP. Đây là phân tích thông tin, không phải
@@ -146,7 +154,7 @@ Chú thích:
 
 **Câu nên viết trong bài:** "Trong các nguồn đã tra (PubMed, Europe PMC, OpenAlex, và tra web trên
 PMC, arXiv, medRxiv, trang nhà xuất bản, tới 2026-12-01; ngày 2026-12-11 thêm các bài trích dẫn N6 từ 06/2025 và các bài trích
-dẫn S4 từ 09/2026 trên OpenAlex; chưa tra có hệ thống IEEE Xplore, Scopus, Web of Science), chúng tôi
+dẫn S4 từ 09/2026 trên OpenAlex, và bốn truy vấn trên IEEE Xplore; chưa tra Scopus, Web of Science), chúng tôi
 chưa thấy nghiên cứu ước lượng theo cặp, trên cùng người và cùng lần đo, mức thay đổi MAE khi thêm
 riêng ΔPAT vào cùng bộ đầu vào PPG, dùng một lần đo ở buổi đầu làm mốc hiệu chuẩn và chấm riêng các
 lần khám sau." Không viết "đầu tiên". Câu kết quả đi kèm phải nói ước lượng chỉ áp cho mô hình ridge
@@ -154,15 +162,20 @@ với bốn đặc trưng PPG định trước; bộ đặc trưng PPG lớn hơ
 
 Giới hạn:
 
-- N20 chưa loại trừ được (mục 5).
-- Hai bài *JBHI* dùng CAS-BP (BpBLS, [10.1109/jbhi.2025.3640660](https://doi.org/10.1109/jbhi.2025.3640660);
-  bài few-shot, [10.1109/jbhi.2026.3665810](https://doi.org/10.1109/jbhi.2026.3665810)) mới đọc
-  abstract, chưa rõ mốc hiệu chuẩn và ngày chấm.
-- N44 là preprint; phụ lục chưa mở, trong đó Supplementary Table S10 có mọi phép so có điều kiện. Nhận
-  định ở đây chỉ dựa trên phần chính.
+- N20 chưa loại trừ được: chưa tìm được bản mở, IEEE Xplore yêu cầu đăng nhập (mục 5).
+- Ngoài N20 và N60, bốn bài dùng CAS-BP sau đây mới đọc abstract, chưa rõ mốc hiệu chuẩn và ngày chấm: BpBLS
+  ([10.1109/jbhi.2025.3640660](https://doi.org/10.1109/jbhi.2025.3640660)), bài few-shot
+  ([10.1109/jbhi.2026.3665810](https://doi.org/10.1109/jbhi.2026.3665810)), BP-LLaMA
+  ([10.1109/tcbbio.2026.3748973](https://doi.org/10.1109/tcbbio.2026.3748973), dùng ECG và PPG trên
+  cả CAS-BP và Aurora-BP) và SO-MoE ([10.1109/embc58623.2025.11251555](https://doi.org/10.1109/embc58623.2025.11251555)).
+- N44 là preprint; phần chính cho biết Supplementary Table S10 báo các phép so có điều kiện và tương
+  tác. Chưa xem được S10: trang arXiv v1 không liệt kê tệp phụ, gói mã nguồn TeX chưa mở, phụ lục bản
+  V38 trong kho code của tác giả không có bảng này (kiểm 2026-12-11). Nhận định ở đây chỉ dựa trên
+  phần chính.
 - N60 chỉ đọc abstract.
-- Hai lượt tra ngày 2026-12-11 chỉ là tra bài trích dẫn, đọc tiêu đề và 18 abstract, không thay được
-  tra theo từ khóa ([tổng quan](literature/literature_update_2026-10-29.md) mục 2.4).
+- Lượt tra bài trích dẫn ngày 2026-12-11 đọc tiêu đề và 18 abstract; bốn truy vấn IEEE Xplore cùng
+  ngày sàng lọc tiêu đề 47 bản ghi và đọc 10 abstract
+  ([tổng quan](literature/literature_update_2026-10-29.md) mục 2.4, 2.5).
 - Bảng và nhận định ở đây là lượt đọc trong nhóm, không phải bình duyệt.
 
 ## 8. Quan hệ với bài 2
