@@ -110,7 +110,7 @@ Không đặt việc. Đọc lại bản nháp nếu có thời gian.
 
 | Tuần | Mốc phần cứng | Liên quan bài 1 |
 | --- | --- | --- |
-| 11–14 | G2 trên bàn (06/12, muộn nhất 27/12): bring-up, đồng bộ 10 phút, chạy liên tục 120 phút. **Lùi, chốt 2026-12-06:** mục tiêu 13/12, hạn cuối giữ 27/12 ([báo cáo Tuần 11](../../reports/weekly/week_11/README.md) mục 7) | Không phụ thuộc. G2 trượt qua 13/12 thì SAP được lùi tới 03/01 (mục 6) |
+| 11–14 | G2 trên bàn (06/12, muộn nhất 27/12): bring-up, đồng bộ 10 phút, chạy liên tục 120 phút. **Lùi, chốt 2026-12-06:** mục tiêu 13/12, hạn cuối giữ 27/12 ([báo cáo Tuần 11](../../reports/weekly/week_11/README.md) mục 7). **Đạt, chốt 2026-12-10** (kết quả 2026-12-08: A1–A6, A9, A10, A11 đạt, A8 không đánh giá được; [kế hoạch đo đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md)); SAP bài 1 không phải lùi | Không phụ thuộc. G2 trượt qua 13/12 thì SAP được lùi tới 03/01 (mục 6) |
 | 12–14 | Định nghĩa foot v1 (25/12) | **Dùng chung**: foot v1 áp cho Aurora, CAS-BP và thiết bị |
 | 15–19 | Theo kế hoạch tuần: ứng dụng buổi đo, kiểm logger, chuẩn bị pilot | Thiết bị đã chốt kênh xanh lá cho PAT (duyệt 2026-11-14), cùng màu với Aurora-BP; phân tích bước sóng trên CAS-BP chỉ là thăm dò, không chặn phần cứng |
 | 22 trở đi | Theo kế hoạch tuần | Kết quả bài 1 (độ ổn định đặc trưng) chỉ đưa vào SAP bài 2 khi có trước commit khóa SAP v1, và không đổi quy tắc δ của bài 2: δ bài 2 theo [SAP v1](../protocol/sap_v1.md) mục 8 (σ_rep từ M0 của pilot, có trần). Có sau khi khóa thì chỉ dùng ở phần bàn luận (sửa 2026-12-10) |
@@ -145,7 +145,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | Mục | Quyết định | Lý do |
 | --- | --- | --- |
 | Nêu Aurora-BP trong đề cương CAS-BP | Có ([hồ sơ CAS-BP](../literature/cas_bp_access_request.md) mục 4.6): hai bộ phân tích riêng, không gộp, không liên kết bản ghi, không dùng mô hình học từ bộ này cho bộ kia; xin xác nhận việc báo hai kết quả cạnh nhau | Không nói trước thì việc báo cạnh nhau có thể bị coi là vi phạm điều khoản "không kết hợp nguồn" khi bài đăng |
-| Nơi lưu | Máy cá nhân của người có tên trong đơn: mã hóa ổ đĩa (Device encryption của Windows; không có thì dùng ổ chứa VeraCrypt), tài khoản có mật khẩu; ngoài thư mục repo và ngoài thư mục đồng bộ đám mây (ví dụ `D:\datasets\cas_bp\`, `D:\datasets\aurora_bp\`); code nhận đường dẫn qua config. **Lệch 2026-12-08:** bản Aurora-BP của Huy tải vào `D:\datasets\aurora_bp\` khi ổ chưa mã hóa; mã hóa trước khi đọc dạng sóng, ghi ngày khi xong. Linh tải thẳng vào ổ đã mã hóa | DUA chỉ yêu cầu kiểm soát truy cập. Windows 11 Home không tạo được ổ ngoài mã hóa BitLocker |
+| Nơi lưu | Máy cá nhân của người có tên trong đơn: mã hóa ổ đĩa (Device encryption của Windows; không có thì dùng ổ chứa VeraCrypt), tài khoản có mật khẩu; ngoài thư mục repo và ngoài thư mục đồng bộ đám mây (ví dụ `D:\datasets\cas_bp\`, `D:\datasets\aurora_bp\`); code nhận đường dẫn qua config. **Lệch 2026-12-08:** bản Aurora-BP của Huy tải vào `D:\datasets\aurora_bp\` khi ổ chưa mã hóa; mã hóa trước khi đọc dạng sóng, ghi ngày khi xong. **Đã mã hóa 2026-12-10:** máy của Huy không bật được Device encryption, nên chép cả thư mục (dữ liệu Zenodo, danh sách nhóm phát triển, `gate_a_tools`) vào ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc` (AES, NTFS, 10 GB; mount khi dùng); SHA-256 của 17/17 file khớp bản gốc, 8 file Zenodo khớp bảng ở mục 7.4; bản chưa mã hóa `D:\datasets\aurora_bp\` đã xóa cùng ngày (trên SSD, xóa không bảo đảm xóa hẳn dữ liệu cũ). Code nhận đường dẫn ổ đã mount qua config. Linh tải thẳng vào ổ đã mã hóa | DUA chỉ yêu cầu kiểm soát truy cập. Windows 11 Home không tạo được ổ ngoài mã hóa BitLocker |
 | Hạn giữ dữ liệu | Đến 31/12/2027 rồi xóa; còn sửa bài thì xin gia hạn | Bài nộp khoảng 04/2027, vòng phản biện có thể cần chạy lại |
 | Văn bản miễn xét duyệt | Không chờ văn bản để gửi đơn CAS-BP; đơn ghi "đã xin, gửi khi có" | Không để hạn 11/12 phụ thuộc thủ tục của trường |
 | Người tải Aurora-BP | Linh và Huy, mỗi người tự tải (trang Zenodo: ai dùng phải tự lấy quyền truy cập, không chép cho nhau); Đức Anh chỉ xem bảng, hình tổng hợp. Tải sau khi thầy đồng ý và nhóm đọc xong DUA. Huy tải trước Cổng A; Linh tải khi bắt đầu làm với dữ liệu (sửa 2026-12-10), không cần cho Cổng A | Tải là chấp nhận DUA |
@@ -178,7 +178,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời.
 - Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Huy đã tải bản thứ nhất ngày
   2026-12-08, kiểm kê và đếm không mở cột huyết áp (mục 7.4). Còn: Linh review script đếm trước
-  11/12 (sửa 2026-12-10, mục 7.4); mã hóa bản của Huy trước khi đọc dạng sóng.
+  11/12 (sửa 2026-12-10, mục 7.4). Bản của Huy đã mã hóa 2026-12-10 (mục 7.1).
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
   CAS-BP có dùng chung giữa các lượt không; giờ trong ngày của CAS-BP có tin được không. Các mục của
   Aurora-BP đã kiểm 2026-12-08 (mục 7.4).
@@ -239,10 +239,10 @@ ngồi kế tiếp (cùng vị trí tay).
 | Hai giao thức | **Không gộp.** Kiểm định xác nhận chỉ trên giao thức dao động kế; giao thức nghe tim là ước lượng mô tả định trước, luôn báo cạnh nhau | Điều kiện gộp không đạt (SAP mục 3.2). Bài gốc kết luận loại tham chiếu và tư thế so với lúc hiệu chuẩn đều ảnh hưởng sai số |
 | Mốc dao động kế | **Chỉ tay trên đùi**, không lùi sang vị trí khác; tay giơ là độ nhạy định trước | Tay giơ phải tự giữ tay, có thể đổi huyết áp, PEP và gây chuyển động; cửa sổ trước cuff có thể chứa lúc nâng tay. Tay giơ có nhiều người qua ngưỡng chất lượng hơn (355 so với 224), nhưng chọn theo số đó là chọn theo dữ liệu. Bài gốc: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn |
 | Công sức | Dự báo **108 giờ người**, tính cả hai người. Đọc dữ liệu có che nhãn, đọc thẳng từ zip: 8. Rút nhóm phát triển, kiểm kê, đếm, review script đếm: 4. Chỉnh xử lý ECG, PPG: 18. Kiểm cửa sổ: 6. Đặc trưng: 8. Ridge với fold lồng nhau và trọng số: 10. Gộp theo ngày, giá trị p, giao–hợp, Holm (dùng chung với CAS-BP): 12. Test đáp án biết trước: 14. Chạy thử với nhãn tổng hợp: 4. Bảng, hình: 8. Dự phòng lỗi file nén, lệch thời gian: 8. XGBoost: 2. Mục thăm dò: 6. Ghi giờ trong báo cáo tuần | Vượt 120 giờ ở Cổng B hoặc C thì bỏ lần lượt phân tích cùng ngày và σ_rep của giao thức nghe tim, rồi XGBoost, rồi xét lại. Không bỏ độ nhạy mốc theo vị trí và phần báo độ phủ ΔPAT (chốt 2026-12-02) |
-| Nơi lưu | Mã hóa bản của Huy trước khi đọc dạng sóng; Linh, khi tải, tải thẳng vào ổ đã mã hóa (mục 7.1) | DUA i.D, i.E |
+| Nơi lưu | Bản của Huy đã mã hóa 2026-12-10 (ổ chứa VeraCrypt); Linh, khi tải, tải thẳng vào ổ đã mã hóa (mục 7.1) | DUA i.D, i.E |
 | Không có CAS-BP ở Cổng C | Bài đi tiếp với Aurora-BP; kết luận giới hạn ở phép đo ngồi, cổ tay, ngày hôm sau; không có tuyên bố lặp lại; giao thức nghe tim chỉ là so sánh trong cùng bộ | Mục 5, Cổng C |
 | Người làm | Huy: tải, kiểm kê, đếm bản thứ nhất (xong 08/12). Linh: review script đếm trước 11/12 (sửa 2026-12-10). Cả nhóm ghi Cổng A | Mục 7.1 |
 
 Script đếm (`gate_a_tools\gate_a_count.py`) và danh sách nhóm phát triển nằm ngoài repo, trong
-`D:\datasets\aurora_bp\` trên máy của Huy; script không chứa dữ liệu, danh sách là dữ liệu mức bản
+ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc` trên máy của Huy (từ 2026-12-10); script không chứa dữ liệu, danh sách là dữ liệu mức bản
 ghi (SAP mục 3.1).
