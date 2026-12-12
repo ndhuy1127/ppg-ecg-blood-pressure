@@ -1,7 +1,7 @@
 # Khung protocol nghiên cứu thực nghiệm (Protocol Outline), phiên bản v0.3
 
 > **Phiên bản:** v0.3, thay cho v0.2 (bản trước nữa: [v0.1](protocol_outline_v0.1.md)). Tên file vẫn giữ `v0.2` để không làm gãy liên kết.
-> **Ngày lập:** 2026-09-22. **Cập nhật:** 2026-12-10 (mục 5.1, 5.2, 12 và rủi ro kỹ thuật: điện cực LA dời lên mặt lòng cẳng tay trái, chốt 2026-12-10); 2026-11-27 (mục 6.4 "Số lần bơm" và mục 11: chỉ đo lại ở M0, cử động phải được ghi trước `t0`, một nhãn cho mỗi vị trí; theo SAP v1 mục 2); 2026-11-21 (mục 3, 4.1, 6.4, 9.1: mỗi người 2 phiên, phiên 2 cách phiên 1 từ 7 ngày tới 4 tuần, không có phiên 3; công suất 7–10 buổi/tuần; chốt 2026-11-19 cùng hạn kết thúc đề tài đầu tháng 7/2027; theo [hồ sơ đạo đức](../ethics/README.md) sửa cùng ngày); 2026-11-16 (mục 8.1: dừng đánh dấu tay PulseDB, phải chốt định nghĩa foot trước khi đánh dấu trên dữ liệu thiết bị); 2026-11-15 (nhãn của các mục đã chốt trong SAP v1; mục 9.2 ghi CI và đa kiểm định theo SAP mục 5–6); 2026-11-12 (mục 6.5: P2 theo ΔSBP có dấu của M2, ngưỡng báo động 10 mmHg; R3 chỉ để mô tả; theo SAP v1); 2026-10-14 (v0.1: đồng bộ với RQ v0.2, với yêu cầu phần cứng V0 và với nguồn bổ sung); 2026-10-21 (v0.2); 2026-10-22 (sửa theo review); 2026-10-29 (v0.3); 2026-10-30 (dẫn N7 cho dạng bài của M2; ngưỡng P2/R3 dùng các kịch bản δ khai báo trước; mục 4.1: trần tuyển 35, mục tiêu ≥ 25 người đạt chuẩn, giới hạn công suất và luật dừng tuyển); 2026-10-31 (rà soát hồ sơ đạo đức: mô tả thiết kế ở mục 3, L1/L4/L5 chép đúng phiếu sàng lọc, cách đo hai tay, liên kết tới đề cương nộp hội đồng; số mục của các file hồ sơ đổi theo bản viết lại).
+> **Ngày lập:** 2026-09-22. **Cập nhật:** 2026-12-12 (mục 5.2: ghi lý do bố trí điện cực theo hướng thiết bị đeo tay và các chỗ còn khác); 2026-12-10 (mục 5.1, 5.2, 12 và rủi ro kỹ thuật: điện cực LA dời lên mặt lòng cẳng tay trái, chốt 2026-12-10); 2026-11-27 (mục 6.4 "Số lần bơm" và mục 11: chỉ đo lại ở M0, cử động phải được ghi trước `t0`, một nhãn cho mỗi vị trí; theo SAP v1 mục 2); 2026-11-21 (mục 3, 4.1, 6.4, 9.1: mỗi người 2 phiên, phiên 2 cách phiên 1 từ 7 ngày tới 4 tuần, không có phiên 3; công suất 7–10 buổi/tuần; chốt 2026-11-19 cùng hạn kết thúc đề tài đầu tháng 7/2027; theo [hồ sơ đạo đức](../ethics/README.md) sửa cùng ngày); 2026-11-16 (mục 8.1: dừng đánh dấu tay PulseDB, phải chốt định nghĩa foot trước khi đánh dấu trên dữ liệu thiết bị); 2026-11-15 (nhãn của các mục đã chốt trong SAP v1; mục 9.2 ghi CI và đa kiểm định theo SAP mục 5–6); 2026-11-12 (mục 6.5: P2 theo ΔSBP có dấu của M2, ngưỡng báo động 10 mmHg; R3 chỉ để mô tả; theo SAP v1); 2026-10-14 (v0.1: đồng bộ với RQ v0.2, với yêu cầu phần cứng V0 và với nguồn bổ sung); 2026-10-21 (v0.2); 2026-10-22 (sửa theo review); 2026-10-29 (v0.3); 2026-10-30 (dẫn N7 cho dạng bài của M2; ngưỡng P2/R3 dùng các kịch bản δ khai báo trước; mục 4.1: trần tuyển 35, mục tiêu ≥ 25 người đạt chuẩn, giới hạn công suất và luật dừng tuyển); 2026-10-31 (rà soát hồ sơ đạo đức: mô tả thiết kế ở mục 3, L1/L4/L5 chép đúng phiếu sàng lọc, cách đo hai tay, liên kết tới đề cương nộp hội đồng; số mục của các file hồ sơ đổi theo bản viết lại).
 > **Lưu ý:** Chưa thu dữ liệu trên người, và chỉ thu sau khi có phê duyệt đạo đức. Phân bổ tay và điện cực ở mục 5.1–5.2 đã được xác nhận về phần cứng ngày 2026-10-23. Các nghiệm pháp ở 6.4–6.5 chưa được hội đồng đạo đức duyệt. Những mục ghi "đề xuất của nhóm, chờ thầy/hội đồng" trong v0.3 là phương án mặc định mang đi xin ý kiến, chưa phải quyết định cuối cùng.
 
 **Changelog v0.3 (2026-10-29):** chốt các mục thiết kế nghiên cứu còn mở để chuẩn bị hồ sơ đạo đức.
@@ -187,6 +187,32 @@ giữ ngón tay trong lúc cuff bơm.
 
 Vị trí LA ở cẳng tay (chốt 2026-12-10) cần ghi đồng bộ vào phiếu thông tin, phiếu đồng thuận
 và sơ đồ đặt điện cực trước pilot; các phiếu hiện còn ghi cổ tay.
+
+**Lý do bố trí điện cực: gần với thiết bị đeo tay (ghi 2026-12-12).** Bố trí trên được chọn để
+giống nhất có thể với một thiết bị đeo cổ tay có điện cực khô: một điện cực ở mặt đáy vòng áp
+cổ tay trái, một điện cực ở mặt trên do tay phải chạm. Cả hai cùng là đạo trình I giữa hai tay;
+PPG ở cùng vị trí mặt lưng cổ tay trái. Đặc trưng chính của RQ1 là thời điểm đỉnh R (cho PAT) và
+đặc trưng PPG, nên phần này có cơ sở chuyển sang thiết bị đeo dùng cùng chip. Những chỗ còn khác
+với thiết bị đeo, cần kiểm riêng khi chuyển:
+
+- **Vị trí LA:** nay ở cẳng tay, không ở cổ tay dưới dây đeo. Trên thiết bị đeo, điện cực đáy
+  buộc phải nằm sát bo PPG và dưới dây, đúng chỗ lần thử 02/12 cho cú nhảy điện và mất QRS (bảng
+  trên, dòng LA). Nguyên nhân chưa tách được (bo PPG, dây đeo hay lực ép), nên cần thử cơ khí
+  trước khi thiết kế vòng.
+- **Số điện cực:** ở đây có ba điện cực, LA và RL cùng ở tay trái, RA ở tay phải; vòng đeo giữ
+  được bố trí này nếu mặt đáy có hai điện cực (LA, RL) và mặt trên một điện cực (RA). Bản hai
+  điện cực dùng phân cực nội của MAX30001 thì nhạy hơn với chênh trở kháng tiếp xúc và nhiễu
+  50 Hz; khác biệt này đổi nhiễu, ít đổi thời điểm R.
+- **Lực chạm của ngón tay:** khi tay phải ấn lên điện cực mặt trên, lực truyền xuống bo PPG và có
+  thể đổi chân sóng, độ rộng xung và biên độ, kể cả khi ECG tốt.
+- **Gel và khô:** điện cực khô có trở kháng cao và đổi theo lực ép, mồ hôi, cử động, nên nhiễu
+  nhiều hơn và tỉ lệ nhịp phát hiện được R có thể thấp hơn.
+- **Liên tục và chạm tay:** ở đây có ECG suốt buổi; trên thiết bị đeo chỉ có ECG khi tay phải chạm
+  điện cực mặt trên. Cửa sổ 20–30 s trước cuff (6.2) tương ứng với một lần chạm khoảng 30 s.
+
+Dữ liệu nghiên cứu vẫn chỉ thu bằng bố trí ở bảng trên. Dùng mô hình học từ dữ liệu này trên
+thiết bị đeo cần một phép kiểm chuyển miền trên thành viên nhóm (tỉ lệ phát hiện R, phân bố PAT,
+đặc trưng PPG giữa hai cấu hình), không thuộc nghiên cứu này.
 
 **Phương án B cũ** (điện cực ở cổ tay phải và ngón tay trái) không còn dùng. Phương án A đã
 dời RA từ ngón trỏ sang cổ tay phải, nên không còn vướng việc dán điện cực lên ngón tay. Chiều
