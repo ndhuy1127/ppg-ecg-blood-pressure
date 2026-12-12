@@ -1,11 +1,14 @@
-# Kế hoạch 16 tuần: bài 1 trên dữ liệu công khai (Aurora-BP, CAS-BP)
+# Kế hoạch 12 tuần: bài 1 trên dữ liệu công khai (Aurora-BP, CAS-BP)
 
 > **Trạng thái:** bản nháp 2026-12-01; thủ tục dữ liệu và thiết kế phân tích chốt 2026-12-02
-> (mục 7). Chạy song song với phần cứng; phần cứng
-> vẫn theo kế hoạch tuần (`WEEK_NN.md`).
+> (mục 7). **Rút từ 16 xuống 12 tuần làm việc, chốt 2026-12-13** (mục 7.5). Chạy song song với
+> phần cứng; phần cứng vẫn theo kế hoạch tuần (`WEEK_NN.md`).
 >
-> **Khung thời gian:** Tuần 11 (30/11/2026) tới Tuần 29 (09/04/2027): 17 tuần làm việc, Tuần
-> 20–21 nghỉ Tết (mùng 1 là 06/02/2027). Hạn nộp bài 1: **09/04/2027**.
+> **Khung thời gian:** Tuần 11 (30/11/2026) tới Tuần 24 (07/03/2027): 12 tuần làm việc, Tuần
+> 20–21 nghỉ Tết (mùng 1 là 06/02/2027). Đường chính (CAS-BP về trước khoảng 03/01): bản thảo đủ
+> và gói nộp xong cuối Tuần 24, nộp khi thầy đồng ý (mục tiêu Tuần 25). **Ngày cắt CAS-BP:
+> 20/02/2027.** Hạn nộp muộn nhất giữ **09/04/2027** cho trường hợp CAS-BP về muộn (mục 5.1).
+> Bản 16 tuần cũ: Tuần 11 tới Tuần 29, nộp 09/04.
 
 ## 1. Bài 1 là gì
 
@@ -30,8 +33,12 @@
 | Đức Anh | Review chéo hình và bảng | **Đường găng phần cứng:** G2 trên bàn, bring-up, đồng bộ |
 | Thầy | Đứng tên PI đơn CAS-BP; xác nhận chịu trách nhiệm DUA Aurora-BP; văn bản xác nhận miễn xét duyệt; đọc bản thảo | — |
 
-Mỗi tuần Huy gánh cả hai nhánh, nên Tuần 12–14 (SAP, đơn, G2 cùng lúc) là tuần nặng nhất. Nguyên
-tắc: G2 do Đức Anh dẫn, SAP do Huy dẫn, Aurora do Linh dẫn; không ai dẫn hai việc găng cùng tuần.
+ Nguyên tắc: G2 do Đức Anh dẫn, SAP do Huy dẫn, Aurora do Linh dẫn; không ai dẫn hai việc găng cùng tuần.
+
+Lịch 12 tuần (chốt 2026-12-13) làm mỗi tuần nặng hơn ở ba chỗ: Linh khoảng 15–20 giờ/tuần cho
+Aurora ở Tuần 15–17; Huy làm CAS-BP và thống kê cùng lúc với viết; trước mỗi cổng có người thứ hai
+kiểm code và số (Cổng B: SAP; Cổng C: kết quả chạy thử; Cổng D: đối chiếu từng số trong bảng với
+output).
 
 ## 3. Lịch theo tuần
 
@@ -63,48 +70,37 @@ liệu phải có chế độ che nhãn, và có test chặn việc đọc cột
 
 ### Giai đoạn 2: đường xử lý với nhãn bị che (Tuần 13–19)
 
+Sửa 2026-12-13 (lịch 12 tuần): viết sớm dời lên trước; bộ đọc CAS-BP viết sẵn trước khi có dữ liệu;
+Aurora chạy thử ở Tuần 17 như cũ, nhưng không mở nhãn khi CAS-BP còn đang làm (mục 5.1).
+
 | Tuần | Việc | Người | Đầu ra |
 | --- | --- | --- | --- |
 | 13–14 | Aurora: đọc dữ liệu, kiểm kê có hash, cấu trúc người → lần khám → lần đo | Linh | Module và test |
 | 13–15 | Module dùng chung: tạo nhãn ΔBP từ cuff, hiệu chuẩn theo người, chạy mô hình, đánh giá; test chặn nạp hai nguồn trong một lần chạy | Huy | Module và test |
+| 13–15 | Viết sớm: Introduction, Related Work (nghỉ 01/01) | Huy | Bản nháp hai mục |
+| 14–16 | Viết sẵn bộ đọc CAS-BP theo mô tả định dạng trong bài gốc và tài liệu của bộ dữ liệu, chế độ che nhãn, test bằng dữ liệu tổng hợp; để từ lúc nhận dữ liệu tới lúc mở nhãn còn khoảng 2 tuần | Huy | Module và test |
 | 15–16 | Aurora: lọc, mốc R, chân sóng theo foot v1, cặp R–foot, SQI, đặc trưng PPG; chỉnh trên nhóm phát triển | Linh | Hình kiểm tra trên nhóm phát triển |
-| 15 (28/12–03/01) | Nghỉ 01/01. Viết sớm: Introduction, Related Work | Huy | Bản nháp hai mục |
-| 16–17 | CAS-BP (nếu đã có dữ liệu): đọc dữ liệu, kiểm kê, nhãn trước/sau, PAT theo 4 bước sóng (bước sóng là phân tích phụ) | Huy | Module và test |
-| 17 | Aurora: chạy thử toàn bộ với nhãn bị che (nhãn ngẫu nhiên hóa), sinh đủ bảng và hình trống | Linh | Lần chạy thử không lỗi |
-| 18 | CAS-BP: chạy thử với nhãn bị che | Huy | Lần chạy thử không lỗi |
-| 17–19 | Viết sớm: Methods (dữ liệu, xử lý tín hiệu, mô hình, thống kê) theo đúng SAP | Huy, Linh | Bản nháp Methods |
-| 19 (25/01–31/01) | **Cổng C (29/01):** CAS-BP đã có và chạy thử đạt thì vào bài 1; chưa có thì bài 1 chỉ dùng Aurora-BP, CAS-BP chuyển sang bài sau | Cả nhóm | Quyết định ghi kèm ngày |
-| 19 | Khóa đường xử lý: commit, hash môi trường | Huy, Linh | Commit khóa code |
+| 17 | Aurora: chạy thử toàn bộ với nhãn bị che (nhãn ngẫu nhiên hóa), sinh đủ bảng và hình trống, kiểm sai lầm loại I ở n_C | Linh | Lần chạy thử không lỗi |
+| Từ khi nhận CAS-BP, 2–3 tuần | CAS-BP: kiểm kê, rút nhóm phát triển, chốt các mục "điền trước Cổng B" trong phụ lục đăng OSF khi nhãn còn che ([SAP bài 1](../protocol/sap_paper1_v0.md) mục 2), chỉnh trên nhóm phát triển, nhãn trước/sau, PAT theo 4 bước sóng (bước sóng là phân tích phụ), chạy thử với nhãn bị che | Huy | Phụ lục OSF; lần chạy thử không lỗi |
+| 16–19 | Viết sớm: Methods (dữ liệu, xử lý tín hiệu, mô hình, thống kê) theo đúng SAP; khung bài đủ mục với bảng, hình trống | Huy, Linh | Bản nháp Methods, khung bài |
+| 19 (25/01–31/01) | **Cổng C (29/01):** khóa code Aurora (commit, hash môi trường). CAS-BP đã chạy thử đạt thì khóa luôn và vào giai đoạn 3; chưa thì xử lý theo mục 5.1 | Cả nhóm | Quyết định ghi kèm ngày; bản kê Cổng C |
 
 ### Tết (Tuần 20–21, 01/02–14/02)
 
-Không đặt việc. Đọc lại bản nháp nếu có thời gian.
+Không đặt việc. Ai rảnh thì phác Results trên kết quả đã có, hoặc đọc lại bản nháp.
 
-### Giai đoạn 3: chạy chính (Tuần 22–23)
+### Giai đoạn 3–5: mở nhãn, viết, nộp (đường chính)
 
-| Tuần | Việc | Người | Đầu ra |
-| --- | --- | --- | --- |
-| 22 (15/02–21/02) | Mở nhãn; chạy **một lần** theo SAP trên từng bộ: RQ-A, RQ-B, các đối chứng, các phân tích phụ, độ nhạy XGBoost | Linh (Aurora), Huy (CAS-BP) | `runs/` có provenance đầy đủ |
-| 22–23 | Kiểm tra kết quả: đối chiếu số người, số nhãn, tỷ lệ mất PAT; ghi mọi sai lệch so với SAP kèm lý do | Huy, Linh | Bảng sai lệch so với SAP |
-| 23 (22/02–28/02) | Đóng băng kết quả: snapshot, hash, bảng và hình sinh bằng script | Huy | Thư mục kết quả bất biến |
-
-### Giai đoạn 4: viết bài (Tuần 23–27)
+Đường chính là trường hợp CAS-BP về trước khoảng 03/01 và cả hai bộ qua Cổng C ngày 29/01. Các
+trường hợp khác dời theo mục 5.1; thứ tự các bước giữ nguyên.
 
 | Tuần | Việc | Người | Đầu ra |
 | --- | --- | --- | --- |
-| 23–24 | Results; hình chính (hiệu sai số theo người, theo ngày); hình phụ theo bước sóng | Huy | Bản nháp Results |
-| 24–25 | Discussion: so với N6, S4, N19, N43, N44; giới hạn (khác quần thể, vị trí PPG, tham chiếu); ý nghĩa cho thiết bị đeo cổ tay | Huy | Bản thảo v1 đủ mục |
-| 25 | Phụ lục: chi tiết SAP, sai lệch, kiểm tra chất lượng tín hiệu; tuyên bố dữ liệu và code | Linh | Phụ lục |
-| 25 (08/03–14/03) | Chọn 2–3 tạp chí theo kết quả thật (thử Q1 trước, ví dụ IEEE JBHI); kiểm hạng Q trên SJR/JCR | Huy, thầy | Danh sách tạp chí |
-| 26 (15/03–21/03) | Thầy đọc bản thảo v1; review chéo trong nhóm | Thầy, Linh, Đức Anh | Góp ý |
-| 27 (22/03–28/03) | Sửa theo góp ý; bản thảo v2 | Huy | Bản thảo v2 |
-
-### Giai đoạn 5: nộp (Tuần 28–29)
-
-| Tuần | Việc | Người | Đầu ra |
-| --- | --- | --- | --- |
-| 28 (29/03–04/04) | Định dạng theo tạp chí; thư gửi biên tập; kiểm tham khảo; preprint nếu tạp chí cho phép | Huy | Gói nộp |
-| 29 (05/04–11/04) | **Thầy đồng ý nộp; nộp trước 09/04** | Thầy, Huy | Bằng chứng đã nộp |
+| 19 (25/01–31/01) | Mở nhãn từng bộ **một lần** theo SAP (pha đếm, mức quyết định đăng OSF, rồi pha phân tích): RQ-A, RQ-B, các đối chứng, các phân tích phụ, độ nhạy XGBoost | Linh (Aurora), Huy (CAS-BP) | `runs/` có provenance đầy đủ |
+| 22 (15/02–21/02) | Kiểm tra kết quả: đối chiếu số người, số nhãn, tỷ lệ mất PAT; bảng sai lệch so với SAP. **Đóng băng kết quả (Cổng D, 21/02):** snapshot, hash, bảng và hình sinh bằng script. Results; hình chính (hiệu sai số theo người, theo ngày), hình phụ theo bước sóng | Huy, Linh | Thư mục kết quả bất biến; bản nháp Results |
+| 23 (22/02–28/02) | Discussion (so với N6, S4, N19, N43, N44; giới hạn; ý nghĩa cho thiết bị đeo cổ tay); phụ lục và tuyên bố dữ liệu, code; **bản thảo v1 gửi thầy**; review chéo trong nhóm; chọn 2–3 tạp chí theo kết quả thật (thử Q1 trước, ví dụ IEEE JBHI), kiểm hạng Q trên SJR/JCR | Huy, Linh, Đức Anh, thầy | Bản thảo v1; danh sách tạp chí |
+| 24 (01/03–07/03) | Sửa theo góp ý, bản thảo v2; định dạng theo tạp chí; thư gửi biên tập; kiểm tham khảo; preprint nếu tạp chí cho phép | Huy | Bản thảo v2, gói nộp |
+| 25 (08/03–14/03) | **Thầy đồng ý thì nộp** (mục tiêu); muộn nhất 09/04 | Thầy, Huy | Bằng chứng đã nộp |
 
 ## 4. Nhánh phần cứng chạy song song (tóm tắt)
 
@@ -123,15 +119,38 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | --- | --- | --- | --- |
 | A: Aurora-BP | 11/12/2026 | Thầy chịu trách nhiệm DUA; DUA cho phép phân tích và công bố; bảng đối sánh biến; đủ cặp dùng được (**chốt 2026-12-08:** ≥ 200 người ngoài nhóm phát triển, giao thức dao động kế, có cặp tay trên đùi ở hai lần khám, qua `optical_quality` ≥ 0,65 ở mốc và hàng chấm); công sức ≤ 120 giờ; người thứ hai review script đếm, đối chiếu từng quy tắc với SAP mục 3.2 (sửa 2026-12-10, mục 7.4) | Bài 1 chỉ dựa vào CAS-BP; nếu CAS-BP cũng không có thì dừng bài 1, ghi lý do |
 | B: khóa SAP | 27/12/2026 | Commit khóa có ngày; đăng ký công khai; foot v1 đã duyệt | Không mở nhãn; lùi lịch tương ứng |
-| C: dữ liệu và đường xử lý | 29/01/2027 | Chạy thử với nhãn bị che không lỗi trên mỗi bộ dùng; CAS-BP đã cấp quyền thì vào bài | Bài 1 chỉ dùng Aurora-BP; CAS-BP chuyển sang bài sau, cần SAP bổ sung riêng |
-| D: kết quả đóng băng | 28/02/2027 | Snapshot bất biến; bảng sai lệch so với SAP | Không viết Results trên kết quả chưa đóng băng |
-| E: nộp | 09/04/2027 | Thầy đồng ý; gói nộp đủ | Nộp muộn nhất cuối tháng 4; báo thầy |
+| C: dữ liệu và đường xử lý | 29/01/2027 | Aurora-BP chạy thử với nhãn bị che không lỗi, khóa code. CAS-BP đã nhận dữ liệu và chạy thử đạt thì khóa luôn, hai bộ mở nhãn Tuần 19 (sửa 2026-12-13) | Aurora-BP khóa code và chờ, không mở nhãn; CAS-BP qua Cổng C riêng khi chạy thử đạt, nếu đã nhận dữ liệu trước ngày cắt (mục 5.1) |
+| Cắt CAS-BP (thêm 2026-12-13) | 20/02/2027 | Đã nhận dữ liệu CAS-BP (được cấp quyền và tải được) | Bài 1 chỉ dùng Aurora-BP, mở nhãn Tuần 23; CAS-BP chuyển sang bài sau, cần SAP bổ sung riêng. CAS-BP về sau ngày này thì không đưa vào bài 1, kể cả khi bài chưa nộp |
+| D: kết quả đóng băng | 21/02/2027 trên đường chính; các trường hợp khác khoảng 1 tuần sau khi mở nhãn (mục 5.1). Bản 16 tuần: 28/02 | Snapshot bất biến; bảng sai lệch so với SAP | Không viết Results trên kết quả chưa đóng băng |
+| E: nộp | Tuần 25 (08/03–14/03) trên đường chính; muộn nhất 09/04/2027 | Thầy đồng ý; gói nộp đủ | Nộp muộn nhất cuối tháng 4; báo thầy |
+
+### 5.1. CAS-BP về muộn (chốt 2026-12-13)
+
+Từ lúc nhận dữ liệu CAS-BP tới lúc mở nhãn cần khoảng 2–3 tuần, kể cả khi bộ đọc đã viết sẵn: kiểm
+kê, rút nhóm phát triển, phụ lục OSF khi nhãn còn che, chỉnh trên nhóm phát triển, chạy thử, khóa
+code. Sau khi mở nhãn còn khoảng 1 tuần để đưa kết quả vào bài. Phần này không rút được bằng cách
+tăng giờ làm.
+
+**Không mở nhãn Aurora-BP khi CAS-BP còn đang làm.** Code Aurora-BP khóa ở Cổng C (29/01) nhưng
+chỉ mở nhãn khi CAS-BP đã qua Cổng C của nó hoặc đã qua ngày cắt 20/02. Thấy kết quả Aurora-BP
+trước rồi mới chỉnh đường xử lý CAS-BP thì CAS-BP không còn là lần lặp lại độc lập.
+
+| Nhận dữ liệu CAS-BP | Mở nhãn | Đóng băng, bản thảo, nộp |
+| --- | --- | --- |
+| Trước khoảng 03/01 | Cả hai bộ, Tuần 19 | Cổng D 21/02; bản thảo v1 Tuần 23; nộp Tuần 25 (đường chính, mục 3) |
+| 04/01 – khoảng 24/01 | Cả hai bộ khi CAS-BP qua Cổng C, khoảng Tuần 22 | Đóng băng Tuần 23; v1 Tuần 24; nộp cuối tháng 3 |
+| 25/01 – 20/02 | Cả hai bộ khi CAS-BP qua Cổng C, 2–3 tuần sau khi nhận (không tính Tết), muộn nhất khoảng giữa tháng 3 | Nộp trước 09/04; không kịp thì muộn nhất cuối tháng 4, báo thầy |
+| Chưa nhận tới 20/02 | Chỉ Aurora-BP, Tuần 23 (22/02–28/02) | Đóng băng Tuần 23; v1 Tuần 24; nộp cuối tháng 3. Bài thiếu RQ-B, phân tích bước sóng và tuyên bố lặp lại ở hai bộ |
+
+Trong thời gian chờ chỉ làm việc không cần nhãn: viết Introduction, Related Work, Methods, khung bài
+với bảng và hình trống, phụ lục.
 
 ## 6. Rủi ro
 
 | Rủi ro | Ảnh hưởng | Cách giảm |
 | --- | --- | --- |
-| CAS-BP duyệt chậm hoặc từ chối | Mất thiết kế 4 ngày, RQ-B và phân tích bước sóng; khả năng Q1 giảm | Gửi đơn trước 11/12; Cổng C cắt ngày 29/01; bài 1 vẫn đứng được với Aurora-BP |
+| CAS-BP duyệt chậm hoặc từ chối | Mất thiết kế 4 ngày, RQ-B và phân tích bước sóng; khả năng Q1 giảm; về muộn thì mở nhãn cả hai bộ lùi theo | Gửi đơn trước 11/12 (đã gửi 07/12); bộ đọc CAS-BP viết sẵn từ Tuần 14; ngày cắt 20/02 (sửa 2026-12-13, trước đó cắt ở Cổng C 29/01); bài 1 vẫn đứng được với Aurora-BP (mục 5.1) |
+| Lịch ép làm sót lỗi (thêm 2026-12-13) | Sai số trong bảng, lỗi code phát hiện sau khi mở nhãn | Người thứ hai kiểm trước mỗi cổng (mục 2); test đáp án biết trước trước Cổng C; đối chiếu từng số với output trước khi gửi thầy |
 | Dò chân sóng không ổn định (như PulseDB) | Trễ 2–3 tuần ở Giai đoạn 2 | Foot v1 có quy tắc cho đáy có gờ, đáy phẳng; SQI và tỷ lệ cặp R–foot hợp lệ ghi trong SAP; chỉnh trên nhóm phát triển |
 | Aurora-BP ít cặp dùng được (thiếu ECG hoặc PPG ở một lần khám) | Khoảng tin cậy rộng | Đếm cặp ở Cổng A trước khi đầu tư; báo độ phủ. Đếm 2026-12-08 (mục 7.4): giao thức dao động kế 501 người theo cấu trúc file, 224 người qua ngưỡng chất lượng quang; chất lượng quang ở tay trên đùi kém hơn tay giơ, nên tỷ lệ tính được PAT ở nhóm phát triển phải xem trước Cổng B |
 | Kết quả "PAT không giúp" | Bài khó hơn để viết | Kết quả âm tính với khoảng tin cậy hẹp vẫn trả lời câu hỏi "có cần ECG trên đồng hồ"; δ khóa trước để đọc tương đương |
@@ -175,7 +194,7 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
   "đề xuất 2026-12-08" (mục 14 của SAP) chốt 2026-12-10, các mục "điền trước Cổng B" (mục 13) chờ cấu
   trúc file và nhóm phát triển.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
-  `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời.
+  `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Ngày cắt 20/02/2027 (mục 5.1).
 - Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Huy đã tải bản thứ nhất ngày
   2026-12-08, kiểm kê và đếm không mở cột huyết áp (mục 7.4). Còn: Linh review script đếm trước
   11/12 (sửa 2026-12-10, mục 7.4). Bản của Huy đã mã hóa 2026-12-10 (mục 7.1).
@@ -240,9 +259,20 @@ ngồi kế tiếp (cùng vị trí tay).
 | Mốc dao động kế | **Chỉ tay trên đùi**, không lùi sang vị trí khác; tay giơ là độ nhạy định trước | Tay giơ phải tự giữ tay, có thể đổi huyết áp, PEP và gây chuyển động; cửa sổ trước cuff có thể chứa lúc nâng tay. Tay giơ có nhiều người qua ngưỡng chất lượng hơn (355 so với 224), nhưng chọn theo số đó là chọn theo dữ liệu. Bài gốc: độ lệch chuẩn sai số SBP giảm 15–20 % khi chỉ xét đúng tư thế lúc hiệu chuẩn |
 | Công sức | Dự báo **108 giờ người**, tính cả hai người. Đọc dữ liệu có che nhãn, đọc thẳng từ zip: 8. Rút nhóm phát triển, kiểm kê, đếm, review script đếm: 4. Chỉnh xử lý ECG, PPG: 18. Kiểm cửa sổ: 6. Đặc trưng: 8. Ridge với fold lồng nhau và trọng số: 10. Gộp theo ngày, giá trị p, giao–hợp, Holm (dùng chung với CAS-BP): 12. Test đáp án biết trước: 14. Chạy thử với nhãn tổng hợp: 4. Bảng, hình: 8. Dự phòng lỗi file nén, lệch thời gian: 8. XGBoost: 2. Mục thăm dò: 6. Ghi giờ trong báo cáo tuần | Vượt 120 giờ ở Cổng B hoặc C thì bỏ lần lượt phân tích cùng ngày và σ_rep của giao thức nghe tim, rồi XGBoost, rồi xét lại. Không bỏ độ nhạy mốc theo vị trí và phần báo độ phủ ΔPAT (chốt 2026-12-02) |
 | Nơi lưu | Bản của Huy đã mã hóa 2026-12-10 (ổ chứa VeraCrypt); Linh, khi tải, tải thẳng vào ổ đã mã hóa (mục 7.1) | DUA i.D, i.E |
-| Không có CAS-BP ở Cổng C | Bài đi tiếp với Aurora-BP; kết luận giới hạn ở phép đo ngồi, cổ tay, ngày hôm sau; không có tuyên bố lặp lại; giao thức nghe tim chỉ là so sánh trong cùng bộ | Mục 5, Cổng C |
+| Không có CAS-BP tới ngày cắt 20/02 (sửa 2026-12-13, trước đó: ở Cổng C) | Bài đi tiếp với Aurora-BP; kết luận giới hạn ở phép đo ngồi, cổ tay, ngày hôm sau; không có tuyên bố lặp lại; giao thức nghe tim chỉ là so sánh trong cùng bộ | Mục 5, 5.1 |
 | Người làm | Huy: tải, kiểm kê, đếm bản thứ nhất (xong 08/12). Linh: review script đếm trước 11/12 (sửa 2026-12-10). Cả nhóm ghi Cổng A | Mục 7.1 |
 
 Script đếm (`gate_a_tools\gate_a_count.py`) và danh sách nhóm phát triển nằm ngoài repo, trong
 ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc` trên máy của Huy (từ 2026-12-10); script không chứa dữ liệu, danh sách là dữ liệu mức bản
 ghi (SAP mục 3.1).
+
+### 7.5. Rút còn 12 tuần (chốt 2026-12-13)
+
+| Mục | Quyết định | Lý do |
+| --- | --- | --- |
+| Độ dài | 12 tuần làm việc tính từ Tuần 11, trừ Tết: bản thảo đủ và gói nộp xong cuối Tuần 24 (07/03/2027), nộp khi thầy đồng ý (mục tiêu Tuần 25). Giữ nguyên RQ-A, RQ-B, đối chứng, phân tích phụ, SAP và các cổng A, B | Công sức dự báo nhỏ (Aurora-BP 108 giờ người, mục 7.4); lịch 16 tuần dài vì chờ chứ không vì khối lượng. Rút bằng cách viết song song với code, viết sẵn bộ đọc CAS-BP và mở nhãn trước Tết |
+| Mở nhãn | Đường chính: cả hai bộ Tuần 19, sau Cổng C; Cổng D từ 28/02 lên 21/02 | Đưa kết quả về trước Tết để sau Tết chỉ còn viết và thầy đọc |
+| Ngày cắt CAS-BP | 20/02/2027. Chưa nhận dữ liệu thì bài 1 chỉ dùng Aurora-BP; nhận trước ngày này thì vào bài 1, nộp muộn nhất 09/04 (mục 5.1) | Phía CAS-BP có thể trả lời rất muộn hoặc không trả lời; có ngày cắt thì lịch không treo. 20/02 cộng 2–3 tuần làm CAS-BP và 1 tuần đưa vào bài vẫn kịp 09/04 |
+| Thứ tự mở nhãn | Không mở nhãn Aurora-BP khi CAS-BP đã nhận nhưng chưa qua Cổng C, hoặc khi chưa tới ngày cắt | Giữ CAS-BP là lần lặp lại độc lập: không chỉnh đường xử lý CAS-BP sau khi đã thấy kết quả Aurora-BP |
+| Khối lượng | Linh khoảng 15–20 giờ/tuần cho Aurora-BP ở Tuần 15–17; Huy làm CAS-BP, thống kê và viết cùng lúc; người thứ hai kiểm trước mỗi cổng (mục 2) | Khối lượng mỗi tuần tăng thì thời gian kiểm lỗi phải ghi thành việc riêng |
+| Tên file | Giữ `PAPER1_PUBLIC_DATA_16W.md` | Tránh làm hỏng các liên kết đang trỏ tới file |

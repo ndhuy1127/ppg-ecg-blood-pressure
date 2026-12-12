@@ -18,4 +18,4 @@ trách, đầu ra bắt buộc, tiêu chí hoàn thành và phụ thuộc.
 
 Theo mốc:
 
-- [Bài 1 trên dữ liệu công khai, 16 tuần](PAPER1_PUBLIC_DATA_16W.md)
+- [Bài 1 trên dữ liệu công khai, 12 tuần (rút từ 16 tuần 2026-12-13)](PAPER1_PUBLIC_DATA_16W.md)
