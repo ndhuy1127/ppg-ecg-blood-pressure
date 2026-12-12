@@ -52,7 +52,7 @@ output).
 | 11–12 | Đọc toàn văn: bài gốc CAS-BP (kiểm Hình 5, Hình 8, Bảng V), bài JBHI 2025 về PPG nhiều bước sóng tự hiệu chuẩn (Chen và cộng sự, DOI [10.1109/JBHI.2025.3587042](https://doi.org/10.1109/JBHI.2025.3587042), kiểm siêu dữ liệu 2026-12-10), bài IEEE Sensors 2026 về mô hình phân tầng (ngày 2026-12-10 chưa tìm thấy theo tên, tác giả hay DOI; cần ghi nguồn gốc trước khi đọc), N46 (bước sóng), N44 (phần sau Bảng 3). N19, N43 đã đọc ngày 2026-12-01 | Huy | Bảng so thiết kế bài 1 với N6, S4, N19, N43, N44. **Bảng so thiết kế xong 2026-12-11** ([câu hỏi nghiên cứu bài 1](../research_questions_paper1.md) mục 4, 5): đọc toàn văn N44 (phần chính), N46, bài của Chen (N59), kiểm lại các hình và bảng của N6. Bài IEEE Sensors 2026 nhiều khả năng là N60 (Fu và cộng sự, DOI [10.1109/jsen.2026.3709367](https://doi.org/10.1109/jsen.2026.3709367); nguồn gốc ở [tổng quan](../literature/literature_update_2026-10-29.md) mục 2.4), chỉ đọc abstract vì toàn văn đóng. Cùng ngày tra IEEE Xplore bốn truy vấn (tổng quan mục 2.5), trong tiêu đề và abstract đã xem chưa thấy mô tả phép so của RQ-A; đã kiểm phụ lục V38 của N44, chưa thấy Bảng S10; N20 chưa tìm được bản mở |
 | 12 (07/12–13/12) | Thầy ký và gửi đơn CAS-BP từ email cơ quan; xin văn bản xác nhận miễn xét duyệt cho nhánh dữ liệu công khai | Thầy, Huy | Đơn đã gửi (**hạn 11/12**) |
 | 12 | Tải Aurora-BP; kiểm kê file, hash; bảng đối sánh biến; đếm số cặp dùng được; ước lượng công sức (trần 120 giờ) **mà không mở cột huyết áp** | Linh | Bảng đối sánh và số cặp |
-| 12 | **Cổng A (11/12):** đi tiếp hay dừng Aurora-BP | Cả nhóm | Quyết định ghi kèm ngày |
+| 12 | **Cổng A (11/12):** đi tiếp hay dừng Aurora-BP | Cả nhóm | Quyết định ghi kèm ngày. **Cổng A đạt, ghi 2026-12-13:** Linh đã review script đếm, không có lỗi cần sửa; số đếm giữ nguyên (224 người ở dòng xác nhận) |
 | 12 | Tách tài liệu câu hỏi nghiên cứu thành phần bài 1 và bài 2 | Huy | RQ bài 1 có commit. **Xong 2026-12-11:** [câu hỏi nghiên cứu bài 1](../research_questions_paper1.md); [v0.4](../research_questions_v0.1.md) giữ cho bài 2 |
 
 ### Giai đoạn 1: SAP bài 1 (Tuần 12–14)
@@ -196,8 +196,8 @@ với bảng và hình trống, phụ lục.
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Ngày cắt 20/02/2027 (mục 5.1).
 - Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Huy đã tải bản thứ nhất ngày
-  2026-12-08, kiểm kê và đếm không mở cột huyết áp (mục 7.4). Còn: Linh review script đếm trước
-  11/12 (sửa 2026-12-10, mục 7.4). Bản của Huy đã mã hóa 2026-12-10 (mục 7.1).
+  2026-12-08, kiểm kê và đếm không mở cột huyết áp (mục 7.4). Linh đã review script đếm; Cổng A
+  đạt, ghi 2026-12-13 (mục 7.4). Bản của Huy đã mã hóa 2026-12-10 (mục 7.1).
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
   CAS-BP có dùng chung giữa các lượt không; giờ trong ngày của CAS-BP có tin được không. Các mục của
   Aurora-BP đã kiểm 2026-12-08 (mục 7.4).
@@ -252,7 +252,7 @@ ngồi kế tiếp (cùng vị trí tay).
 
 | Mục | Quyết định | Lý do |
 | --- | --- | --- |
-| Đi tiếp hay dừng | **Đi tiếp có điều kiện.** Ghi Cổng A đạt ngày 11/12 khi Linh đã review script đếm (`gate_a_count.py`, Huy gửi riêng script, không kèm dữ liệu): đối chiếu từng quy tắc lọc, ghép cặp và ngưỡng với SAP mục 3.2, nhận xét ghi lại. Review ra lỗi thì Huy sửa, chạy lại, ghi số mới vào bảng trên rồi mới xét ngưỡng. **Sửa 2026-12-10:** bỏ yêu cầu Linh tải bản riêng, khớp SHA-256 và tự đếm | md5 của bản tải đã khớp Zenodo, nên bản thứ hai giống hệt, khớp SHA-256 không bắt thêm lỗi. Rủi ro còn lại là logic đếm sai, việc này review script bắt được mà không cần tải |
+| Đi tiếp hay dừng | **Đi tiếp có điều kiện.** Ghi Cổng A đạt ngày 11/12 khi Linh đã review script đếm (`gate_a_count.py`, Huy gửi riêng script, không kèm dữ liệu): đối chiếu từng quy tắc lọc, ghép cặp và ngưỡng với SAP mục 3.2, nhận xét ghi lại. Review ra lỗi thì Huy sửa, chạy lại, ghi số mới vào bảng trên rồi mới xét ngưỡng. **Cổng A đạt, ghi 2026-12-13:** Linh đã review script đếm, không có lỗi cần sửa; số đếm giữ nguyên (224 người ở dòng xác nhận) **Sửa 2026-12-10:** bỏ yêu cầu Linh tải bản riêng, khớp SHA-256 và tự đếm | md5 của bản tải đã khớp Zenodo, nên bản thứ hai giống hệt, khớp SHA-256 không bắt thêm lỗi. Rủi ro còn lại là logic đếm sai, việc này review script bắt được mà không cần tải |
 | Ngưỡng "đủ cặp" | ≥ 200 người ở dòng xác nhận, cột chất lượng (đang có 224). Đây là mục tiêu khả thi, không phải tính cỡ mẫu. Ngưỡng đặt khi đã thấy số đếm (235 người tay trên đùi qua ngưỡng chất lượng, trước khi bỏ nhóm phát triển), nên là quyết định khả thi hồi cứu và được ghi như vậy trong đăng ký OSF (SAP bài 1 mục 2, ghi 2026-12-10). Để tham khảo: với SD(d_s) = 4δ, một phép so ở mức một phía 1,25 % cần khoảng 200 người để có lực 90 % khi θ = −δ. Phép tính này chưa gồm kiểm định giao–hợp, Holm và p lớn hơn của hai cách | Cột chất lượng quang chỉ phản ánh gần đúng tỷ lệ mất tín hiệu, không bắt được lỗi ECG, chân sóng hay cuff. Trước Cổng B báo độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển (SAP mục 13) |
 | Đếm không mở huyết áp | Chỉ đọc danh sách cột cho phép, kể cả không đọc cột huyết áp để xem ô trống. Quy tắc cuff hợp lệ chỉ chạy khi mở nhãn | SAP mục 2 |
 | Hai giao thức | **Không gộp.** Kiểm định xác nhận chỉ trên giao thức dao động kế; giao thức nghe tim là ước lượng mô tả định trước, luôn báo cạnh nhau | Điều kiện gộp không đạt (SAP mục 3.2). Bài gốc kết luận loại tham chiếu và tư thế so với lúc hiệu chuẩn đều ảnh hưởng sai số |
@@ -260,7 +260,7 @@ ngồi kế tiếp (cùng vị trí tay).
 | Công sức | Dự báo **108 giờ người**, tính cả hai người. Đọc dữ liệu có che nhãn, đọc thẳng từ zip: 8. Rút nhóm phát triển, kiểm kê, đếm, review script đếm: 4. Chỉnh xử lý ECG, PPG: 18. Kiểm cửa sổ: 6. Đặc trưng: 8. Ridge với fold lồng nhau và trọng số: 10. Gộp theo ngày, giá trị p, giao–hợp, Holm (dùng chung với CAS-BP): 12. Test đáp án biết trước: 14. Chạy thử với nhãn tổng hợp: 4. Bảng, hình: 8. Dự phòng lỗi file nén, lệch thời gian: 8. XGBoost: 2. Mục thăm dò: 6. Ghi giờ trong báo cáo tuần | Vượt 120 giờ ở Cổng B hoặc C thì bỏ lần lượt phân tích cùng ngày và σ_rep của giao thức nghe tim, rồi XGBoost, rồi xét lại. Không bỏ độ nhạy mốc theo vị trí và phần báo độ phủ ΔPAT (chốt 2026-12-02) |
 | Nơi lưu | Bản của Huy đã mã hóa 2026-12-10 (ổ chứa VeraCrypt); Linh, khi tải, tải thẳng vào ổ đã mã hóa (mục 7.1) | DUA i.D, i.E |
 | Không có CAS-BP tới ngày cắt 20/02 (sửa 2026-12-13, trước đó: ở Cổng C) | Bài đi tiếp với Aurora-BP; kết luận giới hạn ở phép đo ngồi, cổ tay, ngày hôm sau; không có tuyên bố lặp lại; giao thức nghe tim chỉ là so sánh trong cùng bộ | Mục 5, 5.1 |
-| Người làm | Huy: tải, kiểm kê, đếm bản thứ nhất (xong 08/12). Linh: review script đếm trước 11/12 (sửa 2026-12-10). Cả nhóm ghi Cổng A | Mục 7.1 |
+| Người làm | Huy: tải, kiểm kê, đếm bản thứ nhất (xong 08/12). Linh: review script đếm trước 11/12 (sửa 2026-12-10); xong, ghi 2026-12-13. Cả nhóm ghi Cổng A | Mục 7.1 |
 
 Script đếm (`gate_a_tools\gate_a_count.py`) và danh sách nhóm phát triển nằm ngoài repo, trong
 ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc` trên máy của Huy (từ 2026-12-10); script không chứa dữ liệu, danh sách là dữ liệu mức bản
