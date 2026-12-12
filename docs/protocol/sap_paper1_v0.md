@@ -736,12 +736,12 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 
 | Mục | Cách chốt | Nguồn |
 | --- | --- | --- |
-| ~~Tải Aurora-BP và kiểm kê có SHA-256~~ **Xong 2026-12-08** (bản thứ nhất; md5 khớp Zenodo, SHA-256 trong [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7.4). Còn người thứ hai review script đếm (sửa 2026-12-10: bỏ bản tải thứ hai, khớp SHA-256 và đếm độc lập) | Trước Cổng A | Kế hoạch bài 1 mục 7.4 |
+| ~~Tải Aurora-BP và kiểm kê có SHA-256~~ **Xong 2026-12-08** (bản thứ nhất; md5 khớp Zenodo, SHA-256 trong [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7.4). Người thứ hai đã review script đếm, không có lỗi cần sửa; Cổng A đạt, ghi 2026-12-13 (sửa 2026-12-10: bỏ bản tải thứ hai, khớp SHA-256 và đếm độc lập) | Trước Cổng A | Kế hoạch bài 1 mục 7.4 |
 | ~~Tên nhãn tư thế ngồi và vị trí tay; thứ tự mốc; phân tích cùng ngày; cặp σ_rep~~ **Chốt 2026-12-08** | Cấu trúc file | Mục 3.2, 9 |
 | ~~`date_time` làm biến thời gian; giờ địa phương~~ **Chốt 2026-12-08:** dùng số ngày thực; không dùng giờ trong ngày | Cấu trúc file, cột `date_time` | Mục 3.2 |
 | ~~Ý nghĩa của `optical_quality`, `waveforms_generated`~~ **Chốt 2026-12-08:** `optical_quality` từ 0 tới 1, giá trị −1 trùng đúng các hàng không có file sóng; chỉ dùng cho đếm khả thi và độ nhạy (mục 4.3, endpoint 13); hàng phải có `waveforms_generated` = 1 và đường dẫn file sóng | Tài liệu, cấu trúc file | Mục 3.2 |
 | ~~Số người mỗi giao thức; gộp hay không~~ **Chốt 2026-12-08:** 673 nghe tim, 548 dao động kế; không gộp | Đếm `pid`; cấu trúc file | Mục 3.2 |
-| Mã hóa nơi lưu bản Aurora-BP đã tải (đang lệch kế hoạch bài 1 mục 7.1) | Trước khi đọc dạng sóng | Kế hoạch bài 1 mục 7.1, 7.4 |
+| ~~Mã hóa nơi lưu bản Aurora-BP đã tải (đang lệch kế hoạch bài 1 mục 7.1)~~ **Xong 2026-12-10:** ổ chứa VeraCrypt, SHA-256 17/17 file khớp | Trước khi đọc dạng sóng | Kế hoạch bài 1 mục 7.1, 7.4 |
 | Cửa sổ Aurora-BP không chồng lần cuff trước và không chứa lúc đổi tư thế | ECG, PPG, gia tốc của nhóm phát triển | Mục 5 |
 | Độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển và các kịch bản hiệu ứng tổng hợp (giao–hợp, Holm, p lớn hơn của hai cách), kể cả hàng mất vì ECG hay PAT; chỉ báo, không đổi quy tắc chính | Nhóm phát triển, dữ liệu tổng hợp | Kế hoạch bài 1 mục 7.4 |
 | Ban truy cập CAS-BP trả lời về việc báo hai bộ cạnh nhau (đề cương mục 4.6) | Thư trả lời; không được thì bỏ tuyên bố lặp lại | Mục 8 |
