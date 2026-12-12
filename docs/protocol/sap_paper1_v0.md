@@ -25,6 +25,8 @@
 >   đồng hồ Aurora-BP, trạng thái chân sóng, tập nhịp, bước nhảy PAT), 6 (chia fold, tập học thiếu
 >   người), 7 (lượt rút suy biến, kiểm sai lầm loại I), 8 (mức CI theo Holm, p_lặp, mức và kiểm sai
 >   lầm loại I của họ lặp lại), 9 (bảy nhóm đọc theo δ), 13.
+> - **Sửa 2026-12-13 (chốt):** mục 2 (thứ tự mở nhãn giữa hai bộ), 12 (ngày cắt CAS-BP 20/02/2027
+>   thay cho Cổng C), theo lịch 12 tuần của kế hoạch bài 1.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -80,6 +82,11 @@
 CAS-BP được cấp quyền sau Cổng B thì các mục "điền trước Cổng B" của CAS-BP được chốt trong một phụ
 lục có ngày, đăng OSF khi nhãn CAS-BP vẫn bị che, trước Cổng C. Phụ lục chỉ điền giá trị, không đổi
 quy tắc đã khóa.
+
+**Thứ tự mở nhãn giữa hai bộ (chốt 2026-12-13):** không mở nhãn Aurora-BP khi dữ liệu CAS-BP đã nhận
+nhưng chưa qua Cổng C, hoặc khi chưa tới ngày cắt CAS-BP 20/02/2027. Code Aurora-BP khóa ở Cổng C rồi
+chờ. Mục đích: không chỉnh đường xử lý CAS-BP sau khi đã thấy kết quả Aurora-BP, để CAS-BP là lần lặp
+lại độc lập ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5.1).
 
 **Trước commit khóa chỉ được dùng (sửa 2026-12-10):**
 
@@ -720,8 +727,8 @@ phát, không phải giá trị khóa.
 - Sau khóa, trước khi mở nhãn: sửa đổi ghi ngày, lý do và phần bị đổi, đăng bản sửa lên OSF.
 - Sau khi mở nhãn: không đổi mục nào; sai lệch bắt buộc (lỗi code, cấu trúc dữ liệu khác mô tả) ghi
   vào bảng sai lệch và báo kết quả theo cả cách cũ lẫn cách mới khi chạy được cả hai.
-- CAS-BP chưa được cấp quyền ở Cổng C (29/01/2027): bài 1 chỉ dùng Aurora-BP; CAS-BP sang bài sau
-  với SAP bổ sung riêng.
+- Chưa nhận dữ liệu CAS-BP tới ngày cắt 20/02/2027 (sửa 2026-12-13, trước đó cắt ở Cổng C
+  29/01/2027): bài 1 chỉ dùng Aurora-BP; CAS-BP sang bài sau với SAP bổ sung riêng.
 
 ## 13. Việc còn lại trước Cổng B
 
