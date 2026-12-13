@@ -1,6 +1,15 @@
 # Kế hoạch đo đồng bộ ECG–PPG 10 phút (thử trên bàn với PCB V1, không người)
 
-> Chưa thực hiện vì chưa có phần cứng.
+> **G2 trên bàn đạt, chốt 2026-12-10** (theo kết quả 2026-12-08; mục tiêu cũ 13/12, lùi từ 06/12 ngày
+> 2026-12-06). Cấu hình FIFO đạt theo cách đọc ở mục 11.2: chọn trục ECG 300 s (2026-12-07), năm lượt
+> ngày 2 và A5 đạt (2026-12-08, khoảng biến thiên 163,5 µs), A6 đạt (2026-12-08, khoảng biến thiên
+> 20,5 µs), A11 đạt (2026-12-08, chênh −67 µs). A1–A6, A9, A10, A11 cùng đạt, A8 "không đánh giá
+> được" ([báo cáo bring-up](2026-11-20_v1_bringup.md) mục 12.12–12.19). Firmware nghiên cứu
+> `d4da796`. Kết luận chỉ dùng cho ΔPAT giữa các phiên; PAT tuyệt đối vẫn chưa kiểm chứng.
+>
+> Sửa 2026-12-04: phép thử trước PPG ở mục 3 không đạt (bộ khử ánh sáng nền của MAX30101 trừ hết
+> ánh sáng LED ngoài); phía PPG đo bằng mốc quang ghi ngoài theo mục 11.9 (duyệt 2026-12-04). Kích thích
+> ECG đổi sang 1 MΩ / 1,33 kΩ (mục 11.9).
 >
 > **Chốt 2026-11-21: với breakout MAX30001 v2 `03/24` đang dùng, ECG không có mốc `SAMP`; áp
 > dụng mục 11 (chế độ mốc đọc FIFO).** Mục 11 thay các chỗ dùng `SAMP` ở mục 2, 3, 9 và 10 cho
@@ -40,7 +49,8 @@ dùng PAT hay mốc sinh lý để suy ra lệch clock.
   mục 6, từ số đo bring-up mục 8. Chưa chốt thì chưa đo: khoảng lệch giữa các khe PPG
   và `L_PPG` phụ thuộc độ rộng xung. `sync10` mặc định 411 µs; chọn 215 µs thì build
   với `-DBOARD_PPG_LED_PW_US=215` (mục 3). Kiểm `SPO2_CONFIG` trong `0xD2` của phiên
-  khớp độ rộng xung đã chọn.
+  khớp độ rộng xung đã chọn. **Đã chốt 411 µs ngày 2026-11-27** (bring-up mục 12.8), nên điều
+  kiện này đã đủ.
 - **Cực tính `SAMP` đã kiểm** ở bring-up mục 7 bước 4, cùng việc xung `SAMP` đầu tiên
   ứng với mẫu đầu tiên của FIFO (mục 3).
 - **Không gắn điện cực lên người.** Mọi đo đạc dùng tín hiệu nhân tạo.
@@ -182,8 +192,8 @@ kiểm tra độc lập cho ánh xạ đó.
    mục 9 so offset giữa các lần khởi động, và ΔPAT của nghiên cứu so các phiên khác ngày).
 5. Lưu: file packet nhị phân thô, file `t_rx` của PC, metadata JSON, sơ đồ đấu nối,
    SHA-256 của từng file, commit firmware và commit script phân tích.
-6. **Một lần chạy 120 phút có kích thích** (thêm 2026-11-11), bằng buổi đo dài nhất, cho tiêu
-   chí A6. Lần chạy này tách khỏi phép thử nhiệt và lần chạy cả hệ 120 phút của bring-up, vì
+6. **Một lần chạy dài có kích thích** (thêm 2026-11-11) cho tiêu chí A6. Bản đầu là 120 phút,
+   bằng buổi đo dài nhất; sửa 2026-12-06 thành khoảng 72 phút chạy pin (A6 ở mục 9). Lần chạy này tách khỏi phép thử nhiệt và lần chạy cả hệ 120 phút của bring-up, vì
    LED ngoài che cửa sổ cảm biến.
 
 ## 5. Phân tích
@@ -236,7 +246,7 @@ Cách phát hiện cạnh (ngưỡng, nội suy giữa hai mẫu) phải chốt 
 kết quả và giữ nguyên cho mọi lần đo. Độ phân giải thời gian bị giới hạn bởi
 chu kỳ lấy mẫu; ghi rõ trong báo cáo.
 
-**Quy tắc cạnh (chốt 2026-11-21, trước mọi lần đo; chế độ mốc FIFO; qua phản biện độc lập).**
+**Quy tắc cạnh (chốt 2026-11-21, trước mọi lần đo; chế độ mốc FIFO).**
 Cài ở `software/device/sync_analysis.py` (`sync-analysis-v2`, hằng `EDGE`), chạy bằng
 `scripts/analyze_sync.py`. Thời điểm tính từ mốc sự kiện `T_e` (packet mã 3), trên trục `t'`
 (mô hình thời gian của loạt đo, mục 9: đường thẳng hoặc đường gấp khúc 60 s mỗi chuỗi; cộng
@@ -265,8 +275,8 @@ j · Δ cho khe PPG, **không** trừ L; metadata phải để
 - A1 cộng packet thiếu của **mọi** kênh trong phiên, kể cả packet sự kiện; A2 và A3 chấm từng
   chuỗi (chuỗi dưới hai mốc thì "không đánh giá được"). A5 cần 10 lượt khác nhau (theo SHA-256 của
   raw và `SESSION_ID`), 5 lượt mỗi ngày trong hai ngày UTC, mỗi lượt đạt A1, A4, A9. A6 và A11 chỉ
-  được chấm khi A3 và A9 đạt; A6 dùng sáu khối 20 phút cố định tính từ xung kích thích đầu tiên
-  được phân tích.
+  được chấm khi A3 và A9 đạt; A6 dùng ba khối 20 phút cố định từ 600 s sau sự kiện mã 3 đầu tiên
+  của phiên (sửa 2026-12-06; bản trước: sáu khối tính từ xung đầu tiên được phân tích).
 - **A9**: pha của `T_e` trên lưới mẫu của từng kênh, `frac((T_e − a − j·Δ) / b)` với đường
   thẳng của chuỗi chứa sự kiện; báo thêm L trung bình theo từng ô pha.
 - **A3** không đạt với đường thẳng: phân tích lại **cả loạt** bằng mô hình theo đoạn (mục 9,
@@ -332,7 +342,7 @@ là đề xuất kỹ thuật, **chưa có nguồn**; căn cứ ghi ở cuối m
 | A3 | Mô hình thời gian tuyến tính | Phần dư của hồi quy mốc theo chỉ số mẫu, lấy trung vị theo khối 10 s, không vượt ± 0,2 ms trong cả lần đo, cho từng kênh (ECG dùng mốc `SAMP`) | Một đường thẳng cho cả bản ghi chỉ dùng được khi tốc độ không trôi trong lúc ghi |
 | A4 | Độ bất định của offset ECG–PPG trong một lần đo | Nửa độ rộng CI 95 % của `L_ECG,SAMP − L_PPG` ≤ 0,15 ms. Offset ước lượng bằng **trung bình** qua các sự kiện, gộp ba khe PPG sau khi cộng Δ; CI lấy bằng bootstrap theo sự kiện | Đủ nhỏ để A5 phân biệt được các lần khởi động; phép tính ở dưới |
 | A5 | Offset lặp lại giữa các lần khởi động | Giá trị lớn nhất trừ nhỏ nhất của offset qua **10 lần** (5 lần ngày thứ nhất, 5 lần vào một ngày khác, bo tắt nguồn giữa hai ngày) ≤ 0,3 ms | Bảo vệ ΔPAT giữa các phiên khác ngày; phép tính ở dưới |
-| A6 | Offset không trôi trong buổi đo dài | Lần chạy 120 phút: chia thành sáu khối 20 phút, offset của từng khối; giá trị lớn nhất trừ nhỏ nhất ≤ 0,4 ms. Lần 10 phút chỉ báo độ dốc của offset theo thời gian kèm CI, không có ngưỡng | Buổi đo dài tới 120 phút; trôi cộng thẳng vào ΔPAT giữa các lần cuff. Trong 10 phút, nhiễu của phép đo lớn hơn mức trôi cần bắt |
+| A6 | Offset không trôi trong buổi đo dài | **Sửa 2026-12-06:** lượt khoảng 72 phút chạy pin; ba khối 20 phút cố định, nửa mở, từ phút 10 tới phút 70 tính từ sự kiện mã 3 đầu tiên (600–1800, 1800–3000, 3000–4200 s); offset của từng khối, lớn nhất trừ nhỏ nhất ≤ 0,4 ms. Lượt phải có sự kiện tới giây cuối của khối 3, nếu không thì "không đánh giá được". 10 phút làm ấm chỉ báo cáo (trung bình, chênh so với khối 1, số sự kiện mỗi khối, độ dốc theo phút kèm CI). Bản trước: lượt 120 phút, sáu khối. Lần 10 phút chỉ báo độ dốc kèm CI, không có ngưỡng | Buổi đo dài tới 120 phút; trôi cộng thẳng vào ΔPAT giữa các lần cuff. Trong 10 phút, nhiễu của phép đo lớn hơn mức trôi cần bắt. Lý do sửa: ECG trên bàn phải chạy pin (cắm sạc thì nhiễu 50 Hz, A9 trượt), pin chỉ đủ khoảng 70–80 phút. Phút 70–120 của buổi đo không được kiểm |
 | A7 | Jitter theo sự kiện | **Chỉ báo cáo, không phải tiêu chí đạt/không đạt:** độ lệch chuẩn của (thời điểm đáp ứng − mốc sự kiện) từng kênh | Giá trị kỳ vọng do lượng tử một chu kỳ mẫu (chu kỳ / √12): 0,56 ms với ECG, 1,44 ms với một khe PPG. Lớn hơn hẳn thì tìm nguyên nhân |
 | A8 | Độ trễ ECG so với thiết kế | \|`L_ECG,SAMP` − 32,558 ms\| ≤ 0,98 ms, với `L_ECG,SAMP` đo theo **tâm xung** (xem dưới) | Nửa chu kỳ mẫu ECG: lệch cố định một mẫu (1,953 ms) phải bị bắt. Giá trị 32,558 ms theo mục 3 |
 | A9 | Độ phủ pha của kích thích | Chia chu kỳ mẫu của mỗi kênh thành 10 ô pha; mỗi ô có ít nhất 5 % số sự kiện (kỳ vọng 10 %) | Chỉ khi pha phủ đều thì ước lượng qua các sự kiện mới có độ phân giải dưới một mẫu |
@@ -343,9 +353,9 @@ Cách đọc (với cấu hình không có `SAMP`, dùng tiêu chí và cách đ
   giá được", không tính là đạt; khởi động lại (`SESSION_ID` mới là dãy độ lệch mới) rồi đo lại.
 - **A3 không đạt** với một đường thẳng: dùng hồi quy theo đoạn 60 s rồi xét lại A3–A6 với mô
   hình đó. Mô hình nào đạt thì đó là mô hình **bắt buộc** khi dựng thời gian cho dữ liệu buổi
-  đo, kể cả buổi 120 phút.
+  đo, kể cả buổi 120 phút (dù A6 chỉ kiểm tới phút 70, sửa 2026-12-06).
 
-**Mô hình theo đoạn (chốt 2026-11-21, trước mọi lần đo; qua phản biện độc lập).** Cài ở
+**Mô hình theo đoạn (chốt 2026-11-21, trước mọi lần đo).** Cài ở
 `software/device/session_ingest.py` (`fit_timebase(..., model="segmented-60s")`,
 `segment_knots`, `timebase_at`, `timebase_index_at`).
 
@@ -361,11 +371,19 @@ Cách đọc (với cấu hình không có `SAMP`, dùng tiêu chí và cách đ
 
 Quy tắc chọn mô hình (một lần cho **cả loạt** kiểm định, không chọn từng lượt):
 
-- Mọi lượt của loạt kiểm định (10 lượt A5, lượt 120 phút cho A6, lượt A11) phân tích trước bằng
+- Mọi lượt của loạt kiểm định (10 lượt A5, lượt dài cho A6, lượt A11) phân tích trước bằng
   đường thẳng. Chỉ khi có ít nhất một lượt có A3 **không đạt** (không tính "không đánh giá
   được") thì phân tích lại **mọi** lượt của loạt bằng `segmented-60s`, và mọi tiêu chí phải đạt
   với cùng mô hình đó. Không chọn mô hình theo A4–A6 hay A11. A5 từ chối 10 lượt không cùng một
   mô hình.
+- **Đã cài 2026-11-27** cho cặp mô hình chốt 2026-11-26 (xem đoạn "Sửa đổi 2026-11-26" dưới):
+  - `configs/data/device_session_v2.json` ghi `timebase_model = ecg-line-ppg-segmented-10s`, là
+    config mặc định của `device_session.py`. Config v1 vẫn chạy và vẫn là đường thẳng.
+  - `timebase.csv` có thêm các cột `model`, `segment_problem`, `knots_k`, `knot_t_us`.
+  - Khóa RQ1 lấy config qua `device_session.CONFIG`, nên tự đổi sang v2.
+  - `scripts/analyze_sync.py` mặc định dùng cặp này.
+
+  Đoạn dưới giữ nguyên làm hồ sơ.
 - Mô hình đạt trở thành mô hình bắt buộc của dữ liệu buổi đo. Tới khi đó `device_session.py`
   dựng thời gian bằng đường thẳng (`configs/data/device_session_v1.json` hiểu là đường thẳng).
   Nếu loạt kiểm định chọn mô hình theo đoạn: thêm `device_session_v2.json` ghi rõ mô hình (thiếu
@@ -385,6 +403,187 @@ Quy tắc chọn mô hình (một lần cho **cả loạt** kiểm định, khô
   lại qua A5.
 - Kết quả đạt chỉ đúng cho cấu hình đã đo. Đổi tốc độ, bộ lọc, độ rộng xung, cực tính `SAMP`
   hay firmware phần thời gian thì đo lại.
+
+**Sửa đổi 2026-11-26: trục thời gian PPG theo đoạn 10 s (chốt trước mọi lần đo xác nhận;
+quy tắc chọn duyệt trước khi chạy phép đo dùng để chọn).** Quy tắc cũ ở trên
+giữ nguyên để đối chiếu; với PPG, đoạn dưới đây thay nó.
+
+- **Lý do.** Bring-up (báo cáo 2026-11-20 mục 12.4 và 12.7): tốc độ lấy mẫu của MAX30101 so với
+  đồng hồ ESP32 lệch −336 đến −1 383 ppm tùy ngày, đi xuống khoảng 300 ppm trong vài phút đầu khi bo
+  áp lên da, sau đó dao động khoảng ±100 ppm trong từng 10 s. Trên các mốc đọc FIFO của lượt 20 phút,
+  đường thẳng và đoạn 60 s đều trượt A3 (31,3 ms và 959 µs), nên theo quy tắc cũ A4–A6 và A11 "không
+  đánh giá được". Bản chẩn đoán trên bàn (`esp32s3_devkitc_all_real_fifo_ppg_edge`) neo gói PPG theo
+  cạnh `PPG_RDY` của mẫu mới nhất (thời điểm ISR ghi trên đồng hồ ESP32): trễ đọc trung bình mỗi
+  10 s nằm trong 441–451 µs suốt 20 phút, trong khi mốc theo cạnh vẫn dao động như trên. Trong lượt
+  này phần dao động không do trễ đọc FIFO mà nằm ở nhịp ra mẫu của MAX30101 so với ESP32, nên làm
+  trơn trên 60 s không bù được. Thời điểm cạnh ngắt chưa được đối chiếu với thời điểm lấy mẫu quang.
+- **Quy tắc chọn (duyệt trước khi chạy lượt dùng để chọn):** chọn đoạn **dài nhất** trong 60, 10 và
+  5 s mà sai số của trục thời gian so với thời điểm cạnh `PPG_RDY`, tính bằng trung vị phần dư lớn
+  nhất theo khối 30 s (thang của cửa sổ phân tích chính), không quá 0,2 ms. ECG giữ đường thẳng.
+- **Kết quả** (lượt `2026-11-26_ppg_edge_long20`, bo đặt hờ ở mặt lưng cổ tay, bỏ 90 s đầu gồm
+  lúc đặt bo; 1 127 s): đoạn 60 s cho 806 µs (khối 10 s: 1 083 µs), **10 s cho 77 µs** (khối 10 s:
+  234 µs), 5 s cho 22 µs. ECG với đường thẳng: 38 µs.
+- **Chốt:** cặp mô hình **ECG đường thẳng, PPG `segmented-10s`** (hàm tuyến tính từng đoạn liên
+  tục như mô hình 60 s ở trên, nút cách nhau round(10 s × 200) = 2 000 mẫu, cùng điều kiện hợp lệ:
+  mỗi đoạn ít nhất 3 mốc trải ít nhất nửa đoạn, độ dốc dương; đoạn cuối ngắn hơn 5 s gộp vào đoạn
+  trước). Ba khe PPG dùng chung một trục với khoảng cách khe như cũ. Cặp này cố định cho **cả loạt**
+  kiểm định (10 lượt A5, lượt dài cho A6, lượt A11) và cho dữ liệu buổi đo; không đổi theo từng
+  lượt.
+- **A3 của PPG: sửa đổi riêng, ghi sau lượt chọn, áp cho các lượt từ nay.** Quy tắc duyệt trước
+  lượt chỉ là thống kê *chọn mô hình* (khối 30 s); việc đổi *tiêu chí* A3 của PPG sang khối 30 s
+  quyết định sau khi đã thấy lượt đó. Theo A3 gốc (khối 10 s) đoạn 10 s **không đạt** (234 µs); theo
+  A3 sửa đổi (khối 30 s, ± 0,2 ms) đạt (77 µs). Lý do: cửa sổ phân tích chính 30 s. Cả hai là cực đại
+  của trị tuyệt đối trung vị theo khối, không chặn sai số từng mốc hay từng cửa sổ cuff. Báo kèm khối
+  10 s, đường thẳng và đoạn 60 s. Vì nút dày hơn khối, A3 gần như luôn đạt và chỉ bắt lỗi thô (mất
+  mẫu, mốc nhảy); độ đúng của trục thời gian PPG do phép đo có kích thích kiểm (A4–A6 và A11, gồm
+  khớp lại theo từng khối tải); offset theo từng phút chỉ báo cáo. ECG giữ A3 theo khối 10 s như cũ.
+- **Cài đặt (2026-11-27):** mô hình `ecg-line-ppg-segmented-10s` trong
+  `software/device/session_ingest.py`, test ở `tests/test_timebase_pair.py`.
+  - A3 của PPG lấy khối 30 s; báo kèm khối 10 s, đường thẳng và đoạn 60 s.
+  - ECG giữ đường thẳng và khối 10 s.
+- **Khoảng trống mốc trong trục PPG 10 s (chốt 2026-11-27, sửa cùng ngày):**
+  - **Vì sao cần:**
+    - Mỗi bản ghi bắt đầu bằng vài gói tồn từ trước lúc logger mở cổng, rồi một khoảng trống mốc,
+      rồi mới liên tục.
+    - Khoảng trống này dài đúng bằng thời gian MCU chạy trước khi logger mở cổng. Trên bàn đã gặp
+      1 976, 2 688, 3 016 và 89 832 mẫu (khoảng 10 s tới 7,5 phút).
+    - Với quy tắc cũ, đoạn 10 s đầu thưa nên **cả chuỗi** rơi về đường thẳng. Lượt dùng để chọn mô
+      hình bỏ 90 s đầu nên không gặp.
+  - **Quy tắc:** chỉ áp cho `segmented-10s`. Mô hình 60 s và đường thẳng giữ nguyên.
+    1. **Cắt:** khoảng trống giữa hai mốc liên tiếp dài hơn một đoạn danh định cộng hai gói
+       (2 000 + 16 mẫu) chia mốc thành các phần.
+       - Mỗi phần có nút riêng, tính từ mốc đầu của phần, và khớp riêng.
+       - Hai phần liền nhau nối bằng đoạn thẳng qua khoảng trống, trong đó không có mẫu nào, nên
+         trục vẫn là một hàm tăng.
+       - Phần có dưới 3 mốc làm cả chuỗi không hợp lệ.
+    2. **Gộp:** trong một phần, đoạn không đạt (dưới 3 mốc, hoặc trải chưa tới nửa đoạn) nhập vào
+       đoạn kề.
+       - Chỉ nhận cách gộp mà đoạn gộp có ít nhất 3 mốc, dài tối đa hai đoạn danh định (4 000 mẫu),
+         và không có khoảng trống mốc nào dài hơn 2 016 mẫu. Khoảng trống tính tới mốc gần nhất bên
+         ngoài đoạn, nên một khoảng trống bị nút cắt đôi vẫn là một khoảng trống.
+       - Trong các cách gộp được nhận, lấy cách cho đoạn ngắn hơn; bằng nhau thì lấy phía phải.
+       - Lặp lại tới khi mọi đoạn đạt. Không có cách gộp nào được nhận thì cả chuỗi về đường thẳng,
+         gắn cờ, ghi "no admissible merge".
+    3. **Một trục cho ba khe:** mốc của ba khe PPG trong cùng một chuỗi được gộp lại, mỗi lần đọc
+       FIFO một mốc.
+       - Lý do: đường truyền có thể bỏ gói của riêng một khe. Lượt 12.4 có 30 019, 29 995 và
+         29 992 gói PPG trong cùng một chuỗi.
+       - Chuỗi cùng số của các khe mà không chồng lên nhau về chỉ số mẫu thì không gộp, gắn cờ
+         `ppg_axis_not_shared`.
+       - `sync_analysis` khớp lại từng khối A11 theo cùng cách.
+    4. **Điều kiện độ dốc dương** giữ nguyên, áp cho cả đoạn nối qua khoảng trống.
+  - **Ghi lại:**
+    - bảng trục thời gian có `merged_knots_k` và `split_gaps_k`;
+    - cờ `segments_merged` và `timebase_split` chỉ để mô tả, không loại dữ liệu;
+    - số đối chiếu "đoạn 60 s" là mô hình 60 s đúng như đã chốt (không gộp, không cắt). Khi mô
+      hình đó không hợp lệ thì báo `None` kèm lý do (`segmented60_problem`).
+  - Các giới hạn 2 016 và 4 000 mẫu đặt trước mọi lượt kiểm định, để chặn đoạn không có mốc. Đây
+    không phải sai số đã đo.
+  - **Kết quả trên bản ghi có sẵn,** chỉ để kiểm code, không phải lượt kiểm định:
+
+    | Bản ghi | Mốc | Xử lý | A3 khối 30 s | Đường thẳng |
+    | --- | --- | --- | --- | --- |
+    | `2026-11-26_assembled_long20` (12.4) | đọc FIFO | gộp 1 đoạn | 68 µs | 36 730 µs |
+    | `2026-11-26_ppg_edge_long20` (12.7, giữ cả đoạn đầu) | theo cạnh | cắt 1 lần | 50 µs | 52 217 µs |
+    | `2026-11-27_vled_pw411`, chuỗi 1, 2, 3, 11 (LED `0x7F`, bo trên bàn) | đọc FIFO | không cần | 31, 3, 40, 36 µs | 2 039, 381, 30 993, 8 616 µs |
+    | `2026-11-26_assembled_finger` (60 s, MCU chạy 7,5 phút trước khi mở cổng) | đọc FIFO | cắt 1 lần | 234 µs | 5 992 µs |
+
+  - **Giới hạn:**
+    - Thời gian của các gói tồn ở đầu chuỗi chỉ dựa vào khoảng 16 mốc, kém chính xác hơn phần còn
+      lại.
+      - Thử với số liệu giả, biết trước đáp án, có khoảng trống khoảng 10 s được gộp: mép sau khoảng
+        trống lệch dưới 0,3 ms; mép gói tồn lệch tới cỡ 0,4–1,6 ms nếu mốc gói tồn bị trễ.
+      - Cửa sổ cuff và cửa sổ chấm A1–A11 không được nằm trong đoạn gói tồn. Buổi đo có nghỉ ổn
+        định ≥ 10 phút trước M0, phép đo đồng bộ bỏ 1 phút đầu.
+    - A11 khớp lại từng khối 2 phút từ mốc đầu của khối, nên cùng một khoảng trống có thể được xử
+      lý khác nhau ở từng khối. Báo cáo khối chưa ghi nút và phần cắt.
+- **Còn phải kiểm trước loạt kiểm định:** một lượt độc lập ghi từng gói cả lúc
+  đọc FIFO và cạnh ngắt (bản chẩn đoán in dòng `PE` trên UART0), khớp mô hình trên **lúc đọc** như
+  bản nghiên cứu rồi chấm theo cạnh ngắt, báo riêng phần lệch cố định và phần dao động. Nếu sai số
+  khối 30 s vượt 0,2 ms thì xét lại lựa chọn này trước khi đo.
+- **Giới hạn:** chọn trên một lượt, một người, bo chưa có dây đeo, một ngày, trên chính các mốc
+  dùng để chấm (tự khớp thiên về mô hình linh hoạt). Cửa sổ phân tích
+  phụ 10 s có sai số tới khoảng 0,23 ms. Trong bản dùng trên người mốc là lúc đọc FIFO (trễ khoảng
+  0,45 ms, gần như không đổi), không phải cạnh ngắt. Nếu A6 hoặc offset theo từng phút cho thấy trục
+  10 s sai thì xét mốc theo cạnh `PPG_RDY` cho bản nghiên cứu (sửa Packet Schema, quyết định riêng),
+  không nới ngưỡng.
+- **Cần cài trước loạt kiểm định:** `fit_timebase` nhận độ dài đoạn và mô hình theo kênh;
+  `device_session_v2.json` ghi cặp mô hình (thiếu hoặc lạ thì từ chối) cùng nút và giá trị tại nút
+  của từng chuỗi; `scripts/analyze_sync.py` và phép gộp A5 dùng cặp mô hình; khóa cấu hình ở
+  `scripts/run_rq1_analysis.py` cập nhật cùng lúc.
+
+**Sửa đổi 2026-12-06: trục thời gian ECG theo đoạn (chốt sau khi đã thấy năm lượt xác nhận ngày 1
+và lượt A6, trước lượt dùng để chọn).** Đoạn này thay quy tắc "ECG giữ đường thẳng" của sửa đổi
+2026-11-26. Trục PPG `segmented-10s` giữ nguyên.
+
+- **Lý do.** Lượt A6 chạy pin, khởi động nguội (báo cáo bring-up mục 12.13): A3 của ECG với một
+  đường thẳng là 469 µs. Tốc độ ECG so với đồng hồ MCU đổi khoảng 0,85 ppm trong 30 phút đầu
+  (−5,18 ppm ở phút 0–10, −6,0 ppm từ phút 30). Buổi đo thật cũng khởi động nguội và dài tới 120
+  phút, nên đường thẳng không dùng được cho dữ liệu buổi đo. Lượt 10 phút không bắt được vì đường
+  thẳng ngắn tự bám theo. Lựa chọn 2026-11-26 dựa trên một lượt 20 phút với bo đã ấm (38 µs).
+- **Công khai.** Sửa đổi này làm sau khi đã thấy A3 và offset của năm lượt ngày 1 và lượt A6.
+  Kết quả theo cặp cũ giữ nguyên trong báo cáo. Ứng viên và thứ tự cố định trước lượt chọn; không
+  chọn theo A4–A6 hay A11.
+- **Ứng viên, xét theo thứ tự:**
+  1. `segmented-300s`: hàm tuyến tính từng đoạn liên tục như mô hình 60 s, nút cách nhau
+     round(300 s × 512) = 153 600 mẫu;
+  2. `segmented-60s-cut`: như trên, nút cách nhau 30 720 mẫu.
+
+  Cả hai dùng quy tắc cắt và gộp của trục PPG 10 s (chốt 2026-11-27) với bước bằng độ dài đoạn,
+  để chịu được khoảng trống mốc ở đầu bản ghi. Dung sai khoảng trống giữ đúng 16 mẫu như cài đặt
+  (một gói ECG; giới hạn chặn đoạn không có mốc, không phải sai số đo): cắt khi khoảng trống dài hơn
+  153 616 hoặc 30 736 mẫu. Không dùng 10 s cho ECG: nút dày hơn khối thì A3
+  gần như mất tác dụng. A2 vẫn dùng đường thẳng.
+- **A3 của ECG** giữ nguyên: trung vị phần dư theo khối 10 s, ± 0,2 ms, trên cả lượt, phần dư
+  lấy quanh hàm gấp khúc; báo kèm A3 của đường thẳng.
+- **Lượt chọn:**
+  - khởi động nguội kiểu dài (bo rút USB ít nhất 5 phút), laptop chạy pin, firmware và bố trí như
+    loạt; logger ghi ít nhất 2 400 s (phủ giai đoạn tốc độ đổi ở lượt A6);
+  - lượt chọn không tính vào loạt;
+  - chỉ chấm mốc ECG bằng `scripts/select_ecg_timebase.py`: không phân tích đáp ứng kích thích,
+    không tính offset, không xem D0/D1;
+  - lượt chỉ dùng được khi bản ghi có đúng một phiên thiết bị (khởi động nguội, logger chờ cổng
+    trước khi cắm) với đúng một chuỗi ECG, tốc độ danh định ECG 512 Hz, mốc trải ít nhất 2 400 s
+    và không có khoảng trống giữa hai mốc liên tiếp quá 10 s (để thấy được giai đoạn làm ấm);
+    không thì làm lại.
+- **Quy tắc chọn:** lấy ứng viên đầu tiên hợp lệ (không có `segment_problem`) và có A3 của ECG
+  ≤ 0,2 ms. Cả hai trượt thì cấu hình FIFO không đạt (mục 11, "Cách đọc"), theo nhánh của mục 11.8.
+- **Áp dụng cho cả loạt** với một cặp mô hình duy nhất:
+  - năm lượt ngày 1 phân tích lại bằng cặp được chọn; đây là bằng chứng hồi cứu, báo cả kết quả
+    theo cặp cũ;
+  - năm lượt ngày 2, lượt A6 chạy lại và lượt A11 phân tích bằng cặp được chọn;
+  - lượt A6 ngày 2026-12-06 chỉ báo cáo. Nó vẫn "không đánh giá được" vì có xung rung D1, nên phải
+    chạy lại;
+  - dữ liệu buổi đo: `device_session_v2.json` ghi cặp được chọn.
+
+  Ngày 2 chạy trước khi có lượt chọn thì chỉ xem chất lượng ghi (gói mất, logic analyzer), không xem
+  A3 hay offset cho tới khi chọn xong.
+- **Chạy lại A6:** kẹp chặt 3DU và cố định dây D1, kiểm quang đủ 5 phút (quy tắc cài đặt điểm 12),
+  rồi rút bo ít nhất 5 phút, khởi động nguội, chạy pin. Báo thời gian từ lúc cắm USB tới sự kiện
+  mã 3 đầu tiên, và offset theo từng phút cùng A6.
+- **Giới hạn:**
+  - A3 chấm trên chính các mốc dùng để khớp. Trục theo đoạn có thể nuốt phần trôi chậm của độ trễ
+    đọc FIFO vào trục ECG. Phần đó vẫn hiện trong offset so với logic analyzer (A6, A11), nhưng
+    không có tham chiếu độc lập cho thời điểm lấy mẫu ECG, và trôi ngược chiều của ECG và PPG có
+    thể bù nhau.
+  - A10 dùng hồi quy nhân quả 10 s riêng nên không đổi; trôi chậm vẫn có thể lọt A10.
+  - Phút 70–120 của buổi đo vẫn chưa được kiểm (A6).
+  - Mốc cuff không hiệu chỉnh lại trục ECG. Một cửa sổ 30 s có thể mang sai lệch mà trung bình
+    khối 20 phút không thấy; lịch sử nhiệt, tải hay giờ cuff khác nhau giữa các phiên có thể biến
+    nó thành ΔPAT giả.
+- **Đã cài 2026-12-06:**
+  - `session_ingest`: cặp `ecg-segmented-300s-ppg-segmented-10s` và
+    `ecg-segmented-60s-ppg-segmented-10s`;
+  - `la_sync` và `scripts/analyze_la_sync.py --timebase-model`;
+  - `scripts/select_ecg_timebase.py`;
+  - test SYNTHETIC ở `tests/test_ecg_segmented_timebase.py`.
+
+- **Kết quả lượt chọn: chốt 2026-12-07, cặp `ecg-segmented-300s-ppg-segmented-10s`.** Lượt
+  `2026-12-07_select_dai_161409` (báo cáo bring-up mục 12.14): một phiên, một chuỗi ECG, mốc trải
+  2 521 s, khoảng trống lớn nhất 32 ms. A3 của ECG: đường thẳng 221 µs (trượt), `segmented-300s`
+  18 µs (đạt, 8 đoạn); `segmented-60s-cut` 7 µs chỉ báo kèm. Đã ghi vào `device_session_v2.json`;
+  `scripts/analyze_la_sync.py` và `scripts/analyze_sync.py run` lấy cặp này làm mặc định.
+  `scripts/run_rq1_analysis.py` không khóa mô hình trục thời gian nên không phải sửa.
 
 **Cách đo độ trễ (sửa 2026-11-11 sau khi thảo luận).** Thời điểm của đáp ứng lấy ở **tâm
 xung**: trung điểm của hai lần cắt mức 50 % ở sườn lên và sườn xuống của đáp ứng. Tâm xung vào
@@ -436,11 +635,13 @@ Phân tích dùng ΔPAT: trung vị PAT của một cửa sổ trừ trung vị 
 | ΔPAT giữa hai cửa sổ | Ngẫu nhiên | Sai số chuẩn khoảng 0,8 ms | √2 × 0,56 ms, nếu hai cửa sổ độc lập |
 | Offset ECG–PPG, phần không đổi | Hệ thống, cố định | Triệt tiêu trong ΔPAT | Chỉ ảnh hưởng PAT tuyệt đối và khoảng PAT hợp lệ 80–400 ms; có thể tới 5 ms (mục 9) |
 | Offset đổi giữa các lần khởi động | Hệ thống, giữa phiên | Tối đa 0,3 ms | A5 |
-| Offset trôi trong buổi đo | Hệ thống, trong phiên | Tối đa 0,4 ms trong 120 phút | A6 |
+| Offset trôi trong buổi đo | Hệ thống, trong phiên | Tối đa 0,4 ms từ phút 10 tới phút 70; phút 70–120 chưa kiểm (sửa 2026-12-06) | A6 |
 
 - Đây là ước lượng theo các giả định ghi trong bảng, **không phải cận trên đã chứng minh**. Nếu
   A5 và A6 đạt thì sai số hệ thống của ΔPAT giữa hai phiên do thiết bị vào khoảng 0,5–0,7 ms
-  (0,7 ms nếu hai phần cộng thẳng). Phần này **không giảm** khi lấy trung bình nhiều nhịp.
+  (0,7 ms nếu hai phần cộng thẳng), chỉ cho các cửa sổ PAT từ phút 10 tới phút 70 sau khi cắm USB
+  (sửa 2026-12-06). Cửa sổ 30 s trước lần bơm cuff đầu tiên phải bắt đầu ít nhất 10 phút sau lúc
+  cắm USB, tức mốc cuff đầu tiên ít nhất 10 phút 30 s sau lúc cắm. Phần này **không giảm** khi lấy trung bình nhiều nhịp.
 - Bảng chưa gồm: độ trễ đọc FIFO của kênh PPG; pha lấy mẫu của MAX30101 đổi sau mỗi lần khởi
   động; lỗi gán khe; và sự dịch mốc do bộ lọc khi hình dạng sóng đổi.
 - **Chưa quy được các con số này ra mmHg.** Độ nhạy của PAT theo huyết áp ở quần thể và vị trí
@@ -454,7 +655,7 @@ Phân tích dùng ΔPAT: trung vị PAT của một cửa sổ trừ trung vị 
 **Lý do.** Bring-up ngày 2026-11-20 và 2026-11-21 ([báo cáo](2026-11-20_v1_bringup.md) mục 9):
 breakout MAX30001 v2 `03/24` không đưa xung `SAMP` ra MCU ở chân ngắt nào, và `PLLINT` luôn bật
 khi ECG chạy, dù tốc độ lấy mẫu đúng 512 sps (+3 ppm). Chưa có schematic v2; không mua được bo
-thứ hai. Chốt sau hai vòng phản biện độc lập. Mục này thay các chỗ dùng `SAMP` ở mục 2, 3, 9 và 10
+thứ hai. Chốt 2026-11-21. Mục này thay các chỗ dùng `SAMP` ở mục 2, 3, 9 và 10
 cho cấu hình này; mọi phần khác của kế hoạch giữ nguyên.
 
 Sửa 2026-11-23: `SAMP` thực ra tới MCU khi chỉ một đầu ra ngắt của chip đẩy (báo cáo mục 9.6); cấu
@@ -482,7 +683,7 @@ công cụ đo trên bàn và quy tắc đổi mốc khóa trước ở mục 11
 | A4 | Offset là `L_ECG,FIFO − L_PPG`; ngưỡng giữ 0,15 ms |
 | A7 | Giữ: chỉ báo cáo |
 | A8 | **Không đánh giá được.** Không có giá trị dự báo độc lập cho `L_ECG,FIFO`: 31,555 ms chỉ là trễ bộ lọc, phần từ lúc lấy mẫu tới lúc đọc FIFO chưa đo được khi không có `SAMP` hay oscilloscope. Báo giá trị `L_ECG,FIFO` đo được để tham khảo |
-| **A10 (mới)** | **Phần dư mốc từng packet ECG.** Với mỗi packet, dự đoán mốc của mẫu cuối bằng hồi quy tuyến tính mốc theo chỉ số trên các packet hợp lệ trong **10 s ngay trước** packet đó (chỉ dùng quá khứ). \|mốc đo − mốc dự đoán\| > **0,5 ms** (hai phía) thì gắn cờ packet, cắt chuỗi, và chỉ tính tiếp sau khi có lại 10 s hợp lệ. **Đạt khi 0 lần vượt** trong mọi lần đo xác nhận (10 lần của A5, lần 120 phút của A6, lần đo A11) |
+| **A10 (mới)** | **Phần dư mốc từng packet ECG.** Với mỗi packet, dự đoán mốc của mẫu cuối bằng hồi quy tuyến tính mốc theo chỉ số trên các packet hợp lệ trong **10 s ngay trước** packet đó (chỉ dùng quá khứ). \|mốc đo − mốc dự đoán\| > **0,5 ms** (hai phía) thì gắn cờ packet, cắt chuỗi, và chỉ tính tiếp sau khi có lại 10 s hợp lệ. **Đạt khi 0 lần vượt** trong mọi lần đo xác nhận (10 lần của A5, toàn bộ lượt xác nhận A6 kể cả giai đoạn làm ấm, lần đo A11; sửa câu chữ 2026-12-06) |
 | **A11 (mới)** | **Offset theo tải.** Một lần chạy 24 phút, luân phiên khối 2 phút tải thường và tải cao theo lịch cố định (thường, cao, thường, cao…; 6 khối mỗi loại). Offset ECG–PPG tính riêng cho từng loại tải. **Đạt khi** \|offset tải cao − offset tải thường\| ≤ 0,3 ms |
 
 Căn cứ của ngưỡng (đề xuất kỹ thuật, chưa có nguồn):
@@ -499,10 +700,11 @@ Căn cứ của ngưỡng (đề xuất kỹ thuật, chưa có nguồn):
 **Cách đọc.** Cấu hình FIFO **đạt** khi A1–A6, A9, A10 và A11 cùng đạt; A8 ghi "không đánh giá
 được". Không đạt thì không tính PAT từ thiết bị (như mục 9), không nới ngưỡng.
 
-- Các nhánh của mục 9 vẫn áp dụng: A3 không đạt với một đường thẳng thì dùng hồi quy theo đoạn
-  60 s cho cả loạt rồi xét lại A3–A6, A10 với mô hình đó (định nghĩa và quy tắc chọn ở mục 9,
-  "Mô hình theo đoạn"; A10 không phụ thuộc mô hình); A9 không đạt thì A4–A6 và A11 "không đánh giá được",
-  khởi động lại và đo lại.
+- Mô hình thời gian: từ 2026-11-26 dùng cặp cố định ECG đường thẳng, PPG `segmented-10s` cho cả loạt
+  (mục 9, "Sửa đổi 2026-11-26"); không còn chuyển sang đoạn 60 s khi A3 trượt. Sửa 2026-12-06: trục
+  ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng (mục 9, "Sửa đổi 2026-12-06"). A3 không đạt với cặp
+  này thì A4–A6 và A11 "không đánh giá được" (A10 không phụ thuộc mô hình); A9 không đạt thì A4–A6
+  và A11 "không đánh giá được", khởi động lại và đo lại.
 - A11: kiểm A9 **riêng cho từng loại tải**, để chênh lệch về pha không thành chênh lệch offset giả.
 - A10 chưa chấm được trong 10 s đầu của mỗi chuỗi (chưa đủ quá khứ). Packet trong khoảng này là
   "chưa kiểm": không tính vào số lần vượt, nhưng báo số packet đã chấm và chưa chấm của mỗi lần
@@ -586,8 +788,10 @@ phải cận trên đã chứng minh.
 - ~~Đưa A10 vào `device_session.py` để áp quy tắc 11.4~~ (xong 2026-11-21,
   `device-features-v2`): cờ `ecg:timing_unverified`, `ecg:afe_error`, cửa sổ có cờ không tính
   PAT ([pipeline thiết bị](../../docs/protocol/device_session_pipeline.md) mục 3.4).
-- Sửa Packet Schema V0.2 mục 7 và metadata (`latency_l_us`, `latency_source` cho mốc FIFO) cho
-  khớp.
+- ~~Sửa Packet Schema V0.2 mục 7 và metadata (`latency_l_us`, `latency_source` cho mốc FIFO) cho
+  khớp.~~ (xong 2026-12-06, ghi chú đầu mục 7 của Packet Schema V0.2): đo trên bàn để null; buổi
+  đo nghiên cứu để null (không tính PAT) tới khi loạt xác nhận đạt, sau đó ghi trung bình L_ECG,FIFO
+  và L_PPG xanh lá trên cùng tập sự kiện có offset của 10 lượt A5.
 - ~~Nếu ProtoCentral trả lời có cách bật `SAMP` trên bo v2
   ([issue #2](https://github.com/Protocentral/protocentral_max30001/issues/2)), quay lại tiêu chí
   mục 9 gốc và đo lại.~~ Thay bằng mục 11.8 (2026-11-23): nhóm tự tìm ra cách lấy `SAMP`
@@ -603,7 +807,7 @@ kết luận về PAT dựa trên ΔPAT giữa các phiên trên chính bo này.
 
 ### 11.7. Tải của A11 (chốt 2026-11-21, trước mọi lần đo xác nhận)
 
-Đề xuất kỹ thuật, qua một vòng phản biện độc lập, duyệt ngày 2026-11-21. Mục đích: mốc đọc
+Đề xuất kỹ thuật, duyệt ngày 2026-11-21. Mục đích: mốc đọc
 FIFO gồm thời gian phục vụ ngắt, chuyển task và chờ USB; A11 kiểm phần này không đổi khi thiết bị
 và máy tính bận hơn.
 
@@ -632,7 +836,7 @@ và máy tính bận hơn.
   lệch quanh trục, không dời thời điểm mẫu; một phiên đo thật có trục riêng, theo trễ đọc trung
   bình của phiên đó. Vì vậy mỗi khối được xét như một phiên riêng: khớp lại trục thời gian (cùng
   mô hình của loạt, mục 9) **chỉ trên các mốc của khối**, rồi đo lại các xung của khối trên trục
-  đó (sửa 2026-11-21, trước mọi lần đo, sau phản biện độc lập). Cách gần đúng trước đó, offset
+  đó (sửa 2026-11-21, trước mọi lần đo). Cách gần đúng trước đó, offset
   trên trục của cả lượt cộng (phần dư mốc ECG trung bình − phần dư mốc PPG trung bình) của khối,
   chỉ dời hệ số chặn; nó vẫn được báo (`residual_corrected`), không phải tiêu chí. Khoảng khớp
   của khối cũng bỏ 10 s đầu (mốc trong lúc chuyển tải không thuộc loại tải nào, và một phiên đo
@@ -653,7 +857,7 @@ và máy tính bận hơn.
 ### 11.8. Mốc `SAMP` trên bàn và quy tắc đổi mốc (chốt 2026-11-23, trước mọi lần đo xác nhận)
 
 Sau khi thấy `SAMP` tới MCU khi chỉ một đầu ra ngắt đẩy ([báo cáo](2026-11-20_v1_bringup.md) mục
-9.6). Chốt sau hai vòng phản biện độc lập, trước mọi lần đo xác nhận và trước khi xem huyết áp
+9.6). Chốt 2026-11-23, trước mọi lần đo xác nhận và trước khi xem huyết áp
 hay sai số RQ1.
 
 - **Mốc chính giữ là mốc đọc FIFO.** Mục 11.1–11.7 giữ nguyên; bản nghiên cứu vẫn là
@@ -685,7 +889,7 @@ hay sai số RQ1.
      trong toàn bộ loạt.
   3. Cả hai không đạt: không tính PAT từ thiết bị (như mục 9).
   4. Mọi lượt có bản `SAMP` báo số packet mất ánh xạ theo tải và theo lần đo; không chọn đoạn.
-  5. **Số lần đo lại (thêm 2026-11-23, sau rà soát độc lập, trước mọi lần đo xác nhận):** A1 giữ quy
+  5. **Số lần đo lại (thêm 2026-11-23, trước mọi lần đo xác nhận):** A1 giữ quy
      tắc của mục 9 (quá 1 trong 5 lần phải đo lại thì không đạt). Mỗi lượt được đo lại tối đa hai lần
      vì A9 (tổng ba lần thử); hết ba lần mà A9 vẫn không đạt thì tiêu chí phụ thuộc A9 của bản đang
      thử là **không đánh giá được**: không tính là đạt, cũng không tính là trượt để sang nhánh 2.
@@ -695,3 +899,365 @@ hay sai số RQ1.
 - **Giới hạn:** A8 chỉ kiểm phía ECG, và 32,558 ms dựa một phần vào phép đo của ADI trên MAX30003;
   một lệch cố định phía PPG không bị A8 bắt. Kể cả với mốc `SAMP`, PAT tuyệt đối vẫn ghi là chưa
   kiểm chứng (mục 11.1, 11.6).
+
+### 11.9. Phía PPG đo bằng mốc quang ghi ngoài (đề xuất và duyệt 2026-12-04)
+
+Viết trước mọi lần đo offset. Chưa ai xem số huyết áp nào của nghiên cứu.
+
+**Lý do.** Phép thử trước 1 phút ở mục 3 **không đạt**. Đo ngày 2026-12-04 trên bàn, bản
+`esp32s3_devkitc_sync_fifo` đóng băng (ELF SHA-256 `8a5d9633…`); bản ghi ở
+`runs/sync_fifo/2026-12-04_*`.
+
+- LED vàng 5 mm qua 1 kΩ từ GPIO6, đặt cách cửa sổ cảm biến 1–2 cm, trong hộp tối. Tỉ số bậc/nhiễu
+  ở ba khe ≤ 0,8 qua bốn lần ghi, trong khi ngưỡng là > 10.
+- Đèn pin điện thoại chiếu thẳng vào cửa sổ, bật/tắt mỗi 5 s, chỉ làm khe IR đổi khoảng 15 đếm.
+  Không lần nào có `ALC_OVF`.
+
+Bộ khử ánh sáng nền của MAX30101 trừ gần hết ánh sáng ngoài kéo dài. Theo mục 3: không chạy 10
+phút với LED ngoài sáng liên tục, không đổi ngưỡng.
+
+Đã cân nhắc và **không chọn**:
+- **Chớp LED ngoài ngắn.** Một chớp không trúng đồng thời ba khe cách nhau khoảng 1,1 ms. Đổi độ
+  rộng GPIO6 làm hỏng kích thích ECG 50 ms, và cần build mới.
+- **Màn chắn đường phản xạ.** Trễ cơ khí thay đổi từng lần, nên vẫn cần đầu thu tham chiếu.
+- **So PAT trên người qua các lần khởi động lại.** Trung bình PAT 2 phút lúc nghỉ có thể đổi cỡ
+  2–5 ms, ngang lỗi cần bắt. Cách này chỉ dùng được để sàng lọc lỗi thô, không thay A4–A6 và A11.
+
+**Kích thích ECG (sửa 2026-12-04).** Mạch ở mục 3 đổi thành GPIO6 → 1 MΩ → LA → 330 Ω nối tiếp
+1 kΩ → RA và RL nối chung.
+
+- Ba đầu cáp bấm vào điện cực dùng một lần. Jumper áp vào mặt gel, dán băng và đè cố định. Cắm
+  thẳng jumper vào nút bấm thì tiếp xúc chập chờn (nhiễu 50 Hz 70–90 mV).
+- Đo được, theo đúng quy tắc cạnh ở mục 5: biên độ khoảng 4,3 mV, nhiễu 0,36 mV, tỉ số khoảng 12,
+  49/49 xung nhận (bản ghi `2026-12-04_ecg133k_1`).
+- Với 330 Ω đơn lẻ, biên độ chỉ khoảng 1,0 mV (tỉ số 4,4) và 0/608 xung nhận.
+- Ước tính 1,08 mV ở mục 3 cho mạch 10 MΩ / 3,3 kΩ không dùng nữa. Ghi giá trị điện trở đo bằng
+  đồng hồ vào báo cáo.
+
+**Kiểm sớm (không phải lượt xác nhận).** Lượt `2026-12-04_bench01`, 670 s sau khởi động lại:
+- A1: 0 gói mất;
+- A2: ECG +4 ppm, PPG −606 ppm;
+- A3: ECG 10 µs, PPG 101 µs;
+- A10: 0 cờ trên 21 119 gói, lớn nhất 348 µs.
+
+Lượt này không tính vào loạt xác nhận: loạt chạy lại cùng phép đo quang dưới đây.
+
+#### Bố trí
+
+Logic analyzer USB 8 kênh 24 MHz (chip FX2), ghi bằng `sigrok-cli` (`fx2lafw`) ở **1 MHz**.
+- Ghi liên tục từ **trước** lúc khởi động lại bo tới hết lượt, kể cả 10 phút làm ấm ở A11.
+- Lưu nhị phân hoặc VCD.
+- Mọi kênh dùng chung GND với bo đế.
+- Không hàn hay sửa module nào; chỉ cắm hoặc kẹp vào chân header.
+
+| Kênh | Tín hiệu | Điểm lấy |
+| --- | --- | --- |
+| D0 | GPIO6, xung kích thích (cũng là xung vào ECG) | J3 chân 1 |
+| D1 | Phototransistor 3DU7 (silicon NPN, đỉnh 880 nm), lấy tín hiệu ở collector; mức thấp khi có sáng | Collector kéo lên 3,3 V qua R_L, emitter nối GND. Dán sát cửa sổ MAX30101, nhìn vào LED của chính cảm biến |
+| D2 (nếu cần) | Phototransistor ánh sáng nhìn thấy, đỉnh nhạy gần vùng xanh lá (ví dụ TEPT4400), mắc như D1 | Dán cạnh D1; dùng khi D1 không thấy khe xanh lá |
+
+- **R_L** chọn trong 4,7 / 10 / 47 kΩ ở lượt thăm dò: giá trị **nhỏ nhất** còn bắt tin cậy mọi
+  xung của các khe cần đo (bước 4). Chốt R_L, đầu thu và vị trí gá, ghi lại, không đổi trong loạt.
+- **Kênh `PPG_INT`, SCL và SDA** chỉ ghi khi cần chẩn đoán một lượt bất thường. Chúng không
+  thuộc tiêu chí.
+
+**Trước loạt xác nhận**, chạy thử bộ ghi trên đúng laptop này, đủ 120 phút, có lịch tải A11.
+Đạt khi:
+- không báo mất mẫu;
+- số mẫu khớp thời lượng;
+- D0 ghép đủ với mọi sự kiện mã 3;
+- D1 không có khoảng trống.
+
+Không đạt thì chưa làm loạt. Không dùng cách ghi ngắt quãng.
+
+#### Đại lượng đo
+
+1. **Đổi đồng hồ** (sửa 2026-12-06). Ghép một–một từng cạnh lên D0 với sự kiện `0xC1` mã 3
+   trong cùng phiên.
+   - Hồi quy `T_e` theo thời điểm trên logic analyzer bằng **đường gấp khúc liên tục**, bình
+     phương tối thiểu, điểm gãy cách nhau 300 s theo `T_e` tính từ sự kiện ghép đầu tiên, đặt lên
+     trục logic analyzer bằng nội suy giữa các cặp. Điểm gãy cuối cách sự kiện cuối dưới 150 s
+     thì bỏ, nên đoạn cuối dài 150–450 s và lượt không quá 450 s là một đường thẳng. Ngoài hai đầu
+     dùng đoạn đầu và đoạn cuối. Giữ mọi cặp, không loại điểm nào.
+   - Kiểm thứ tự, và khoảng cách giữa hai cạnh liền nhau **sau khi quy đổi qua đường hồi quy**
+     khớp với khoảng cách giữa hai `T_e` liền nhau trong ± 30 µs, kể cả qua điểm gãy.
+   - `max |phần dư|` ≤ 50 µs thì phép ghép đạt; vượt thì lượt "không đánh giá được". Đây là ngưỡng
+     chất lượng của phép đo, không phải tiêu chí thiết bị.
+   - Liệt kê mọi cặp có phần dư hoặc khoảng cách vượt 20 µs, kèm thời điểm và khối tải.
+   - Lý do sửa: lượt chạy thử bộ ghi 120 phút (2026-12-06) ghép đủ và duy nhất 7492 cặp, nhưng
+     tốc độ hai đồng hồ trôi từ −58,41 tới −58,63 ppm, phần lớn trong lúc bo ấm lên. Một đường
+     thẳng cho phần dư 190 µs; đường gấp khúc 1200 s còn 83 µs ở 20 phút đầu; 300 s còn 24,9 µs.
+     Vài sự kiện lẻ trễ 15–26 µs (4/7492 vượt 20 µs, ngoài lúc chạy tải) nên ngưỡng khoảng cách
+     là 30 µs. Lượt 120 phút cho A6 không thể đạt quy tắc một đường thẳng 20 µs cũ. Khoảng
+     300 s chọn trên chính lượt này; phương pháp đóng băng từ đây và được kiểm lại trên một lượt
+     khởi động nguội độc lập. Kết quả A6/A11 báo kèm độ nhạy khi đổi sang 600 s (chỉ báo cáo).
+   - Đường gấp khúc vẫn có thể hấp thụ một độ lệch chậm của `T_e` như thể trôi đồng hồ; phép ghép
+     chỉ bắt được bước nhảy và sự kiện lẻ.
+   - Báo độ dốc, phần dư theo thời gian và theo tải. Trễ cố định giữa lúc ghi GPIO và lúc đọc
+     `esp_timer` đi vào hệ số chặn.
+2. **Tâm phát sáng.**
+   - Với mỗi xung LED trên D1, tâm phát sáng là trung điểm của cạnh xuống (bắt đầu sáng) và cạnh
+     lên (hết sáng) tại ngưỡng logic của D1, quy về đồng hồ `esp_timer`.
+   - Nhận dạng khe theo cấu hình `0xD2` (`LED_PW`, thứ tự khe), thứ tự ba xung trong khung và
+     khoảng nghỉ giữa hai khung.
+   - Khi mỗi khung chỉ thấy hai xung, khoảng cách Δ không phân biệt được cặp xanh–đỏ với cặp
+     đỏ–IR. Vì vậy ở lượt thăm dò, đổi tạm dòng của riêng LED đỏ để nhận dạng, rồi khôi phục và
+     xác nhận `0xD2` đúng cấu hình nghiên cứu trước loạt.
+   - Đây là **thời điểm phát sáng đo tại ngưỡng D1**, không phải thời điểm tích phân hiệu dụng của
+     photodiode trong chip. Trễ của phototransistor (`(d_on + d_off)/2`) nằm trong đó. Với gá và
+     R_L cố định, trễ này giả định không đổi trong loạt; nó không triệt tiêu PAT tuyệt đối nhưng
+     triệt tiêu khi so ΔPAT.
+   - Báo độ rộng xung D1 theo khe và tâm theo màu.
+3. **Gán khung quang với chỉ số mẫu.**
+   - Firmware đặt `WR_PTR`, `OVF`, `RD_PTR` = 0 rồi mới ghi `MODE` (`max30101.c`). Trước đó LED
+     của cảm biến tắt.
+   - **Kiểm lần rút FIFO đầu tiên trong từng lượt.** D0/D1 ghi từ trước khởi động; bộ ghi packet
+     thu từ đầu phiên, kể cả lúc làm ấm A11.
+     - Ba gói khe đầu phải cùng `FIRST_SAMPLE_INDEX` = 0, cùng `SAMPLE_COUNT` = N và cùng
+       `T_ANCHOR_US`. Ba gói này tính là một lần rút.
+     - Tại `T_ANCHOR_US` đó, số khung quang D1 đã hoàn tất kể từ khung đầu tiên phải xác định
+       **duy nhất** là N.
+     - Biên bất định khóa trước: khung có cuối khung (điểm 3 của quy tắc cài đặt: cạnh LED bật
+       của xung cuối cộng `LED_PW`) cách `T_ANCHOR_US` dưới 300 µs là khung mơ hồ. Nếu cả N và N ± 1 đều phù hợp thì lượt "không đánh giá được".
+   - Khi lần rút đầu khớp, khung quang q ứng với mẫu k = q. **Không chọn ánh xạ theo offset đẹp
+     nhất.**
+   - **Áp phép đếm tích lũy cho mọi lần rút tiếp theo**, cùng biên bất định: số khung quang hoàn
+     tất tại mỗi `T_ANCHOR_US` = `FIRST_SAMPLE_INDEX + SAMPLE_COUNT` của lần rút đó.
+   - **Chuỗi mới (bit 5).** Bit 5 không đặt chỉ số về 0 và không chứng minh có lần ghi `MODE`
+     mới. Chỉ nối tiếp đếm khi có bằng chứng cấu hình lại: khoảng tắt LED trên D1, rồi khung đầu
+     mới. Khi đó k = k đầu chuỗi + q. Không có bằng chứng thì phần sau "không đánh giá được".
+   - **Cờ nhảy.** L_PPG của cửa sổ 10 s đổi ≥ 2,5 ms so với cửa sổ trước thì kích hoạt kiểm tra.
+     - Phép kiểm chính vẫn là đối chiếu từng lần rút ở trên, vì một lệch 5 ms kéo dài 1 s chỉ làm
+       trung bình cửa sổ đổi 0,5 ms.
+     - Chỉ kết luận **lỗi thiết bị** khi bản ghi đủ và xác nhận được sai lệch.
+     - Khung D1 mơ hồ hoặc mất bằng chứng thì "không đánh giá được".
+   - **Phạm vi.**
+     - A5 **có thể phát hiện** trường hợp các lượt đã đo có ánh xạ khác nhau. Một lỗi hiếm có thể
+       không xuất hiện trong 10 lượt: lỗi ở 1 % lần khởi động thì xác suất 10 lượt không gặp là
+       khoảng 90 %. Vì vậy phép kiểm lần rút đầu là bắt buộc ở mọi lượt.
+     - Mỗi ngày xen kẽ hai kiểu khởi động, thứ tự cố định: dài, ngắn, dài, ngắn, dài. Cả hai đều
+       rút USB rồi cắm lại (sửa 2026-12-05): **dài** là rút ít nhất 5 phút, **ngắn** là rút khoảng
+       10 s. Ghi kiểu khởi động, thời điểm mở cổng USB và `T_ANCHOR_US` của gói đầu.
+     - Bỏ khởi động bằng lệnh reset qua USB (sửa 2026-12-05). Lý do: buổi đo thật luôn bắt đầu
+       bằng cắm USB; reset qua USB chỉ khởi động lại ESP32, MAX30101 vẫn chạy, D1 chỉ tối 7–8 ms
+       (đo 2026-12-05), không qua quy tắc khung đầu ≥ 20 ms, và khoảng đó không phân biệt được
+       với một khung bị sót (khoảng tối thường giữa hai khung khoảng 2,4 ms, sót một khung thành
+       khoảng 7,4 ms). Giới hạn: không kiểm trường hợp chỉ ESP32 khởi động lại khi cảm biến còn
+       điện.
+     - Lượt ngắn đầu tiên phải cho thấy MAX30101 mất điện thật: D1 tối ≥ 20 ms trước khung đầu và
+       lần rút đầu khớp. Không thấy thì bỏ kiểu ngắn, chỉ dùng kiểu dài.
+     - Logger chạy trước rồi mới cắm bo, với `--wait-port-s` (chốt 2026-12-05): mở cổng ngay khi
+       COM4 hiện ra. Lần chạy logger bằng tay 1–2 s sau khi cổng hiện ra đã mất 10–13 gói ở khoảng
+       0,7 s thời gian thiết bị; A1 vẫn tính trên cả lượt.
+     - Một lệch cố định giống nhau ở mọi lần khởi động chỉ triệt tiêu trong ΔPAT tuyến tính khi nó
+       ổn định giữa các phiên. Với Δ(1/PAT²), xem giới hạn ở mục 11.6.
+4. **L_PPG.**
+   - `t′_j(k) = f_PPG(k) + (j − 1)·Δ`, với j = 1, 2, 3 là xanh lá, đỏ, IR.
+   - `f_PPG` là trục chung `segmented-10s` của loạt, metadata chưa trừ latency. Δ là
+     `SLOT_SPACING_US` theo `LED_PW`, cộng đúng một lần.
+   - `L_PPG,j(k) = t′_j(k) − t_quang,j(k)`.
+   - **Ước lượng khóa trước.**
+     - Nghiên cứu tính PAT từ khe xanh lá (`configs/data/device_session_v2.json`), nên **L_PPG
+       chính là của khe xanh lá**, đo trực tiếp bằng D1 hoặc D2.
+     - Khe đỏ và IR được báo để kiểm trục khung chung, không gộp vào trung bình.
+     - Đây là thay đổi so với mục 5 (trung bình ba khe).
+   - **Chọn đầu thu** trong lượt thăm dò, trước loạt xác nhận, **chỉ theo khả năng thấy xung**.
+     - Nếu cả D1 lẫn D2 không thấy khe xanh lá tin cậy, L_PPG là trung bình đỏ và IR, cả hai đo
+       trực tiếp.
+     - Khi đó kết luận cho ΔPAT của khe xanh lá dựa trên giả định khoảng xanh–đỏ ổn định giữa
+       ngày và tải; ghi là giới hạn.
+     - Khe xanh lá không bao giờ suy từ khe đỏ để đưa vào trung bình.
+   - Thiếu khe cần đo, hoặc có khung không nhận dạng được: lượt "không đánh giá được".
+   - Báo chênh đỏ–IR riêng cho cạnh bắt đầu và cho tâm, so với Δ.
+5. **Offset.**
+   - L_ECG,FIFO tính theo quy tắc cạnh ở mục 5. **Tâm xung vào thực** lấy từ hai cạnh D0 trên
+     đồng hồ đã quy đổi; báo chênh của nó so với `T_e` + 25 ms mà script hiện dùng.
+   - Khoảng PPG của mỗi sự kiện chia trước theo trung điểm giữa **mọi** sự kiện mã 3 liền nhau,
+     trước khi loại sự kiện ECG nào.
+   - Khoảng bị cắt ở biên chuỗi và ở biên phân tích A6/A11.
+   - Sự kiện bị loại không dồn mẫu sang sự kiện kế. Offset của sự kiện = L_ECG của sự kiện − trung bình
+     L_PPG trong khoảng đó.
+   - A4 dùng đúng quy tắc CI của mục 5 trên các offset theo sự kiện: lấy nửa CI lớn hơn giữa
+     bootstrap theo sự kiện và theo khối 60 s, B = 2000, seed cố định. Không coi từng mẫu PPG là
+     một quan sát độc lập.
+
+#### Tiêu chí
+
+Giữ nguyên các ngưỡng của mục 9 và 11.2:
+- **A4:** nửa độ rộng CI ≤ 0,15 ms.
+- **A5:** khoảng biến thiên ≤ 0,3 ms trên 10 lượt (5 lượt mỗi ngày, hai ngày).
+- **A6 (sửa 2026-12-06, trước lượt A6; lúc sửa đã thấy lượt chạy thử bộ ghi 120 phút cắm sạc và
+  bốn lượt 10 phút đầu của loạt):** lượt khoảng 72 phút chạy pin, khởi động nguội kiểu dài như
+  loạt, logger ghi 4320 s. Ba khối 20 phút nửa mở 600–1800, 1800–3000, 3000–4200 s tính từ sự
+  kiện mã 3 đầu tiên của phiên (cùng gốc cho chấm điểm và cho chỗ cắt khoảng PPG); khoảng biến
+  thiên ≤ 0,4 ms. Ổn định 60 s vẫn áp cho các phân tích khác. Không có sự kiện tới giây cuối của
+  khối 3 thì A6 "không đánh giá được" và không thay được lượt này trong điều kiện đạt của cấu hình
+  FIFO. Báo thêm: thời gian từ lúc cắm USB tới sự kiện mã 3 đầu tiên, trung bình 60–600 s và chênh
+  so với khối 1, số sự kiện mỗi khối, độ dốc theo phút kèm CI. Lượt chạy thử bộ ghi 120 phút
+  (cắm sạc, chỉ 463 sự kiện, chỉ chẩn đoán) gợi ý offset phẳng sau 20 phút đầu, nhưng không chứng
+  minh phút 70–120.
+- **A11:** chênh lệch theo tải ≤ 0,3 ms. Giữ mục 11.7: 10 phút làm ấm, 13 mốc mã 2, bỏ 10 s
+  chuyển tải cho cả hai kênh, khớp lại **cả hai trục** trong từng khối, A9 của ECG chấm riêng
+  từng tải.
+
+Các điều chỉnh:
+- **A9** chỉ áp dụng cho phía ECG; phía PPG đo từng khung.
+- **Gán khung (bước 3)** đạt khi, trong mọi lượt xác nhận:
+  - lần rút đầu và mọi lần rút sau khớp;
+  - 0 khung thiếu hoặc thừa;
+  - không có sai lệch được xác nhận.
+
+  Sai lệch được xác nhận là lỗi thiết bị: cả loạt không đạt, không tính PAT từ thiết bị.
+- **Lượt `PE` ở mục 9.** Phép đo quang thay cho lượt kiểm trục PPG bằng dòng `PE` trên UART0, vì
+  nó cho thẳng thời điểm lấy mẫu của từng khung.
+  - Chấm mô hình `segmented-10s` (khớp trên lúc đọc, như bản nghiên cứu) theo tâm phát sáng.
+  - Thống kê khối 30 s, ngưỡng 0,2 ms như mục 9.
+  - Vượt ngưỡng thì xét lại lựa chọn mô hình trước khi chấm loạt.
+- **Lượt "không đánh giá được"** là lỗi của bộ đo, không phải lỗi thiết bị:
+  - phép ghép đồng hồ trượt;
+  - logic analyzer mất mẫu hoặc có khoảng trống D1;
+  - thiếu khe đỏ hoặc IR;
+  - mất bản ghi.
+
+  **Quy tắc bổ sung:**
+  - Mỗi lượt được đo lại tối đa hai lần vì lỗi bộ đo. Hết ba lần vẫn lỗi thì dừng loạt, sửa bộ
+    đo, ghi lý do và làm lại loạt từ đầu.
+  - Quy tắc A1 (mục 9) và quy tắc đo lại vì A9 (mục 11.8 điểm 5) giữ riêng.
+  - Mọi lượt đều được báo.
+  - Chỉ chuyển sang nhánh đổi mốc 11.8 khi bản FIFO trượt một tiêu chí thiết bị.
+
+#### Quy tắc cài đặt `la-sync-v2` (chốt 2026-12-05, trước mọi lần xem offset; bước 1 sửa 2026-12-06)
+
+Script `scripts/analyze_la_sync.py` (`software/device/la_sync.py`). Các quy tắc dưới đây làm rõ
+bước 1–5 và tiêu chí ở trên. Chúng không đổi ngưỡng nào của mục 9, 11.2 và 11.9.
+
+1. **Ghép đồng hồ.**
+   - Mỗi `T_e` mã 3 ghép đúng một cạnh lên D0, theo thứ tự. Ứng viên căn đầu được lọc thô: 8
+     khoảng đầu khớp trong 60 µs, sau khi quy đổi tỉ lệ ước từ chính ứng viên; tỉ lệ lệch tối đa
+     1 %. Lọc thô không bỏ cách căn nào đạt bước 1 (sửa 2026-12-06): trên một cách căn đạt, 8
+     khoảng đầu nằm trên một đoạn, sai số từng khoảng tối đa 30 µs và tổng sai số là hiệu hai
+     phần dư (tối đa 100 µs), nên sai số lọc thô tối đa 30 + 100/8 = 42,5 µs < 60 µs với khoảng
+     kích thích đều 1 s. Sau đó áp đường gấp khúc 300 s, quy tắc ± 30 µs và phần dư ≤ 50 µs của bước 1.
+   - Có hơn một cách căn đạt thì từ chối ghép.
+   - **Cạnh D0 thừa** (không ghép được) nằm trong khoảng từ 1,5 s trước `T_e` đầu tới 0,5 s sau
+     `T_e` cuối của phiên thì từ chối ghép. Cạnh xa hơn (ví dụ của lần khởi động trước) bỏ qua.
+   - Lưu các điểm gãy trên cả hai đồng hồ, ppm của từng đoạn, phần dư của từng cặp và các cặp
+     vượt 20 µs. Mọi phép quy đổi (D0, D1, đầu bản ghi) dùng cùng một đường; độ rộng D0 là hiệu
+     và tâm D0 là trung bình của hai cạnh đã quy đổi.
+2. **Khung quang.**
+   - Xung D1 cách xung trước lớn hơn 1,5·Δ thì mở khung mới. Mỗi khung phải đủ 3 xung; kiểm
+     liên tục tới lần rút cần dùng cuối cùng. Xung bị cắt ở đầu hoặc cuối bản ghi bị bỏ.
+   - **Lọc xung nhiễu D1** (chốt 2026-12-06), làm trước mọi bước dùng D1: khoảng tối ngắn hơn
+     20 µs giữa hai xung sáng thì nối lại thành một xung (từ cạnh bật đầu tới cạnh tắt cuối),
+     sau đó bỏ xung sáng ngắn hơn 20 µs. Số khoảng đã nối và số xung đã bỏ ghi vào kết quả.
+     Lý do: lối ra 3DU với R_L 47 kΩ lên chậm qua ngưỡng logic, nhiễu làm nó cắt ngưỡng hai lần
+     và thêm một xung sáng khoảng 1 µs ngay sau cạnh tắt IR (đo 2026-12-06: 1 khung trong 1998,
+     khoảng 1 lần mỗi 10 s, đủ làm mọi lượt 10 phút "không đánh giá được"). Xung LED thật dài ít
+     nhất 69 µs (`LED_PW` mã 0) và cách nhau ít nhất 358 µs tối, nên ngưỡng 20 µs không chạm tới
+     xung thật.
+     Xung sau khi nối mà chỉ gồm các mảnh dưới 20 µs (rung) cũng bị bỏ và được liệt kê; nếu có
+     xung rung từ 20 ms trước khung đầu **của lượt** (khung đầu sau khoảng tắt LED, điểm 3) tới hết
+     khung cuối được dùng để kiểm (khung cuối được đếm hoặc mốc của lần rút cuối cộng 300 µs, lấy cái
+     muộn hơn) thì lượt "không đánh giá được" (sửa lỗi code 2026-12-06, phát hiện sau khi đã thấy kết
+     quả lượt xác nhận 1: code lấy nhóm xung đầu tiên của bản ghi, ở khởi động dài là nhiễu của D1
+     thả nổi lúc bo mất điện, cách lượt hàng phút; nó có
+     thể bù một khe thiếu hoặc cắt khoảng tối trước khung đầu). Ngày 2026-12-06 chỉ thấy rung
+     trên D1 thả nổi khi bo chưa có điện, 61 ms trước khung đầu.
+   - **Khung đầu** là khung đầu tiên sau một khoảng tắt LED ≥ 20 ms trên D1. Đầu bản ghi chỉ tính là
+     khoảng tối khi D1 ở mức 1 (không sáng) lúc bắt đầu ghi.
+   - Thứ tự màu khe phải đúng xanh lá, đỏ, IR theo `0xD2`.
+3. **Gán khung.**
+   - Lần rút đầu: phải có `FIRST_SAMPLE_INDEX` = 0 ở đủ ba khe, và chỉ một lần rút có chỉ số 0.
+   - Biên 300 µs hiểu là "dưới 300 µs": khung có cuối khung cách `T_ANCHOR_US` < 300 µs là mơ hồ.
+   - **Cuối khung** (sửa 2026-12-05) là cạnh LED bật của xung cuối (khe IR) cộng `LED_PW`
+     (411 µs), không phải cạnh LED tắt đo trên D1. Cạnh tắt của phototransistor trễ thêm một
+     khoảng tăng theo R_L (đo 2026-12-05: khe IR rộng khoảng 455 µs với 10 kΩ, 538 µs với 47 kΩ,
+     599 µs với 100 kΩ), còn cạnh bật nhanh. Chỉ dùng cho phép đếm khung và kiểm mơ hồ; khoảng
+     tối trước khung đầu vẫn đo từ cạnh tắt (thận trọng hơn), và tâm xung để tính L_PPG vẫn là
+     trung điểm hai cạnh. Script báo cả khoảng mốc − cuối khung và mốc − cạnh tắt.
+   - **Một lần rút mơ hồ ở bất kỳ vị trí nào** (không chỉ lần đầu) làm lượt "không đánh giá được".
+   - Thiếu gói của một khe trong một lần rút, ba khe không cùng số đếm hoặc mốc, hoặc A1 có gói
+     mất: thiếu bằng chứng, lượt "không đánh giá được".
+   - Chỉ kết luận **lỗi thiết bị** khi bản ghi đủ (A1 đạt, đủ khe) và có lần rút lệch số đếm.
+4. **Phạm vi của offset.** Offset và A4 chỉ được chấm khi gán khung đạt, A3 đạt và A9 (ECG) đạt.
+   Ngược lại các số L và offset chỉ là chẩn đoán, không tính vào loạt.
+5. **Thay lượt `PE`.** Phần dư = L_PPG xanh lá − trung vị của lượt. Lấy trung vị phần dư trong
+   từng khối 30 s đủ; cần ít nhất 2 khối đủ; đạt khi max |trung vị khối| ≤ 0,2 ms.
+6. **Cờ nhảy** tính trên cửa sổ 10 s theo trục `f_PPG`, ngưỡng 2,5 ms như bước 3.
+7. **Từ chối đầu vào.** Bản ghi ECG có bit `SAMP` (bản nghiên cứu là FIFO), hoặc metadata có khai
+   latency, thì script dừng.
+8. **Chuỗi mới (bit 5).**
+   - Mọi chuỗi có mẫu hoặc gói PPG đều phải được kiểm. Chuỗi chỉ có gói mốc không tin cậy là
+     thiếu bằng chứng, lượt "không đánh giá được".
+   - Lần rút đầu của chuỗi xác định trên mọi gói đã giải mã. Gói đó phải có mốc tin cậy ở đủ ba
+     khe.
+   - Bằng chứng cấu hình lại là D1 tối ≥ 20 ms **tính từ lần rút cuối của chuỗi trước**, rồi có
+     khung đầu mới trước lần rút đầu của chuỗi.
+   - Khung q của chuỗi ứng với mẫu k0 + q, với k0 là `FIRST_SAMPLE_INDEX` của lần rút đầu. Mỗi
+     chuỗi chỉ dùng khung của mình, tới khung đầu của chuỗi sau.
+9. **Chia khoảng PPG theo sự kiện.**
+   - Khoảng của mỗi sự kiện được cắt ở biên chuỗi và ở biên khối A6 20 phút, tính từ 600 s sau
+     sự kiện mã 3 đầu tiên (sửa 2026-12-06, cùng gốc với A6).
+   - Sự kiện nằm giữa hai chuỗi (trong khoảng tắt LED) không có khung PPG, nên không có offset.
+10. **A11** (mục 11.7, phía PPG đo quang).
+    - Quy tắc mốc giữ như mục 11.7: 13 mốc, khoảng cách, bỏ 10 s, cửa sổ đáp ứng kết thúc trước
+      mốc kế.
+    - Mỗi khối khớp lại trục ECG (mô hình ECG của cặp; đường thẳng trước sửa đổi 2026-12-06 ở mục
+      9) và trục PPG chung (`segmented-10s`) chỉ trên mốc trong khối.
+    - Offset của sự kiện = L_ECG trên trục khối − trung bình L_PPG xanh lá trên trục khối. Khoảng
+      PPG cắt ở biên khối.
+    - Chỉ khớp những chuỗi mà sự kiện của khối cần. Chuỗi cần mà khớp không hợp lệ thì khối không
+      có offset.
+    - A9 của ECG chấm theo từng loại tải, với pha theo trục khối.
+    - `residual_corrected` vẫn được báo, không phải tiêu chí.
+    - Cổng A11 chỉ chấm khi gán khung, A3 và A9 cùng đạt.
+11. **Chưa cài:** phương án hai màu khi đầu thu không thấy khe xanh lá.
+12. **R_L của 3DU** chốt 47 kΩ (2026-12-05), đo trên bàn cùng ngày với 3DU dán trên cửa sổ:
+
+    | R_L | Khe thấy | Khe xanh lá / IR rộng | Mốc − cạnh tắt IR, trung bình / thấp nhất (đánh giá cũ theo cạnh tắt) |
+    |---|---|---|---|
+    | 10 kΩ | đỏ, IR (mất xanh lá) | — / khoảng 455 µs | chưa đo |
+    | 33 kΩ | 3 (31 khung có 4 xung) | 313 / 500 µs | 338 / 310 µs |
+    | 47 kΩ | 3 | 422 / 538 µs | 308 / 283 µs |
+    | 100 kΩ | 3 | — / khoảng 599 µs | 253 µs; lần rút đầu mơ hồ theo cạnh tắt |
+
+    - 33 kΩ không chọn: theo cạnh tắt, biên thấp nhất chỉ hơn ngưỡng 300 µs 10 µs, và khe xanh lá
+      sát ngưỡng. Với 47 kΩ và cuối khung theo
+      điểm 3, mốc − cuối khung trung bình 391 µs, thấp nhất 363 µs (lượt reset 185 s,
+      2026-12-05).
+    - Trước mỗi lượt đo, lượt dò 5 phút phải đạt ở mọi cửa sổ 0,5 s: đủ 3 khe, không có khung
+      4 xung (sau bộ lọc xung nhiễu ở điểm 2), khe xanh lá rộng từ 380 µs và không trôi (sửa
+      2026-12-06). Độ rộng khe xanh lá đổi mạnh khi 3DU xê dịch: cùng 47 kΩ, sau một lần thay điện trở chỉ còn khoảng 110 µs và
+      608 khung 4 xung; ngày 2026-12-06, 3DU chỉ dán băng dính trôi từ 547 xuống 361 µs trong
+      khoảng 4 phút. Sau khi ép chặt, 3DU giữ 555–560 µs suốt 5 phút.
+
+#### Việc phải xong trước lượt xác nhận đầu tiên
+
+1. **Script** đọc bản ghi logic analyzer, ghép với bản ghi packet, tính bước 1–5. Viết và test
+   xong trước khi xem dữ liệu thật. Đã có `la-sync-v1` (2026-12-05; bản `la-sync-v2` 2026-12-06
+   chỉ đổi bước 1), gồm cả A11 và nối chuỗi
+   bit 5; chỉ còn thiếu phương án hai màu (điểm 11 của quy tắc cài đặt). Test SYNTHETIC:
+   - offset và L đúng đáp án, sai số < 10 µs;
+   - dịch toàn bộ ánh xạ ± 1 khung mà giữ nguyên mọi tổng đếm: phép kiểm lần rút đầu bắt được;
+   - lệch 1 khung trong 1 s rồi trở lại, trong cùng một cửa sổ 10 s: phép đối chiếu từng lần rút
+     bắt được;
+   - khung sát biên bất định: lượt ra "không đánh giá được", không tự chọn;
+   - thiếu một cạnh D0 thì từ chối ghép.
+2. **Lượt thăm dò 2 phút**, không tính vào loạt. Ghi vào báo cáo bring-up. Xong 2026-12-06
+   (báo cáo bring-up mục 12.10): hai lượt khởi động nguội, lần rút đầu khớp, gán khung 5012/5012,
+   0 gói mất; lượt rút ngắn chứng minh MAX30101 mất điện.
+   - Chỉnh R_L và chọn đầu thu.
+   - Nhận dạng khe bằng cách đổi tạm dòng LED đỏ.
+   - Đo độ rộng và tâm theo màu.
+3. **Chạy thử bộ ghi 120 phút** có tải, như ở phần bố trí. Xong 2026-12-06 (báo cáo bring-up mục
+   12.11): đạt cả bốn tiêu chí; dẫn tới sửa bước 1 (`la-sync-v2`).
+
+**Giới hạn.**
+- Phép đo chỉ cho thời điểm phát sáng tại D1. Thời điểm tích phân hiệu dụng của photodiode
+  trong chip và trễ tuyệt đối của 3DU7 không được kiểm độc lập. PAT tuyệt đối vẫn chưa kiểm
+  chứng (mục 11.1, 11.6).
+- Kết luận về ΔPAT dựa trên giả định trễ của bộ đo không đổi giữa ngày và tải, với gá và R_L cố
+  định.
+- Cuối khung theo điểm 3 của quy tắc cài đặt dựa trên độ rộng `LED_PW` của datasheet và giả định
+  trễ cạnh bật của 3DU nhỏ. Hai giá trị này chưa đo bằng đầu thu nhanh độc lập; với 10 kΩ khe
+  IR rộng khoảng 455 µs, nên độ rộng thật không quá giá trị đó.

@@ -110,6 +110,7 @@ thật mà chạy trên bo Waveshare đứng riêng thì chip đó khởi độn
 | `esp32s3_devkitc_ecg_fifo` (thêm 2026-11-21) | MAX30001 / giả / giả | `BOARD_ECG_REAL=1`, `BOARD_ECG_FIFO_MODE=1` | Chế độ mốc FIFO ([kế hoạch đo đồng bộ](../hardware/test_reports/sync_10min_test_plan.md) mục 11): bit 8 tắt, không capture hay ánh xạ `SAMP`, INT2B tắt (`EN_INT2 = 0`, từ 2026-11-22), không `SYNCH` định kỳ, `PLLINT` chỉ đếm, kiểm tốc độ 10 s (± 1 000 ppm) bật bit 3 và 5 khi lệch. Thử trên bàn A3, A10 với bo đế |
 | `esp32s3_devkitc_ecg_samp_bench` (thêm 2026-11-23, công cụ đo trên bàn) | MAX30001 / giả / giả | như `ecg_real`, thêm `BOARD_SAMP_VERIFIED=0`, `BOARD_ECG_SAMP_BENCH=1` | Chế độ `SAMP` trên bàn ([kế hoạch đo đồng bộ](../hardware/test_reports/sync_10min_test_plan.md) mục 11.8): INTB tắt (`EN_INT = 0`), INT2B = `SAMP`, không dùng ngắt hay mức GPIO21, đọc FIFO sau mỗi 16 cạnh `SAMP` (dự phòng 40 ms), `PLLINT` chỉ đếm, kiểm tốc độ 10 s, ánh xạ `SAMP` chạy nhưng bit 8 tắt (`#error` nếu bật cùng `BOARD_SAMP_VERIFIED`, `BOARD_ECG_FIFO_MODE` hay `BOARD_ECG_PLL_DIAG`). Mỗi packet nhận ánh xạ in một dòng UART0 `SB <epoch> <k> <t_EOF> <t_SAMP>`. Không dùng cho bản ghi tính PAT |
 | `esp32s3_devkitc_all_real_fifo` (thêm 2026-11-21) | MAX30001 / MAX30101 / BMI270 | như `all_real` nhưng `BOARD_ECG_FIFO_MODE=1`, không `BOARD_SAMP_CAPTURE` | Bản nghiên cứu cho breakout v2 `03/24`; chỉ dùng trên người sau khi mục 11.2 của kế hoạch đo đồng bộ đạt |
+| `esp32s3_devkitc_all_real_fifo_ppg_edge` (thêm 2026-11-26, chẩn đoán trên bàn) | MAX30001 / MAX30101 / BMI270 | như `all_real_fifo`, thêm `BOARD_PPG_EDGE_ANCHOR=1` | Đồng hồ lấy mẫu MAX30101 ([báo cáo bring-up](../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.7): ISR chân INT ghi thời điểm từng cạnh `PPG_RDY` (`include/ppg_edge.h`); gói PPG neo theo cạnh của mẫu mới nhất khi số cạnh từ lần đọc trước bằng số mẫu đọc được, nếu không giữ lúc đọc; UART0 in mỗi 10 s số lần đọc, số lần neo theo cạnh, lệch, trễ đọc nhỏ nhất/trung bình/lớn nhất. `T_ANCHOR_US` của PPG khác nghĩa bản nghiên cứu: không dùng cho bản ghi tính PAT |
 | `esp32s3_devkitc_sync_fifo` (thêm 2026-11-21) | MAX30001 / MAX30101 / BMI270 | như `all_real_fifo`, thêm `BOARD_STIM=1` | Phép đo đồng bộ ở chế độ FIFO; chỉ khác bản nghiên cứu ở `BOARD_STIM`, ghi ELF SHA-256 của cả hai |
 | `esp32s3_devkitc_ppg_real` | giả / MAX30101 / giả | `BOARD_PPG_REAL=1` | Bring-up mục 8 bước 4, 6, 10: MAX30101 qua cáp |
 | `esp32s3_devkitc_imu_real` | giả / giả / BMI270 | `BOARD_IMU_REAL=1` | Bring-up mục 8 bước 5: BMI270 qua cáp, dấu trục |
@@ -125,10 +126,13 @@ dịch mức, nên chỉ được bật một đầu ra. `boards/board_v1_module
 `-DBOARD_ECG_INT_SHORTED=0` (qua `PLATFORMIO_BUILD_FLAGS`, như dưới đây) với một breakout đã kiểm
 hai chân ngắt riêng. `app/main.c` còn `abort()` nếu ảnh thanh ghi bật cả hai đầu ra khi cờ bằng 1.
 
-**Giá trị đo ở bring-up truyền lúc build, không sửa `platformio.ini`.** Hai giá trị
-chưa chốt: cực tính cạnh `SAMP` (`BOARD_SAMP_RISING_EDGE`, 0 cạnh xuống là mặc định,
-1 cạnh lên; đo ở bring-up mục 7 bước 4) và độ rộng xung LED (`BOARD_PPG_LED_PW_US`,
-411 mặc định hay 215; chọn ở bring-up mục 8). PlatformIO nối biến môi trường
+**Giá trị đo ở bring-up truyền lúc build, không sửa `platformio.ini`.** Có hai giá trị:
+- cực tính cạnh `SAMP` (`BOARD_SAMP_RISING_EDGE`; 0 là cạnh xuống, mặc định; 1 là cạnh lên),
+  đo ở bring-up mục 7 bước 4;
+- độ rộng xung LED (`BOARD_PPG_LED_PW_US`). Đã **chốt 411 µs, là mặc định**, ngày 2026-11-27
+  (báo cáo bring-up mục 12.8), nên bản nghiên cứu không cần cờ này.
+
+PlatformIO nối biến môi trường
 `PLATFORMIO_BUILD_FLAGS` vào `build_flags` của env, nên:
 
 ```powershell
@@ -401,7 +405,7 @@ FIFO. Đã chốt 2026-11-21: dùng mốc đọc FIFO, chỉ kiểm ΔPAT giữa
 ngày 2026-11-21 (`BOARD_ECG_FIFO_MODE`, `app/ecg_rate.c`, ba env `*_fifo`); chạy thử trên bàn
 190 s với `ecg_fifo`: một chuỗi, `PLLINT` ở 6 366/6 366 lần đọc, kiểm tốc độ 19 cửa sổ 0 lỗi
 (tốc độ nhanh hơn danh định khoảng 3 ppm; log lúc đó in −3,6 ppm vì công thức cũ ngược dấu, đã
-sửa sau rà soát), A10 chấm 5 763 packet, 0 cờ, phần dư lớn nhất 138 µs. Đây là pilot, chưa phải
+đã sửa), A10 chấm 5 763 packet, 0 cờ, phần dư lớn nhất 138 µs. Đây là pilot, chưa phải
 nghiệm thu mục 11.2.
 
 **Sửa 2026-11-23 ([báo cáo bring-up](../hardware/test_reports/2026-11-20_v1_bringup.md) mục
@@ -413,7 +417,7 @@ theo nhịp mẫu. Mốc FIFO vẫn là mốc chính; `SAMP` dùng qua env `esp3
 `drivers/samp_capture.c` thử tới bốn lần mỗi 100 ms: trên bàn, phần lớn lần thử đầu bị loại vì
 quá 2 µs (nhiều khả năng do cache miss), khiến không có cặp còn mới và ánh xạ báo thiếu cạnh. Một
 lần thử không nhận được soft catch thì dừng chu kỳ đó, để callback đến muộn không bị ghép với lần
-thử sau (sửa sau rà soát độc lập). Ở chế độ `SAMP` trên bàn, mỗi lần bắt đầu ánh xạ (`SYNCH`) đếm lại
+thử sau. Ở chế độ `SAMP` trên bàn, mỗi lần bắt đầu ánh xạ (`SYNCH`) đếm lại
 16 cạnh và bỏ lần đánh thức còn sót của epoch cũ; `#error` nếu build cùng `BOARD_SAMP_RISING_EDGE=1`
 (`SAMP` tích cực thấp, cạnh bật là cạnh xuống).
 
@@ -555,8 +559,8 @@ và IMU vẫn là nguồn giả. Dùng ở bring-up mục 8. Datasheet MAX30101 
   2026-10-24/25):
   - multi-LED: `SLOT1` xanh, `SLOT2` đỏ, `SLOT3` IR; 200 sps; `SMP_AVE = 1`;
   - FIFO không ghi đè khi đầy; dải ADC 16 384 nA;
-  - độ rộng xung 411 µs (18 bit). Đổi bằng `-DBOARD_PPG_LED_PW_US=215`; giá trị cuối
-    chọn ở bring-up;
+  - độ rộng xung 411 µs (18 bit), chốt 2026-11-27 (báo cáo bring-up mục 12.8). Cờ
+    `-DBOARD_PPG_LED_PW_US=215` vẫn còn, chỉ để thử;
   - ngắt `PPG_RDY` và `ALC_OVF`.
 
   Dòng LED mặc định 7,2 mA mỗi màu, chỉ là điểm xuất phát: đỏ và IR mã `0x24`; xanh
@@ -728,7 +732,7 @@ Packet Schema V0.2 mục 12–13.
   không có sự kiện, không tính là sự kiện mất. Gửi lại cùng byte nhận lại kết quả cũ,
   không phát sự kiện thứ hai. Độ trễ PC → thiết bị chưa đo; log UART0 in
   `MARK_EVENT code …`.
-- **Bộ nhớ yêu cầu theo thứ tự nhận (2026-10-29, sau review):** mỗi quyết định
+- **Bộ nhớ yêu cầu theo thứ tự nhận (2026-10-29):** mỗi quyết định
   của `cmd_exec_decide` lấy một vé (`ticket`) tăng dần; `cmd_exec_done` không thay yêu
   cầu đã nhớ bằng một yêu cầu nhận sớm hơn. Nhờ vậy một `SET_PPG_LED` xong muộn (PC đã
   ghi nó "không biết" và gửi `MARK_EVENT`) không đẩy `MARK_EVENT` ra khỏi bộ nhớ, và lần

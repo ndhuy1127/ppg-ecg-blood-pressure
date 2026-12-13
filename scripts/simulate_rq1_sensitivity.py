@@ -21,7 +21,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCRIPT_VERSION = "rq1-sensitivity-runner-v3"
+# v4 (2026-12-10): seven delta readings (rq1_sensitivity.READINGS), where
+# "equivalent" is only a CI around 0 inside +/-delta and "within_delta" is the
+# "equivalent" of v3 runs; SE-0 bootstrap-t draws as in mean_intervals. A v3
+# output keeps its own meaning.
+SCRIPT_VERSION = "rq1-sensitivity-runner-v4"
 EQUAL_BUDGET = ((25, 2), (17, 3), (30, 2), (20, 3), (35, 2), (23, 3))
 READING_DESIGNS = ((25, 2), (20, 3))  # rows of the readings table
 
@@ -177,8 +181,10 @@ def summary_v3(results, decision, config):
              f"{config['replicates']} simulated studies per row; Monte Carlo SE of a "
              f"share at most {mc:.1f} percentage points. Every column uses the "
              "97.5 % CI (first Holm step) unless stated. SBP and DBP are simulated "
-             "apart. `equiv@δ`: share of studies whose CI lies within ±δ (SAP "
-             "section 7 reading 'equivalent'). `rule δ`: SAP section 8 rule applied to "
+             "apart. `within±δ@δ`: share of studies whose CI lies within ±δ (SAP "
+             "section 7: the three readings inside ±δ, `within_delta`; runs before "
+             "2026-12-10 called it `equiv@δ`, reading 'equivalent'). `rule δ`: SAP "
+             "section 8 rule applied to "
              "the simulated cuff noise. All numbers hold only under the config "
              "assumptions.", "",
              f"Decision rules written before this run ({rules['written']}):", ""]
@@ -196,24 +202,23 @@ def summary_v3(results, decision, config):
     lines += ["", f"## Decision check ({config['decision_check']['bootstrap_draws']} "
               "bootstrap draws)", "",
               "| Target | σ cuff | Subjects × sessions | Effect | mean d | CI width "
-              "mean (q90) | equiv@fixed δ | equiv@rule δ | P(main) | R1 |",
+              "mean (q90) | within±δ@fixed δ | within±δ@rule δ | P(main) | R1 |",
               "| --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"]
     for row in decision:
         block = row["levels"][level]
-        read = block["readings"]
-        eq_fixed = read[str(row["fixed_delta"])]["equivalent"]
+        eq_fixed = block["within_delta"][str(row["fixed_delta"])]
         verdict = ("pass" if eq_fixed >= 0.80 else "**fail**") if _r1(row, config) else ""
         lines.append(
             f"| {row['target']} | {row['sigma_cuff']:g} | {row['subjects']} × "
             f"{row['sessions']} | {row['effect']} | {row['mean_d']:.2f} | "
             f"{block['ci_width_mean']:.2f} ({block['ci_width_q10_q50_q90'][2]:.2f}) | "
-            f"{eq_fixed:.2f} | {read[str(row['rule_delta'])]['equivalent']:.2f} | "
+            f"{eq_fixed:.2f} | {block['within_delta'][str(row['rule_delta'])]:.2f} | "
             f"{block['p_main_conclusion']:.2f} | {verdict} |")
     planned = config["decision_rules"]["planned_design"]
     for name in config["targets"]:
         rows = [r for r in results if r["target"] == name]
         lines += ["", f"## {name}, design size (M2 moderate, no M6, no repeat)", "",
-                  "| σ cuff | Subjects × sessions | null: CI width | null: equiv@fixed "
+                  "| σ cuff | Subjects × sessions | null: CI width | null: within±δ@fixed "
                   "δ | benefit: P(main) | strong: P(main) |",
                   "| ---: | --- | ---: | ---: | ---: | ---: |"]
         base = [r for r in rows if r["m2_scenario"] == "moderate"
@@ -225,7 +230,7 @@ def summary_v3(results, decision, config):
                 null = by["null"]["levels"][level]
                 lines.append(
                     f"| {sigma:g} | {n} × {k} | {null['ci_width_mean']:.2f} | "
-                    f"{null['readings'][str(fixed[name])]['equivalent']:.2f} | "
+                    f"{null['within_delta'][str(fixed[name])]:.2f} | "
                     f"{by['benefit']['levels'][level]['p_main_conclusion']:.2f} | "
                     f"{by['strong']['levels'][level]['p_main_conclusion']:.2f} |")
         lines += ["", f"## {name}, options at {planned[0]} × {planned[1]}", "",
@@ -233,8 +238,8 @@ def summary_v3(results, decision, config):
                   "main conclusion. `d core`: mean d over the M0–M2 cuffs only; "
                   "`d true`: mean d against the latent true change. P6: median M6 "
                   "change against same-session M0.", "",
-                  "| σ cuff | M2 | M6 | Repeat | null: CI width | null: equiv@fixed δ | "
-                  "null: equiv@rule δ | benefit: P(main) | strong: P(main) | strong: "
+                  "| σ cuff | M2 | M6 | Repeat | null: CI width | null: within±δ@fixed δ | "
+                  "null: within±δ@rule δ | benefit: P(main) | strong: P(main) | strong: "
                   "d / d core / d true | P2 | P6 |",
                   "| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | "
                   "---: | ---: |"]
@@ -250,8 +255,8 @@ def summary_v3(results, decision, config):
             p6 = f"{strong['p6_median']:.1f}" if "p6_median" in strong else "—"
             lines.append(
                 f"| {sigma:g} | {m2} | {m6} | {rep} | {null['ci_width_mean']:.2f} | "
-                f"{null['readings'][str(fixed[name])]['equivalent']:.2f} | "
-                f"{null['readings'][str(by['null']['rule_delta'])]['equivalent']:.2f} | "
+                f"{null['within_delta'][str(fixed[name])]:.2f} | "
+                f"{null['within_delta'][str(by['null']['rule_delta'])]:.2f} | "
                 f"{by['benefit']['levels'][level]['p_main_conclusion']:.2f} | "
                 f"{strong['levels'][level]['p_main_conclusion']:.2f} | "
                 f"{strong['mean_d']:.2f} / {strong.get('mean_d_core', strong['mean_d']):.2f}"
@@ -262,6 +267,8 @@ def summary_v3(results, decision, config):
 
 def method_sections(results, check, config):
     """Tables added in runner v2: CI methods under the null, readings, shape check."""
+    from software.evaluation.rq1_sensitivity import READINGS
+
     methods, primary = ci_setup(config)
     lines = []
     for target in config["targets"]:
@@ -269,10 +276,14 @@ def method_sections(results, check, config):
                 and "m2_mean" not in r]
         lines += [f"## {target}, CI methods when PAT adds nothing", "",
                   f"All {len(null)} null rows of the tables above (true mean d = 0). "
-                  "Nominal share on each side: 0.025 at 95 %, 0.0125 at 97.5 %.", "",
+                  "Nominal share on each side: 0.025 at 95 %, 0.0125 at 97.5 %. "
+                  "Shares are over all simulated studies: a CI that is not defined "
+                  "(bootstrap-t, SAP v1 section 5) concludes nothing and lies on "
+                  "neither side; `Undefined` is the largest share of such CIs over "
+                  "the rows, and widths are over the defined CIs.", "",
                   "| CI method | Level | P(U<0) mean | P(U<0) min–max | P(L>0) mean | "
-                  "CI width mean |",
-                  "| --- | ---: | ---: | --- | ---: | ---: |"]
+                  "CI width mean | Undefined |",
+                  "| --- | ---: | ---: | --- | ---: | ---: | ---: |"]
         for method in methods:
             for level in config["levels"]:
                 blocks = [r["ci_methods"][method][str(level)] for r in null]
@@ -281,35 +292,41 @@ def method_sections(results, check, config):
                     f"| {method} | {100 * level:g} % | {sum(below) / len(below):.4f} | "
                     f"{min(below):.3f}–{max(below):.3f} | "
                     f"{sum(b['p_lower_above_0'] for b in blocks) / len(blocks):.4f} | "
-                    f"{sum(b['ci_width_mean'] for b in blocks) / len(blocks):.2f} |")
+                    f"{sum(b['ci_width_mean'] for b in blocks) / len(blocks):.2f} | "
+                    f"{max(b.get('ci_undefined_share', 0.0) for b in blocks):.4f} |")
         mid = config["targets"][target]["deltas"][1]
         lines += ["", f"## {target}, readings of SAP section 7 at δ = {mid:g} "
                   f"({primary} CI, 95 %)", "",
-                  "Columns follow the five readings in SAP order: U < −δ; U < 0 and "
-                  "L < −δ ≤ U (a benefit, δ not shown); −δ ≤ L and U ≤ δ; L > 0 and "
-                  "U > δ (error increases); the rest.", "",
+                  "Columns follow the seven readings in SAP order (2026-12-10): "
+                  "U < −δ; U < 0 and L < −δ ≤ U (a benefit, δ not shown); U < 0 and "
+                  "L ≥ −δ (a benefit smaller than δ); L ≤ 0 ≤ U inside ±δ; L > 0 and "
+                  "U ≤ δ (a harm smaller than δ); L > 0 and U > δ; the rest. "
+                  "`inside ±δ` sums columns 3–5.", "",
                   "| M2 | Effect | Subjects × sessions | mean d | benefit ≥ δ shown | "
-                  "benefit, δ not shown | equivalent within δ | error increases | "
-                  "inconclusive |",
-                  "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+                  "benefit, δ not shown | benefit < δ | equivalent | harm < δ | "
+                  "harm | inconclusive | inside ±δ |",
+                  "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | "
+                  "---: | ---: |"]
         for row in results:
             if (row["target"] != target or "m2_mean" in row
                     or (row["subjects"], row["sessions"]) not in READING_DESIGNS):
                 continue
             share = row["levels"]["0.95"]["readings"][str(mid)]
+            inside = row["levels"]["0.95"]["within_delta"][str(mid)]
             lines.append(
                 f"| {row['m2_scenario']} | {row['effect']} | {row['subjects']} × "
                 f"{row['sessions']} | {row['mean_d']:.2f} | "
-                f"{share['benefit_at_delta']:.2f} | {share['benefit_below_delta']:.2f} | "
-                f"{share['equivalent']:.2f} | {share['harm']:.2f} | "
-                f"{share['inconclusive']:.2f} |")
+                + " | ".join(f"{share[name]:.2f}" for name in READINGS)
+                + f" | {inside:.2f} |")
         lines.append("")
     if check:
         lines += ["## CI method check on mean-zero d_s of several shapes", "",
                   f"{config['ci_check']['replicates']} samples per row, drawn directly "
                   "as d_s with true mean 0 and SD 1 (not from the BP model, whose normal "
-                  "errors favour the Student t interval). `below`/`above`: share of 95 % "
-                  "CIs entirely below/above 0; nominal 0.025 each.", "",
+                  "errors favour the Student t interval). `below`/`above`: share of all "
+                  "samples whose 95 % CI lies entirely below/above 0; nominal 0.025 each. "
+                  "A CI that is not defined lies on neither side; the line under the "
+                  "table gives the share of such CIs.", "",
                   "| Shape of d_s | Subjects | " + " | ".join(
                       f"{m} below / above" for m in methods) + " |",
                   "| --- | ---: | " + " | ".join("---" for _ in methods) + " |"]
@@ -320,7 +337,12 @@ def method_sections(results, check, config):
                 f"{row['methods'][m]['0.95']['below']:.3f} / "
                 f"{row['methods'][m]['0.95']['above']:.3f}" for m in methods)
             lines.append(f"| {row['distribution']} | {row['subjects']} | {cells} |")
-        lines.append("")
+        undefined = [f"{row['distribution']}, {row['subjects']} subjects, {m}: "
+                     f"{row['methods'][m]['0.95'].get('undefined', 0.0):.4f}"
+                     for row in check if "draws" not in row for m in methods
+                     if row["methods"][m]["0.95"].get("undefined", 0.0) > 0]
+        lines += ["", "Undefined 95 % CIs (share of samples): "
+                  + ("; ".join(undefined) if undefined else "none") + ".", ""]
         converged = [row for row in check if "draws" in row]
         if converged:
             lines += ["## Number of bootstrap draws", "",
@@ -421,7 +443,8 @@ def main():
         results = run(config)
         check = run_ci_check(config)
         text = summary(results, config, check)
-    from software._provenance import text_file_sha256, text_sha256
+    # Strict JSON: a value that is not finite is written as null (2026-12-10).
+    from software._provenance import strict_json, text_file_sha256, text_sha256
 
     def git(*a):
         try:
@@ -430,15 +453,19 @@ def main():
             return None
 
     status = git("status", "--porcelain")
-    files = {"results.json": (json.dumps(results, indent=1) + "\n").encode("utf-8"),
-             "ci_check.json": (json.dumps(check, indent=1) + "\n").encode("utf-8"),
-             "summary.md": (text + "\n").encode("utf-8")}
+    files = {name: (json.dumps(strict_json(data), indent=1, allow_nan=False)
+                    + "\n").encode("utf-8")
+             for name, data in (("results.json", results), ("ci_check.json", check))}
+    files["summary.md"] = (text + "\n").encode("utf-8")
     report = {
         "script_version": SCRIPT_VERSION, "source_type": "SIMULATED_ASSUMPTIONS_ONLY",
         "config_sha256": text_sha256(payload),
+        # mean_intervals.py holds the CI formulas (since 2026-11-11), _provenance.py
+        # the JSON form; both added to the hashes on 2026-12-10.
         "code_sha256_lf": {name: text_file_sha256(repo / name) for name in (
             "scripts/simulate_rq1_sensitivity.py",
-            "software/evaluation/rq1_sensitivity.py")},
+            "software/evaluation/rq1_sensitivity.py",
+            "software/evaluation/mean_intervals.py", "software/_provenance.py")},
         "git_commit": git("rev-parse", "HEAD"),
         "workspace_has_changes": None if status is None else bool(status),
         "outputs_sha256": {n: hashlib.sha256(p).hexdigest() for n, p in files.items()},
@@ -447,8 +474,9 @@ def main():
     output.mkdir(parents=True)
     for name, data in files.items():
         (output / name).write_bytes(data)
-    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n",
-                                        encoding="utf-8", newline="\n")
+    (output / "report.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8",
+        newline="\n")
     print("Saved:", output)
 
 

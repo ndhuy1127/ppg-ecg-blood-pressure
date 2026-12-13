@@ -34,8 +34,16 @@ import numpy as np
 from software.evaluation.mean_intervals import CI_METHODS, interval  # noqa: F401
 
 CUFFS = ("M0", "M0", "M1", "M2")  # per evaluation session (protocol 6.4)
-READINGS = ("benefit_at_delta", "benefit_below_delta", "equivalent", "harm",
-            "inconclusive")
+# SAP section 7 (seven readings since 2026-12-10). A CI inside [-delta, delta] is
+# split by its sign: wholly below 0 (a benefit smaller than delta), holding 0, or
+# wholly above 0 (a harm smaller than delta). The three together are WITHIN_DELTA,
+# the single "equivalent" of the five readings before 2026-12-10, so the shares of
+# the earlier runs (R1 of rq1_sensitivity_v3.json, "CI within +-delta") equal the
+# within_delta share of this code. "benefit_below_delta" became
+# "benefit_delta_uncertain" (same condition).
+READINGS = ("benefit_at_delta", "benefit_delta_uncertain", "benefit_within_delta",
+            "equivalent", "harm_within_delta", "harm", "inconclusive")
+WITHIN_DELTA = ("benefit_within_delta", "equivalent", "harm_within_delta")
 # Mean-zero shapes of d_s for the method check (ci_error_rates): the BP model above
 # draws normal errors, which favours the Student t interval.
 CHECK_DISTRIBUTIONS = ("normal", "t3", "skew_right", "skew_left", "outlier_10pct")
@@ -149,9 +157,14 @@ def check_sample(rng, name, shape):
 def ci_error_rates(seed, name, subjects, replicates, draws, levels, methods,
                    chunk=2000):
     """Share of CIs that miss a true mean of 0 on each side, per method and level,
-    when d_s has the named shape. ``{method: {level: {below, above, width}}}``."""
+    when d_s has the named shape. ``{method: {level: {below, above, undefined,
+    width}}}``: ``below``, ``above`` and ``undefined`` are shares of all
+    ``replicates`` (a CI that is not defined, an undefined bootstrap-t, lies on
+    neither side); ``width`` is the mean width of the defined CIs, NaN when none
+    is (2026-12-10; before, an undefined CI made the width NaN and counted as a
+    CI on neither side without being reported)."""
     rng = np.random.default_rng(seed)
-    totals = {m: {str(level): np.zeros(3) for level in levels} for m in methods}
+    totals = {m: {str(level): np.zeros(4) for level in levels} for m in methods}
     done = 0
     while done < replicates:
         size = min(chunk, replicates - done)
@@ -160,22 +173,49 @@ def ci_error_rates(seed, name, subjects, replicates, draws, levels, methods,
         for method in methods:
             for level in levels:
                 low, high = interval(values, counts, level, method)
-                totals[method][str(level)] += [np.sum(high < 0), np.sum(low > 0),
-                                               np.sum(high - low)]
+                defined = ~(np.isnan(low) | np.isnan(high))
+                totals[method][str(level)] += [
+                    np.sum(high < 0), np.sum(low > 0), np.sum(defined),
+                    np.sum((high - low)[defined])]
         done += size
     return {m: {level: {"below": float(t[0] / replicates),
                         "above": float(t[1] / replicates),
-                        "width": float(t[2] / replicates)}
+                        "undefined": float(1 - t[2] / replicates),
+                        "width": float(t[3] / t[2]) if t[2] else float("nan")}
                 for level, t in by_level.items()}
             for m, by_level in totals.items()}
 
 
+def defined_widths(low, high):
+    """(widths of the defined CIs, share of CIs not defined): a NaN bound marks a CI
+    that is not defined, such as an undefined bootstrap-t (2026-12-10)."""
+    defined = ~(np.isnan(low) | np.isnan(high))
+    return (high - low)[defined], float(np.mean(~defined))
+
+
+def _mean_or_nan(values):
+    return float(np.mean(values)) if len(values) else float("nan")
+
+
 def reading(low, high, delta):
-    """SAP section 7 reading of a CI [low, high] of mean d_s against delta."""
+    """SAP section 7 reading of a CI [low, high] of mean d_s against delta:
+    U < -d; U < 0 and L < -d <= U; U < 0 and L >= -d; L <= 0 <= U inside [-d, d];
+    L > 0 and U <= d; L > 0 and U > d; the rest (READINGS order). A NaN bound (a CI
+    that is not defined, such as an undefined bootstrap-t) reads as inconclusive;
+    an infinite one is a bound like any other (2026-12-10)."""
+    low, high = np.asarray(low, float), np.asarray(high, float)
+    delta = np.asarray(delta, float)
+    if not (np.isfinite(delta).all() and (delta > 0).all()):
+        raise ValueError("delta must be finite and positive")
+    if np.any(low > high):
+        raise ValueError("CI lower bound above its upper bound")
+    defined = ~(np.isnan(low) | np.isnan(high))
     return np.select(
-        [high < -delta, (high < 0) & (low < -delta),
-         (low >= -delta) & (high <= delta), (low > 0) & (high > delta)],
-        list(READINGS[:4]), READINGS[4])
+        [defined & c for c in (
+            high < -delta, (high < 0) & (low < -delta), high < 0,
+            (low >= -delta) & (low <= 0) & (high <= delta),
+            (low > 0) & (high <= delta), low > 0)],
+        list(READINGS[:6]), READINGS[6])
 
 
 def p2_statistic(reference, cuffs=CUFFS, phase="M2"):
@@ -235,22 +275,33 @@ def run_design(seed, replicates, draws, subjects, sessions, target, models, effe
     for method in wanted:
         for level in levels:
             low, high, low0, high0 = limits[method, level]
-            block = {"ci_width_mean": float(np.mean(high - low)),
+            widths, undefined = defined_widths(low, high)
+            widths0, undefined0 = defined_widths(low0, high0)
+            # Shares over all simulated studies: a CI that is not defined concludes
+            # nothing; widths over the defined CIs, NaN when none is (2026-12-10).
+            block = {"ci_width_mean": _mean_or_nan(widths),
+                     "ci_undefined_share": undefined,
+                     "ci_d0_undefined_share": undefined0,
                      "p_upper_below_0": float(np.mean(high < 0)),
                      "p_lower_above_0": float(np.mean(low > 0)),
                      "p_upper_below_0_zero_change": float(np.mean(high0 < 0)),
                      "p_main_conclusion": float(np.mean((high < 0) & (high0 < 0)))}
             if v3:
-                block["ci_width_q10_q50_q90"] = [
-                    float(q) for q in np.quantile(high - low, [0.1, 0.5, 0.9])]
-                block["ci_width_d0_mean"] = float(np.mean(high0 - low0))
+                block["ci_width_q10_q50_q90"] = (
+                    [float(q) for q in np.quantile(widths, [0.1, 0.5, 0.9])]
+                    if len(widths) else [float("nan")] * 3)
+                block["ci_width_d0_mean"] = _mean_or_nan(widths0)
             out["ci_methods"].setdefault(method, {})[str(level)] = dict(block)
             if method != primary:
                 continue
-            block["readings"] = {}
+            block["readings"], block["within_delta"] = {}, {}
             for delta in deltas:
                 labels = reading(low, high, delta)
                 block["readings"][str(delta)] = {name: float(np.mean(labels == name))
                                                  for name in READINGS}
+                # Share of CIs inside [-delta, delta]: the sum of the WITHIN_DELTA
+                # readings (R1 of rq1_sensitivity_v3.json).
+                block["within_delta"][str(delta)] = float(
+                    np.mean(np.isin(labels, WITHIN_DELTA)))
             out["levels"][str(level)] = block
     return out

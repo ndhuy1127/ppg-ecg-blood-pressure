@@ -62,7 +62,11 @@ Mỗi file có một ghi chú nội bộ ở đầu (các dòng trích dẫn `>`
 10. Đơn vị chủ trì xác nhận việc lập hồ sơ đánh giá tác động xử lý dữ liệu cá nhân theo Nghị định 356/2025/NĐ-CP.
 11. Đọc nguyên văn hướng dẫn ESH 2023 và ESC 2024 và ghi số trang cho hai ngưỡng huyết áp (an toàn mục 6).
 12. Chia sẻ dữ liệu (đồng thuận mục 11, quản lý dữ liệu mục 9): tên kho dữ liệu có kiểm soát truy cập, quốc gia đặt máy chủ, đơn vị chịu trách nhiệm, thời hạn lưu của kho; nếu máy chủ ở nước ngoài, thủ tục chuyển dữ liệu cá nhân ra nước ngoài do đơn vị chủ trì xác nhận. Nếu tới lúc nộp chưa điền được thì cân nhắc bỏ mục 11 thay vì nộp một mục mơ hồ.
-13. Quyết định trước 2026-12-04: có đưa nghiệm pháp duỗi gối tĩnh (M6) vào lần nộp đầu không (theo tiêu chí ở [đề xuất Tuần 7](../meetings/week_07_de_xuat_sua_protocol_va_ho_so.md) mục 2.5), và cách đo lặp cuff. Nếu có thì sửa protocol, đề cương 6.3–6.4, phiếu thông tin 3.4–3.5, đồng thuận mục 8, an toàn mục 3–5, sàng lọc và phiếu ghi cùng lúc.
+13. ~~Quyết định trước 2026-12-04: M6 và cách đo lặp cuff~~ **Chốt 2026-12-03** ([SAP v1](../protocol/sap_v1.md) mục 13, điểm 18–19):
+    - không thêm lần bơm cuff (lịch M0 × 2, M1, M2; chỉ đo lại ở M0);
+    - M6 không có trong kế hoạch nộp lần đầu (phương án b). Khi hồ sơ sẵn sàng nộp, đối chiếu lại tiêu chí mục 2.5 và ghi ngày.
+
+    Khi làm lại hồ sơ: đề cương nộp hội đồng mô tả việc đo lại khi cử động hoặc không có kết quả mà không nói chỉ ở M0. Sửa cho khớp protocol và phiếu ghi (chỉ đo lại ở M0).
 14. Chuyên gia ngoài nhóm đọc protocol và SAP trước khi nộp (chưa có người mời).
 15. Dựng lại bộ Word từ các file này.
 

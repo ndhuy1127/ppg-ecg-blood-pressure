@@ -15,7 +15,7 @@ Kế hoạch Tuần 7 cần một mô hình đã công bố trên PulseDB, đầ
 đúng split v2 với cùng QC nhãn, trọng số và quy trình đánh giá của B0–B3.
 
 **Chọn:** mô hình mẫu trong chính bài công bố PulseDB: Wang W, Mohseni P, Kilgore KL,
-Najafirad L. *PulseDB: A large, cleaned dataset based on MIMIC-III and VitalDB for
+Najafizadeh L. *PulseDB: A large, cleaned dataset based on MIMIC-III and VitalDB for
 benchmarking cuff-less blood pressure estimation methods.* Front Digit Health
 2023;4:1090854, doi:10.3389/fdgth.2022.1090854 (toàn văn PMC9944565, đọc ngày 2026-11-07).
 Theo phần chữ của bài:
@@ -99,7 +99,7 @@ Bài không nêu hoặc khác dữ liệu ở các điểm dưới. Mỗi điể
 - **Đầu vào của mô hình:** dạng sóng của đoạn train (chế độ `inner`), hoặc train và val (chế
   độ `val`, val chỉ để dự đoán sau khi mô hình đã chốt). Đoạn test không bao giờ vào mô hình
   hay được chấm.
-- **Các lần đọc khác, không vào mô hình** (sửa 2026-11-11 sau review; bản trước ghi "nhãn val
+- **Các lần đọc khác, không vào mô hình** (sửa 2026-11-11; bản trước ghi "nhãn val
   chỉ được đọc khi chấm"):
   - như B2/B3, `verify_inputs` đọc lại mọi dòng của raw, kể cả nhãn và dạng sóng của val và
     test, chỉ để băm và so với inventory;

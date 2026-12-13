@@ -359,12 +359,30 @@ def detect(channel: Channel, config: SignalConfig, kind: str):
 
 
 RISE_AFTER_R_V1 = "rise-after-r-v1"
-# A rising run may be interrupted for at most this many forward steps (10 ms at
-# 200 sps) by a flat or falling step that loses at most RUN_BRIDGE_DROP of the
-# beat scale; quantization or residual noise then does not split one upstroke and
-# raise B. A real notch between two waves is longer or deeper.
-RUN_BRIDGE_STEPS = 2
+# A rising run may be interrupted for about RUN_BRIDGE_S (the number of forward steps
+# closest to 10 ms at the median sample period: 2 at 200 sps and 5 at 500 sps, so
+# exactly 10 ms there, but up to half a period off elsewhere, 8 ms at 250 sps and
+# 12.5 ms at 160 sps; at least one step, so below 50 sps one step is longer than
+# 20 ms and the half-period bound no longer holds; set in seconds on 2026-12-10,
+# before a fixed 2 steps) by a flat or falling stretch that loses at most
+# RUN_BRIDGE_DROP of the beat scale; quantization or residual noise then does not
+# split one upstroke and raise B. A real notch between two waves is longer or
+# deeper.
+RUN_BRIDGE_S = 0.010
 RUN_BRIDGE_DROP = 0.02
+
+
+def bridge_steps(times):
+    """Forward steps closest to RUN_BRIDGE_S at the median sample period of
+    ``times`` (a tie rounds down, so 2 at 200 and 250 sps, 5 at 500 and 512 sps;
+    at least 1; 0 with fewer than two samples)."""
+    times = np.asarray(times, dtype=float)
+    if len(times) < 2:
+        return 0
+    period = float(np.median(np.diff(times)))
+    if not period > 0:
+        return 0
+    return max(1, int(np.ceil(RUN_BRIDGE_S / period - 0.5 - 1e-9)))
 
 
 def _rising_runs(values, times, bridge_steps=0, bridge_drop=0.0):
@@ -411,16 +429,19 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
 
     Scale: the median over R of the local pulse range (max - min of the PPG in
     [R, min(next R, R + search_s))), so a distant artefact does not move it. For
-    each R, rising runs (bridged as ``_rising_runs``) that start in that interval;
-    a run qualifies when it climbs at least ``rise_min_fraction`` of the scale.
-    The first qualifying run is the systolic rise: A is its steepest step, B the
-    value at its start, and the foot is where the tangent at A meets B. Status per R:
+    each R, rising runs (bridged as ``_rising_runs``, ``bridge_steps``) that start
+    in that interval; a run qualifies when it climbs at least ``rise_min_fraction``
+    of the scale. The first qualifying run is the systolic rise: A is its steepest
+    step, B the value at its start, and the foot is where the tangent at A meets B.
+    Status per R:
     - "ok": that foot lies in [R + pat_min_s, R + pat_max_s];
     - "out_of_range": it does not (the limit applies to the extrapolated foot);
     - "no_rise": no qualifying run;
     - "ambiguous": an earlier run, climbing at least ``ambiguous_fraction`` of the
       scale but under the qualifying size, also has a foot in range (it may be the
-      true onset), the foot is at or after the next R, or it is not after the
+      true onset), the foot is at or after the next R, the run climbs its
+      ``rise_min_fraction`` of the scale only at or after the next R (added
+      2026-12-10: the rise is then partly that R's), or the foot is not after the
       previous beat's foot;
     - "edge": the foot is within ``config.edge_s`` of the window start, the chosen
       run reaches the window end (rise not complete), or no run qualifies while
@@ -447,7 +468,8 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
         if len(inside) > 1:
             local.append(float(np.ptp(inside)))
     scale = float(np.median(local)) if local else 0.0
-    runs, slopes = _rising_runs(values, times, RUN_BRIDGE_STEPS, RUN_BRIDGE_DROP * scale)
+    runs, slopes = _rising_runs(values, times, bridge_steps(times),
+                                RUN_BRIDGE_DROP * scale)
     last = len(values) - 1
 
     def foot_of(start, steep):
@@ -480,14 +502,18 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
         start, stop, steep = chosen
         foot = foot_of(start, steep)
         per_r.append(foot)
+        # First sample where the run has climbed the qualifying size.
+        climbed = values[start:stop + 1] - values[start] >= rise_min_fraction * scale
+        reached = times[start + int(np.argmax(climbed))]
         if stop >= last or foot < times[0] + config.edge_s:
             status.append("edge")
         elif not in_range(r, foot):
             status.append("out_of_range")
         elif (any(in_range(r, foot_of(*e)) for e in earlier) or foot >= next_r
-              or (feet and foot <= feet[-1])):
+              or reached >= next_r or (feet and foot <= feet[-1])):
             # An earlier candidate onset, a foot at or after the next R (it may
-            # belong to that R), or a foot not after the previous beat's foot.
+            # belong to that R), a rise that reaches its qualifying size only at
+            # or after the next R, or a foot not after the previous beat's foot.
             status.append("ambiguous")
         else:
             feet.append(foot)

@@ -22,7 +22,7 @@
 > Đã duyệt ngày 2026-10-24: `VERSION = 0x02` cho phiên mới; thêm gia tốc
 > **và** con quay của BMI270; gửi hết phần FIFO tồn đọng (bit 7); thêm packet thông
 > tin thiết bị để buổi đo trên người chỉ cần một cáp USB. Thiết kế chi tiết đã qua
-> hai vòng thảo luận (thiết kế IMU, rồi spec đầy đủ); chờ duyệt.
+> hai vòng thảo luận (thiết kế IMU, rồi spec đầy đủ); chốt 2026-12-10.
 >
 > Datasheet BMI270: BST-BMI270-DS000 (Bosch Sensortec). Các chi tiết thanh ghi và
 > thứ tự frame FIFO ghi "theo datasheet §…" phải được đối chiếu lại khi viết
@@ -236,11 +236,36 @@ bắt đầu giữa phiên vẫn nhận được trong vòng 10 s.
 > (INT2B tắt), vì mỗi sườn của xung `SAMP` ở INT2B làm bật `PLLINT` trên bo này (báo cáo
 > bring-up mục 9.4); `afe_config` của `0xE1` ghi giá trị đó. Mục 7.1 vẫn áp dụng cho bo xuất
 > được `SAMP`.
+>
+> **Độ trễ cho mốc FIFO (chốt 2026-12-06, trước lượt xác nhận đầu tiên của kế hoạch đo đồng bộ
+> mục 11.9).**
+> - Phép đo đồng bộ trên bàn (`sync_analysis`, `la_sync`): `latency_l_us` của `0xE1` và
+>   `0xF1`–`0xF3` để null; công cụ từ chối nếu có giá trị.
+> - Buổi đo nghiên cứu: `latency_l_us` của `0xE1` và `0xF1` để null kèm lý do, nên PAT không được
+>   tính (`pat:upstream_delay_unknown`), cho tới khi cấu hình FIFO đạt loạt xác nhận (A1–A6, A9,
+>   A10, A11). Sau khi đạt mới ghi giá trị.
+> - Cách tính, khóa trước lượt xác nhận đầu tiên: trong mỗi lượt của 10 lượt A5, lấy trung bình
+>   L_ECG,FIFO và trung bình L_PPG khe xanh lá trên **cùng tập sự kiện có offset** (không dùng hai
+>   bản tóm tắt riêng của từng kênh, vì chúng tính trên hai tập sự kiện khác nhau); rồi lấy trung
+>   bình đều theo lượt cho từng kênh và làm tròn một lần tới 1 µs. Hiệu hai hằng số trước khi làm
+>   tròn bằng offset trung bình của A5. `0xF2`, `0xF3` ghi trung bình quang của chính khe đó theo
+>   cùng cách, chỉ để báo cáo.
+> - L_PPG,j đo bằng mốc quang đã gồm khoảng cách khe (`t′_j = f_PPG(k) + (j − 1)·Δ`), còn ingest
+>   cộng (j − 1)·Δ rồi trừ L_j, nên L_j ghi đúng như đo, không cộng hay trừ Δ thêm lần nào.
+> - `latency_source` ghi: kế hoạch đo đồng bộ mục 11.9, `la-sync-v2`, danh sách lượt, SHA-256 của
+>   file kết quả và đầu thu quang đã dùng. Nếu khe xanh lá không đo trực tiếp được (phương án
+>   đỏ/IR của mục 11.9), `0xF1` để null.
+> - Giá trị chỉ dùng cho đúng bộ đã đo: bo, bản build firmware (ELF SHA-256), thanh ghi thu (gồm
+>   `LED_PW`, dải ADC, dòng LED), chế độ mốc FIFO và mô hình trục thời gian của phân tích. Đổi một
+>   thứ trong đó thì để null lại tới khi đo lại.
+> - L là hằng số theo kênh nên triệt tiêu trong ΔPAT khi hai phiên dùng cùng giá trị; biến thiên
+>   giữa các lần khởi động vẫn còn và do A5 kiểm. PAT tuyệt đối vẫn chưa kiểm chứng (kế hoạch mục
+>   11.1). `latency_samp_l_us`, `latency_samp_source` không dùng.
 
 Đã duyệt ngày 2026-10-24: bật xung `SAMP` của MAX30001 **luôn** và dùng làm
 mốc thời gian ECG; chốt thời điểm cạnh bằng MCPWM capture của ESP32-S3; sửa V0.2 (chưa
 có firmware V0.2 chạy, chưa có dữ liệu V0.2) thay vì nâng version; không thêm kênh
-ghi mọi cạnh xung. PPG đọc theo mục 7.6. Thiết kế đã qua một vòng thảo luận (chờ duyệt);
+ghi mọi cạnh xung. PPG đọc theo mục 7.6. Thiết kế đã qua một vòng thảo luận;
 mọi chi tiết thanh ghi phải đối chiếu lại datasheet MAX30001 khi viết driver và kiểm
 trên chip thật ở bring-up.
 
@@ -416,7 +441,9 @@ trên chip thật ở bring-up.
 - Kênh ECG `0xE1` (mục 7): `afe_config` ghi thêm `EN_INT2`, `SAMP_IT`, `CLR_SAMP`,
   cách chốt cạnh (MCPWM capture) và chân; độ trễ hiệu dụng ghi **theo nguồn mốc**:
   `latency_l_us` cho mốc đọc FIFO và một khóa mới cho mốc `SAMP` (ví dụ
-  `latency_samp_l_us`, kèm nguồn), nên validator metadata phải cập nhật cùng đợt.
+  `latency_samp_l_us`, kèm nguồn), nên validator metadata phải cập nhật cùng đợt. Với
+  breakout v2 (không có `SAMP`), giá trị `latency_l_us` của `0xE1` và PPG theo ghi chú đầu mục 7
+  (chốt 2026-12-06).
 - Manifest và `decode.json` ghi version schema **theo từng phiên** (`packet-v0.1`
   hoặc `packet-v0.2`), không ghi cứng `packet-v0.1`, và chép `device_info` theo từng
   `SESSION_ID` khi một raw có nhiều lần khởi động lại. Bản sao metadata đầu vào giữ
@@ -517,9 +544,11 @@ sau.
   - Δ suy từ độ rộng xung trong `SPO2_CONFIG` của packet `0xD2` (MAX30101) của phiên;
   - quy ước gắn với version của feature hay config dùng nó.
 
-  Chỉ còn mở giá trị Δ: nó phụ thuộc độ rộng xung, mà độ rộng xung chờ bring-up mục 8.
-  Danh định 1 107 µs (411 µs) và 720 µs (215 µs), theo
-  [custom_board_proposal.md](custom_board_proposal.md) A.6 mục 3.
+  Độ rộng xung chốt **411 µs** ngày 2026-11-27
+  ([báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.8), nên Δ danh
+  định là **1 107 µs** ([custom_board_proposal.md](custom_board_proposal.md) A.6 mục 3; MAX30101
+  Rev 2, Bảng 14, tr. 26). Δ dùng thật vẫn suy từ `SPO2_CONFIG` của từng phiên; giá trị đo được
+  kiểm ở phép đo đồng bộ.
 
 ## 11. Kênh nhiệt độ `0xB1` (sửa đổi 2026-10-25)
 
@@ -528,7 +557,7 @@ một kênh mới của V0.2, **mỗi packet một giá trị**. `VERSION` vẫn
 V0.2 đã ghi không có `0xB1` vẫn hợp lệ. Đây là nhiệt độ của chip, không phải nhiệt độ
 da: chỉ dùng làm xu hướng (độ chính xác ±1 °C ở 25 °C, phân giải 0,0625 °C, thời gian
 chuyển đổi 29 ms; MAX30101 tr. 4, 23). Chi tiết dưới đây đã qua hai vòng thảo luận
-cùng ngày (thiết kế, rồi code); chờ duyệt.
+cùng ngày (thiết kế, rồi code); chốt 2026-12-10.
 
 | Trường | Giá trị |
 | --- | --- |
@@ -688,7 +717,7 @@ hai bước chuyển liền nhau không ghi đè nhau, và luôn ghi trạng th�
 riêng; hàng đợi đầy thì task điều khiển gửi trạng thái mới nhất của AFE đó kèm bit 1,
 và lần nhắc lại 10 s luôn lấy từ bảng trạng thái mới nhất (sửa 2026-10-25: bản trước có
 thể nhắc lại trạng thái cũ). Quy tắc theo từng AFE (`firmware/app/afe_order.c`, sửa
-2026-10-25 theo review): không bao giờ gửi trạng thái cũ hơn trạng thái mới nhất đã gửi;
+2026-10-25): không bao giờ gửi trạng thái cũ hơn trạng thái mới nhất đã gửi;
 gửi lại đúng trạng thái đó chỉ khi nhắc lại 10 s hoặc để mang bit 1; lần nhắc lại chờ
 khi trạng thái mới nhất còn trong hàng đợi; một bước chuyển bị mất được giữ lại tới khi
 một `0xD2` của AFE đó mang bit 1, kể cả khi trạng thái mới hơn đã đi trước (khi đó trạng

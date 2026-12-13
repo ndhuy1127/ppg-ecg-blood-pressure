@@ -4,12 +4,13 @@
 stimulus test, hardware/test_reports/sync_10min_test_plan.md sections 5, 9, 11:
 per-event table (CSV) and a JSON with L per channel, the ECG-PPG offset, A1-A4,
 A6, A7, A9-A11 and the run verdict, on the time-axis model of the validation
-series (``--timebase-model``, plan section 9). ``a5``: the A5 range over 10 run JSONs (5 on
-each of two dates). Writes NEW files outside ``data/raw/``; refuses to
-overwrite. Results on SYNTHETIC recordings only verify code.
+series (``--timebase-model``, plan section 9; default from 2026-11-27 the pair
+decided on 2026-11-26, ECG line and PPG segmented-10s). ``a5``: the A5 range over
+10 run JSONs (5 on each of two dates). Writes NEW files outside ``data/raw/``;
+refuses to overwrite. Results on SYNTHETIC recordings only verify code.
 
     python scripts/analyze_sync.py run --recording runs/bringup_v1/<dir> \
-        --output runs/sync_fifo/<name> [--timebase-model segmented-60s]
+        --output runs/sync_fifo/<name> [--timebase-model ecg-line-ppg-segmented-10s]
     python scripts/analyze_sync.py a5 --runs <10 run JSONs> --output runs/sync_fifo/a5
 """
 
@@ -64,7 +65,8 @@ def _provenance(extra):
             "python": platform.python_version(), **extra}
 
 
-def run(recording_dir, output, session_index=0, raw_root=None, timebase_model="line"):
+def run(recording_dir, output, session_index=0, raw_root=None,
+        timebase_model=si.PAIR_MODEL):
     json_path, csv_path = check_output(output, raw_root)
     recording = si.load_recording(recording_dir)
     manifest = recording["manifest"]
@@ -93,8 +95,11 @@ def run(recording_dir, output, session_index=0, raw_root=None, timebase_model="l
 def run_a5(run_paths, output, raw_root=None):
     json_path, _ = check_output(output, raw_root)
     runs = [json.loads(Path(p).read_text(encoding="utf-8")) for p in run_paths]
-    dates = [(r["provenance"].get("pc_start_time_utc") or "")[:10] for r in runs]
-    identities = [(r["provenance"].get("raw_sha256"), r.get("session_id")) for r in runs]
+    # Reports of analyze_sync keep these in "provenance", those of
+    # analyze_la_sync (plan 11.9) in "inputs".
+    src = [r.get("provenance") or r.get("inputs") or {} for r in runs]
+    dates = [(s.get("pc_start_time_utc") or "")[:10] for s in src]
+    identities = [(s.get("raw_sha256"), r.get("session_id")) for s, r in zip(src, runs)]
     result = sa.a5(runs, dates, identities)
     result["runs"] = [str(p) for p in run_paths]
     result["dates"] = dates
@@ -116,8 +121,9 @@ def main():
     one.add_argument("--output", required=True, type=Path,
                      help="Base name: writes <base>.json and <base>_events.csv")
     one.add_argument("--session-index", type=int, default=0)
-    one.add_argument("--timebase-model", choices=si.TIMEBASE_MODELS, default="line",
-                     help="One model for every run of the validation series (plan 9)")
+    one.add_argument("--timebase-model", choices=si.TIMEBASE_MODELS, default=si.ECG300_PAIR,
+                     help="One model for every run of the validation series (plan 9; "
+                          "by default the ECG 300 s pair chosen 2026-12-07)")
     agg = sub.add_parser("a5")
     agg.add_argument("--runs", required=True, nargs="+", type=Path)
     agg.add_argument("--output", required=True, type=Path)

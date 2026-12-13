@@ -45,6 +45,23 @@ def test_bad_channels_flagged_not_imputed(case, flag):
     assert result["features"]["ppg_hr_bpm"] is None
 
 
+
+def test_upstream_issue_fails_the_channel_like_prepare_would():
+    # device-features-v5 passes a filter failure it found itself (2026-12-10): the
+    # channel then fails as if ``prepare`` had flagged it; the other one is kept.
+    w, _ = fixture()
+    base = extract_window(w, SignalConfig())
+    result = extract_window(w, SignalConfig(), upstream_issues={"ppg": ["too_short_for_filter"]})
+    assert "ppg:too_short_for_filter" in result["flags"]
+    assert result["features"]["ppg_hr_bpm"] is None
+    assert result["features"]["pat_median_ms"] is None
+    assert result["features"]["ecg_hr_bpm"] == base["features"]["ecg_hr_bpm"]
+    assert result["quality"]["ppg_finite_fraction"] == base["quality"]["ppg_finite_fraction"]
+    assert extract_window(w, SignalConfig(), upstream_issues={"ppg": []}) == base
+    for bad in ({"abp": ["x"]}, {"ppg": "too_short_for_filter"}, {"ecg": [""]}):
+        with pytest.raises(ValueError):
+            extract_window(w, SignalConfig(), upstream_issues=bad)
+
 def test_timestamps_units_delays_and_gaps():
     w, _ = fixture()
     t = np.arange(len(w.ppg.values)) / w.ppg.fs_hz

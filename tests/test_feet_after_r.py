@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from software.signal_processing.fiducials import SignalConfig, feet_after_r
+from software.signal_processing.fiducials import SignalConfig, bridge_steps, feet_after_r
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -200,3 +200,67 @@ def test_pat_exactly_on_the_lower_limit_is_kept():
     y = np.clip((t - (r + 0.08)) / 0.1, 0, 1)
     feet, status, _ = feet_after_r(y, t, np.array([r]), CFG, **KW)
     assert status == ["ok"] and feet[0] - r == pytest.approx(0.08, abs=1e-9)
+
+
+# Added 2026-12-10 (device-foot-v1 section 3, before the lock): the bridge in time,
+# the rise that reaches its size only after the next R, and R detection errors.
+
+@pytest.mark.parametrize("fs, steps", [(200.0, 2), (250.0, 2), (500.0, 5), (512.0, 5),
+                                       (1 / 0.005015, 2)])  # 200 sps, clock 3000 ppm slow
+def test_bridge_is_10_ms_whatever_the_rate(fs, steps):
+    assert bridge_steps(np.arange(0, 2, 1 / fs)) == steps
+
+
+def test_flat_stretch_of_8_ms_is_bridged_at_500_sps():
+    # The upstroke (onset 0.15 s, 200 ms) pauses for 8 ms (four steps at 500 sps) at
+    # about 12 % of its height, then goes on unchanged. Bridged, B stays at the
+    # onset and the foot is the plain tangent foot moved by the pause; split (the
+    # former fixed 2 steps), B would be the 12 % level and the foot about 15 ms later.
+    fs, pause, at = 500.0, 0.008, 0.19
+    t = np.arange(-0.5, 1.2, 1 / fs)
+    shifted = np.where(t < at, t, np.where(t < at + pause, at, t - pause))
+    y = _rise(shifted, 0.15, 0.2) * (shifted < 0.35) + (shifted >= 0.35)
+    feet, status, _ = feet_after_r(y, t, np.array([0.0]), CFG, **KW)
+    assert status == ["ok"]
+    assert feet[0] == pytest.approx(0.15 + 0.2 * (0.5 - 1 / np.pi) + pause, abs=0.002)
+
+
+def test_rise_reaching_its_size_after_an_extra_r_is_ambiguous():
+    # A T wave detected as R 240 ms after R4; beat 4 has a slow rise (300 ms) that
+    # starts at R4 + 150 ms and climbs 30 % of the scale only at R4 + 261 ms. Its
+    # tangent foot (R4 + 205 ms) is before the extra R, so the former rule kept it
+    # as "ok"; the rise is partly the extra R's interval, so it is ambiguous. The
+    # extra R has no rise of its own.
+    widths = [0.1] * 10
+    widths[4] = 0.3
+    t, y, r = _train(widths=widths)
+    assert feet_after_r(y, t, r, CFG, **KW)[1] == ["ok"] * 10
+    extra = np.sort(np.append(r, r[4] + 0.24))
+    feet, status, per_r = feet_after_r(y, t, extra, CFG, **KW)
+    assert status[4] == "ambiguous" and status[5] == "no_rise"
+    assert per_r[4] - extra[4] == pytest.approx(0.15 + 0.3 * (0.5 - 1 / np.pi), abs=0.004)
+    assert status.count("ok") == 9 and len(feet) == 9
+
+
+def test_missed_r_loses_its_beat_without_moving_the_others():
+    # R5 not detected: R4's interval ends at R4 + search_s (0.9 s), before beat 5's
+    # rise (R4 + 0.95 s), so no foot is taken from the next beat.
+    t, y, r = _train()
+    kept = np.delete(r, 5)
+    feet, status, _ = feet_after_r(y, t, kept, CFG, **KW)
+    assert status == ["ok"] * 9
+    np.testing.assert_allclose(feet - (kept + 0.15), OFFSET, atol=0.006)
+
+
+def test_premature_beat_with_a_small_pulse_has_no_foot():
+    # An ectopic R 450 ms after R4 whose pulse climbs 20 % of the scale (under the
+    # 30 % of a systolic rise): that R is "no_rise" and its neighbours stay "ok".
+    t, y, r = _train()
+    early = r[4] + 0.45
+    onset = early + 0.15
+    y = y + _rise(t, onset, 0.08, 0.2) * (t < onset + 0.08) + (t >= onset + 0.08) \
+        * 0.2 * np.clip(1 - (t - onset - 0.08) / 0.1, 0, 1)
+    beats = np.sort(np.append(r, early))
+    feet, status, _ = feet_after_r(y, t, beats, CFG, **KW)
+    assert status[5] == "no_rise" and status.count("ok") == 10
+    np.testing.assert_allclose(feet - (r + 0.15), OFFSET, atol=0.006)

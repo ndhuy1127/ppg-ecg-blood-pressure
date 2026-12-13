@@ -1,4 +1,4 @@
-"""Ingest of one ``packet-logger-v3`` recording (``device-session-v1``).
+"""Ingest of one ``packet-logger-v3`` recording (``device-session-v2``).
 
 Reads the logger output directory, checks it against its own manifest, and
 builds per-channel sample times on the MCU clock. Raw data are never changed:
@@ -14,6 +14,12 @@ effective latency of the channel from the session metadata. PPG slot j adds
 (j - 1) x the LED spacing of ``LED_PW`` in the MAX30101 ``0xD2`` state (schema
 section 7). ECG and PPG keep their own sample times on the same MCU clock; nothing
 is resampled or shifted to align the channels.
+
+v2 (2026-11-27): the line above is the default model; ``session_series`` can also
+fit the models of sync_10min_test_plan.md section 9, and the device-session-v2
+config names the pair decided on 2026-11-26 (ECG line, PPG piecewise-linear with
+knots every 10 s). A v1 config still gives the line on every channel, so outputs
+made with it do not change.
 """
 
 import csv
@@ -26,9 +32,10 @@ from pathlib import Path
 import numpy as np
 
 from software.data_io.live_monitor import slot_colors
+from software.data_io.output_files import content_sha256, open_text, stored_name
 from software.device.max30101 import SLOT_SPACING_US
 
-VERSION = "device-session-v1"
+VERSION = "device-session-v2"
 LOGGER_VERSION = "packet-logger-v3"
 TIME_UNIT = "us"
 DATA_CHANNELS = ("0xE1", "0xF1", "0xF2", "0xF3", "0xF4")
@@ -40,6 +47,14 @@ CUFF_COLUMNS = ("recording", "event_id", "phase", "device_session_id",
                 "t0_event_ordinal", "phase_mark_event_ordinal",
                 "cuff_end_event_ordinal", "sbp_mmhg", "dbp_mmhg", "pulse_rate_bpm",
                 "status", "safety_stop", "led_readjusted", "pilot", "note")
+# cuff-log-v2 (docs/data_convention.md 4.4, decided 2026-11-27; SAP section 2): the v1
+# columns plus the link of a repeat to the attempt it repeats. Repeats only at M0,
+# at most 2 per log, for no_result or a motion the operator saw and logged before t0.
+CUFF_COLUMNS_V2 = CUFF_COLUMNS + ("repeat_of_event_id", "repeat_reason")
+CUFF_LOG_VERSIONS = {CUFF_COLUMNS: "cuff-log-v1", CUFF_COLUMNS_V2: "cuff-log-v2"}
+REPEAT_REASONS = ("no_result", "observed_motion")
+MAX_REPEATS = 2
+SLOTS_PER_PHASE = {"M0": 2, "M1": 1, "M2": 1}
 # Session- and subject-level 0/1 columns of the cuff log: one cuff log is one study
 # session of one subject, so they must be the same on every row (data_convention 4.4).
 LOG_CONSTANT_COLUMNS = ("led_readjusted", "pilot")
@@ -52,8 +67,35 @@ A3_LIMIT_US = 200.0
 # Time-axis models (sync_10min_test_plan.md section 9, "Mô hình theo đoạn", decided
 # 2026-11-21): one line per chain, or a continuous piecewise-linear function of the
 # sample index with knots every 60 s of nominal samples from the first anchor.
-TIMEBASE_MODELS = ("line", "segmented-60s")
+# Amended 2026-11-26 (plan section 9, "Sửa đổi 2026-11-26"): the fixed pair "ECG line,
+# PPG segmented-10s" for the whole validation series and for study data; the PPG A3
+# statistic uses 30 s blocks (the primary analysis window), ECG keeps 10 s blocks.
+PAIR_MODEL = "ecg-line-ppg-segmented-10s"
+# Amended 2026-12-06 (plan section 9, "Sửa đổi 2026-12-06"): the ECG line fails A3
+# over a long cold start, so the ECG axis becomes segmented, chosen in a fixed
+# order on a separate cold-start run: 300 s knots, else 60 s knots; both with the
+# cut-and-merge rules of the 10 s model and A3 on 10 s blocks. The PPG keeps
+# segmented-10s. PAIR_MODEL stays for the reports made before.
+ECG300_PAIR = "ecg-segmented-300s-ppg-segmented-10s"
+ECG60_PAIR = "ecg-segmented-60s-ppg-segmented-10s"
+PAIR_MODELS = (PAIR_MODEL, ECG300_PAIR, ECG60_PAIR)
+ECG_FIT_BY_PAIR = {PAIR_MODEL: "line", ECG300_PAIR: "segmented-300s",
+                   ECG60_PAIR: "segmented-60s-cut"}
+TIMEBASE_MODELS = ("line", "segmented-60s", *PAIR_MODELS)
+FIT_MODELS = ("line", "segmented-60s", "segmented-10s", "segmented-300s",
+              "segmented-60s-cut")
 SEGMENT_S = 60.0
+SEGMENT_S_BY_MODEL = {"segmented-60s": 60.0, "segmented-10s": 10.0,
+                      "segmented-300s": 300.0, "segmented-60s-cut": 60.0}
+# Fit models with the cut-and-merge rules of 2026-11-27 (segmented-60s stays as
+# decided on 2026-11-21, without them).
+MERGE_MODELS = ("segmented-10s", "segmented-300s", "segmented-60s-cut")
+A3_BLOCK_US_BY_MODEL = {"line": A3_BLOCK_US, "segmented-60s": A3_BLOCK_US,
+                        "segmented-10s": 30_000_000, "segmented-300s": A3_BLOCK_US,
+                        "segmented-60s-cut": A3_BLOCK_US}
+# device-session-v2 (2026-11-27): the config names the time-axis model; a v1 config
+# has none and keeps the line of every earlier output.
+CONFIG_VERSIONS = {"device-session-v1": "line", "device-session-v2": None}
 PHASES = ("M0", "M1", "M2")
 REQUIRED_FILES = ("raw.bin", "decode.json", "packets.csv", "samples.csv",
                   "session_metadata.json", "logger_config.json")
@@ -114,11 +156,13 @@ def verify_recording(directory):
     for name in REQUIRED_FILES:
         if name not in hashes:
             raise IngestError(f"Manifest does not hash {name}")
+    stored = manifest.get("compressed_outputs") or {}
     for name, expected in sorted(hashes.items()):
-        path = directory / name
+        # A compressed output is hashed on its content (output_files.py).
+        path = directory / stored_name(name, stored)
         if not path.is_file():
-            raise IngestError(f"Missing file {name}")
-        if sha256_file(path) != expected:
+            raise IngestError(f"Missing file {path.name}")
+        if (content_sha256(path) if name in stored else sha256_file(path)) != expected:
             raise IngestError(f"SHA-256 of {name} differs from the manifest")
     if manifest["raw"]["sha256"] != hashes["raw.bin"] or (
             directory / "raw.bin").stat().st_size != manifest["raw"]["bytes"]:
@@ -128,9 +172,9 @@ def verify_recording(directory):
     return manifest
 
 
-def _read_packets(path):
+def _read_packets(directory, stored=None):
     rows = []
-    with open(path, newline="", encoding="utf-8") as handle:
+    with open_text(directory, "packets.csv", stored) as handle:
         for row in csv.DictReader(handle):
             for name in ("session_id", "version", "seq_ext", "t_anchor_us",
                          "fs_nominal_mhz", "sample_count", "status"):
@@ -141,10 +185,10 @@ def _read_packets(path):
     return rows
 
 
-def _read_samples(path):
+def _read_samples(directory, stored=None):
     """{(session, version, channel): (chain, index, value)} as int64 arrays."""
     columns = {}
-    with open(path, newline="", encoding="utf-8") as handle:
+    with open_text(directory, "samples.csv", stored) as handle:
         reader = csv.reader(handle)
         header = next(reader)
         if header != ["session_id", "channel_id", "chain_id", "seq_ext",
@@ -171,8 +215,9 @@ def load_recording(directory):
     manifest = verify_recording(directory)
     metadata = _load_json(directory / "session_metadata.json")
     decode = _load_json(directory / "decode.json")
-    packets = _read_packets(directory / "packets.csv")
-    samples = _read_samples(directory / "samples.csv")
+    stored = manifest.get("compressed_outputs") or {}
+    packets = _read_packets(directory, stored)
+    samples = _read_samples(directory, stored)
     if decode["decode"]["packets_decoded"] != len(packets):
         raise IngestError("packets.csv rows differ from packets_decoded")
     for session in decode["sessions"]:
@@ -187,15 +232,42 @@ def load_recording(directory):
             "decode": decode, "packets": packets, "samples": samples}
 
 
-def _a3_block_max(anchor, residuals):
-    """Largest |median residual| over 10 s blocks of anchor time (A3); the last
-    block joins the one before when it spans under half a block."""
+def _a3_block_max(anchor, residuals, block_us=A3_BLOCK_US):
+    """Largest |median residual| over blocks of anchor time (A3; 10 s unless
+    stated); the last block joins the one before when it spans under half a
+    block."""
     start = anchor.min()
-    block = np.floor((anchor - start) / A3_BLOCK_US)
+    block = np.floor((anchor - start) / block_us)
     last = block.max()
-    if last > 0 and anchor.max() - (start + last * A3_BLOCK_US) < A3_BLOCK_US / 2:
+    if last > 0 and anchor.max() - (start + last * block_us) < block_us / 2:
         block[block == last] = last - 1
     return float(max(abs(np.median(residuals[block == j])) for j in np.unique(block)))
+
+
+def chain_model(timebase_model, channel):
+    """Fit model of one channel under a series-level ``timebase_model``: a pair
+    gives segmented-10s to the PPG slots, its ECG model (``ECG_FIT_BY_PAIR``) to
+    the ECG and the line to every other channel."""
+    if timebase_model not in TIMEBASE_MODELS:
+        raise ValueError(f"Unknown time-axis model {timebase_model!r}")
+    if timebase_model in PAIR_MODELS:
+        if channel in PPG_KEYS:
+            return "segmented-10s"
+        return ECG_FIT_BY_PAIR[timebase_model] if channel == "0xE1" else "line"
+    return timebase_model
+
+
+def config_timebase_model(config):
+    """Time-axis model named by a device-session config (``CONFIG_VERSIONS``)."""
+    version = config.get("version")
+    if version not in CONFIG_VERSIONS:
+        raise ValueError(f"Config version must be one of {sorted(CONFIG_VERSIONS)}")
+    model = CONFIG_VERSIONS[version] or config.get("timebase_model")
+    if model not in TIMEBASE_MODELS:
+        raise ValueError(f"{version} needs timebase_model in {TIMEBASE_MODELS}")
+    if CONFIG_VERSIONS[version] and config.get("timebase_model") not in (None, model):
+        raise ValueError(f"{version} always uses the {model} time axis")
+    return model
 
 
 def fit_timebase(packets, fs_nominal_hz, model="line"):
@@ -216,8 +288,18 @@ def fit_timebase(packets, fs_nominal_hz, model="line"):
     residual_block_max_us; a, b stay those of the line (the overall rate, A2) and
     the line's A3 statistic is kept as line_residual_block_max_us. When the
     segmented fit breaks a rule (segment_problem), knots and residuals are None
-    and the time axis falls back to the line, flagged."""
-    if model not in TIMEBASE_MODELS:
+    and the time axis falls back to the line, flagged.
+
+    ``model`` "segmented-10s" (plan section 9, amended 2026-11-26) is the same
+    fit with knots every 10 s; its residual_block_max_us uses 30 s blocks (A3 of
+    the PPG from that date), and it also reports residual_block10_max_us (10 s
+    blocks), line_residual_block_max_us (line, 10 s blocks) and
+    segmented60_residual_block_max_us (60 s segments, 30 s blocks).
+
+    ``model`` "segmented-300s" and "segmented-60s-cut" (ECG, plan section 9,
+    amended 2026-12-06) are the same fit with knots every 300 s or 60 s, the
+    cut-and-merge rules of the 10 s model, and A3 on 10 s blocks."""
+    if model not in FIT_MODELS:
         raise ValueError(f"Unknown time-axis model {model!r}")
     reliable = [p for p in packets if p["disposition"] == "accepted"]
     samp = [p for p in reliable if p["channel_id"] == "0xE1" and p["status"] >> 8 & 1]
@@ -242,17 +324,57 @@ def fit_timebase(packets, fs_nominal_hz, model="line"):
            "n_anchors": len(use), "residual_sd_us": residual,
            "residual_block_max_us": block_max,
            "anchor_source": source, "nominal_rate": nominal, "model": model}
-    if model == "segmented-60s":
+    if model in SEGMENT_S_BY_MODEL:
         fit["line_residual_block_max_us"] = block_max
-        fit.update(_fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal))
+        # Cutting and merging (rule of 2026-11-27) applies to MERGE_MODELS;
+        # segmented-60s stays as decided on 2026-11-21.
+        merge = model in MERGE_MODELS
+        fit.update(_fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal,
+                                  SEGMENT_S_BY_MODEL[model], A3_BLOCK_US_BY_MODEL[model],
+                                  merge))
+    if model == "segmented-10s":
+        fit["residual_block10_max_us"] = _fit_segmented(
+            k, anchor, fs_nominal_hz, a, b, nominal, 10.0, A3_BLOCK_US,
+            True)["residual_block_max_us"]
+        # The 60 s comparator is the segmented-60s model as decided (no merging),
+        # scored on the same 30 s blocks; None with its reason when it is invalid.
+        seg60 = _fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal, 60.0,
+                               A3_BLOCK_US_BY_MODEL[model], False)
+        fit["segmented60_residual_block_max_us"] = seg60["residual_block_max_us"]
+        fit["segmented60_problem"] = seg60["segment_problem"]
     return fit
 
 
-def segment_knots(k_first, k_last, fs_nominal_hz):
-    """Knots of the segmented model: k_first, then every round(60 s x fs_nominal)
-    samples while below k_last, then k_last; a last segment under half a
-    segment joins the one before (its knot is dropped)."""
-    step = int(round(SEGMENT_S * fs_nominal_hz))
+def shared_ppg_packets(by_chain, chain_id):
+    """Packets of every PPG slot in one chain, one per FIFO read, for the one PPG
+    time axis of the pair model (sync test plan section 9: the slots share one
+    axis plus the slot spacing). The slots of a read share FIRST_SAMPLE_INDEX and
+    T_ANCHOR_US, but the transport can drop a packet of one slot only, so each
+    slot alone would give the slots different knots. An accepted packet wins
+    over an unreliable one of the same read. Returns None when the slots' chains
+    with this id do not overlap in sample index (then each slot keeps its own
+    packets, flagged). Ranges may differ at their ends (a slot lost its last or
+    first packets) but must overlap."""
+    groups = [by_chain.get((key, chain_id), []) for key in PPG_KEYS]
+    ranges = [(min(p["sample_index_ext"] for p in g), max(p["sample_index_ext"] for p in g))
+              for g in groups if g]
+    if ranges and max(lo for lo, _ in ranges) > min(hi for _, hi in ranges):
+        return None
+    reads = {}
+    for g in groups:
+        for p in g:
+            key = (p["sample_index_ext"], p["sample_count"])
+            if key not in reads or (reads[key]["disposition"] != "accepted"
+                                    and p["disposition"] == "accepted"):
+                reads[key] = p
+    return [reads[key] for key in sorted(reads)]
+
+
+def segment_knots(k_first, k_last, fs_nominal_hz, segment_s=SEGMENT_S):
+    """Knots of the segmented model: k_first, then every round(segment_s x
+    fs_nominal) samples while below k_last, then k_last; a last segment under half
+    a segment joins the one before (its knot is dropped)."""
+    step = int(round(segment_s * fs_nominal_hz))
     knots = [float(k_first)]
     while knots[-1] + step < k_last:
         knots.append(knots[-1] + step)
@@ -262,23 +384,83 @@ def segment_knots(k_first, k_last, fs_nominal_hz):
     return np.array(knots)
 
 
-def _fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal):
-    """Least squares of a continuous piecewise-linear function of k (hat basis on
-    the knots), fitted to the residuals of the line for numerical range. Rules:
-    every segment holds at least 3 anchors spanning at least half of it, and
-    every segment slope is positive; otherwise segment_problem is set."""
-    empty = {"knots_k": None, "knot_t_us": None, "residual_sd_us": None,
-             "residual_block_max_us": None}
-    if nominal or len(k) < 3:
-        return {**empty, "segment_problem": "too_few_anchors"}
-    knots = segment_knots(k.min(), k.max(), fs_nominal_hz)
+# Merged segments (rule decided 2026-11-27, sync test plan section 9): at most two
+# nominal segments long, and no stretch without an anchor longer than one nominal
+# segment plus two 8-sample packets. Limits set before any validation run; they
+# bound the unsupported interval, they are not measured accuracy bounds.
+MERGE_MAX_SEGMENTS = 2
+MERGE_GAP_TOLERANCE = 16
+
+
+def _segment_ok(inside, lo, hi, step, k_all=None):
+    """Anchor rule of one segment [lo, hi]. A segment up to 1.5 nominal segments
+    long (every unmerged one) needs >= 3 anchors spanning >= half of it. A longer
+    one exists only after merging: it needs >= 3 anchors, a length <=
+    MERGE_MAX_SEGMENTS nominal segments and no anchor gap longer than one nominal
+    segment plus MERGE_GAP_TOLERANCE. The gaps run to the nearest anchors outside
+    the segment (``k_all``), so one long gap split by a knot is still one gap; at
+    the ends of the chain they run to the segment edge."""
+    if len(inside) < 3:
+        return False
+    if step is None or hi - lo <= 1.5 * step:
+        return np.ptp(inside) >= (hi - lo) / 2
+    if hi - lo > MERGE_MAX_SEGMENTS * step:
+        return False
+    before = k_all[k_all < inside.min()] if k_all is not None else np.array([])
+    after = k_all[k_all > inside.max()] if k_all is not None else np.array([])
+    start = before.max() if len(before) else lo
+    end = after.min() if len(after) else hi
+    stretch = np.diff(np.concatenate(([start], np.sort(inside), [end])))
+    return stretch.max() <= step + MERGE_GAP_TOLERANCE
+
+
+def _first_sparse_segment(k, knots, step=None):
+    """Index of the first segment that breaks the anchor rule, or None. Without
+    ``step`` (segmented-60s) every segment uses the half-span rule."""
     j = np.clip(np.searchsorted(knots, k, side="right") - 1, 0, len(knots) - 2)
     for s in range(len(knots) - 1):
-        inside = k[j == s]
-        if len(inside) < 3 or np.ptp(inside) < (knots[s + 1] - knots[s]) / 2:
-            return {**empty, "segment_problem": f"segment {s} sparse"}
+        if not _segment_ok(k[j == s], knots[s], knots[s + 1], step, k):
+            return s
+    return None
+
+
+def merge_sparse_segments(k, knots, step):
+    """Rule decided 2026-11-27 (sync test plan section 9). While a segment breaks
+    the anchor rule, join the first such segment to a neighbour: of the joins that
+    give a segment passing ``_segment_ok`` (length and anchor-free stretch
+    bounded), take the shorter, the right one on a tie. Stop when every segment
+    passes, or when no join qualifies (the chain then falls back to the line,
+    flagged). An anchor gap usually has no samples (packets lost before the
+    logger opened the port, or later); packets with an unreliable anchor keep
+    their samples and get times from the merged segment. Returns (knots, dropped
+    knots)."""
+    knots, dropped = [float(x) for x in knots], []
+    while len(knots) > 2:
+        arr = np.asarray(knots)
+        s = _first_sparse_segment(k, arr, step)
+        if s is None:
+            break
+        options = []
+        for drop, side in ((s + 1, 0), (s, 1)):
+            if not 1 <= drop <= len(knots) - 2:
+                continue
+            new = np.delete(arr, drop)
+            m = drop - 1  # index of the merged segment in ``new``
+            inside = k[(k >= new[m]) & ((k < new[m + 1]) | (m + 2 == len(new)))]
+            if _segment_ok(inside, new[m], new[m + 1], step, k):
+                options.append((new[m + 1] - new[m], side, drop))
+        if not options:
+            break
+        _, _, drop = min(options)
+        dropped.append(knots.pop(drop))
+    return np.asarray(knots), dropped
+
+
+def _ls_piecewise(k, y, knots):
+    """Least squares of a continuous piecewise-linear function of k on ``knots``
+    (hat basis): (values at the knots, residuals)."""
+    j = np.clip(np.searchsorted(knots, k, side="right") - 1, 0, len(knots) - 2)
     w = (k - knots[j]) / (knots[j + 1] - knots[j])
-    y = anchor - (a + b * k)
     n = len(knots)
     gram, rhs = np.zeros((n, n)), np.zeros(n)
     for col_a, wa in ((j, 1 - w), (j + 1, w)):
@@ -286,14 +468,68 @@ def _fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal):
         for col_b, wb in ((j, 1 - w), (j + 1, w)):
             np.add.at(gram, (col_a, col_b), wa * wb)
     coef = np.linalg.solve(gram, rhs)
-    knot_t = a + b * knots + coef
+    return coef, y - (coef[j] * (1 - w) + coef[j + 1] * w)
+
+
+def _fit_segmented(k, anchor, fs_nominal_hz, a, b, nominal, segment_s=SEGMENT_S,
+                   block_us=A3_BLOCK_US, merge_sparse=False):
+    """Least squares of a continuous piecewise-linear function of k (hat basis on
+    the knots), fitted to the residuals of the line for numerical range. Rules:
+    every segment holds at least 3 anchors spanning at least half of it, and
+    every segment slope is positive; otherwise segment_problem is set.
+
+    With ``merge_sparse`` (segmented-10s; rules decided 2026-11-27, sync test plan
+    section 9) the anchors are first cut into pieces at every anchor gap longer
+    than one nominal segment plus MERGE_GAP_TOLERANCE: the gap after the backlog
+    packets lasts as long as the MCU ran before the logger opened the port (2 to
+    90 s on the bench). Each piece gets its own knots from its first anchor and
+    its own fit, with sparse segments merged (``merge_sparse_segments``); a piece
+    under 3 anchors invalidates the chain. Consecutive pieces are joined by the
+    straight piece across their gap, which holds no sample, so the axis stays one
+    increasing function. Dropped knots and the gaps cut are reported."""
+    empty = {"knots_k": None, "knot_t_us": None, "residual_sd_us": None,
+             "residual_block_max_us": None}
+    if nominal or len(k) < 3:
+        return {**empty, "segment_problem": "too_few_anchors"}
+    order = np.argsort(k, kind="stable")
+    k, anchor = k[order], anchor[order]
+    y = anchor - (a + b * k)
+    step = int(round(segment_s * fs_nominal_hz)) if merge_sparse else None
+    cuts = (np.flatnonzero(np.diff(k) > step + MERGE_GAP_TOLERANCE) + 1
+            if merge_sparse else np.array([], int))
+    if merge_sparse:
+        empty["merged_knots_k"] = []
+        empty["split_gaps_k"] = [[float(k[c - 1]), float(k[c])] for c in cuts]
+    knots_all, values, residuals, dropped = [], [], [], []
+    for part in np.split(np.arange(len(k)), cuts):
+        kp, yp = k[part], y[part]
+        if len(kp) < 3 or np.ptp(kp) == 0:
+            return {**empty, "segment_problem": "piece with under 3 anchors"}
+        knots = segment_knots(kp.min(), kp.max(), fs_nominal_hz, segment_s)
+        if merge_sparse:
+            knots, gone = merge_sparse_segments(kp, knots, step)
+            dropped += gone
+        s = _first_sparse_segment(kp, knots, step)
+        if s is not None:
+            why = " (no admissible merge)" if merge_sparse else ""
+            return {**empty, "segment_problem": f"segment {s} sparse{why}"}
+        coef, res = _ls_piecewise(kp, yp, knots)
+        knots_all += knots.tolist()
+        values += (a + b * knots + coef).tolist()
+        residuals.append(res)
+    knots, knot_t = np.array(knots_all), np.array(values)
     if np.any(np.diff(knot_t) <= 0):
         return {**empty, "segment_problem": "non_positive_slope"}
-    residuals = y - (coef[j] * (1 - w) + coef[j + 1] * w)
-    return {"knots_k": knots.tolist(), "knot_t_us": knot_t.tolist(),
-            "residual_sd_us": float(np.std(residuals, ddof=n)) if len(k) > n else None,
-            "residual_block_max_us": _a3_block_max(anchor, residuals),
-            "segment_problem": None}
+    residuals = np.concatenate(residuals)
+    n = len(knots)
+    out = {"knots_k": knots.tolist(), "knot_t_us": knot_t.tolist(),
+           "residual_sd_us": float(np.std(residuals, ddof=n)) if len(k) > n else None,
+           "residual_block_max_us": _a3_block_max(anchor, residuals, block_us),
+           "segment_problem": None}
+    if merge_sparse:
+        out["merged_knots_k"] = dropped
+        out["split_gaps_k"] = empty["split_gaps_k"]
+    return out
 
 
 def timebase_at(fit, k):
@@ -337,8 +573,11 @@ def _led_state(session):
 def session_series(recording, session_index=0, timebase_model="line"):
     """Per data channel ``ChannelSeries`` of one decoded session (by position in
     ``decode.json``), plus the timebase table and flags. ``timebase_model`` is one
-    of ``TIMEBASE_MODELS`` (plan section 9); "line" unless a sync validation
-    series qualified the segmented model."""
+    of ``TIMEBASE_MODELS`` (plan section 9): "line" by default (device-session-v1);
+    ``PAIR_MODEL`` (ECG line, PPG segmented-10s) is the model decided 2026-11-26
+    for the validation series and study data (device-session-v2). Each timebase
+    row carries the fit model of its channel in ``model``."""
+    chain_model(timebase_model, "0xE1")  # rejects an unknown model before any work
     decode, metadata = recording["decode"], recording["metadata"]
     session = decode["sessions"][session_index]
     sid = session["session_id"]
@@ -362,8 +601,15 @@ def session_series(recording, session_index=0, timebase_model="line"):
         t_us = np.full(len(index), np.nan)
         known = True
         for chain_id in np.unique(chain):
-            fit = fit_timebase(by_chain.get((key, int(chain_id)), []), fs_nominal,
-                               timebase_model)
+            model = chain_model(timebase_model, key)
+            packets = by_chain.get((key, int(chain_id)), [])
+            if model == "segmented-10s":
+                shared = shared_ppg_packets(by_chain, int(chain_id))
+                if shared is None:
+                    flags.append(f"{key}:chain{int(chain_id)}:ppg_axis_not_shared")
+                else:
+                    packets = shared
+            fit = fit_timebase(packets, fs_nominal, model)
             row = {"device_session_id": sid, "channel": key, "chain_id": int(chain_id),
                    **(fit or {"n_anchors": 0})}
             # SAMP anchors have their own latency (Packet Schema V0.2 section 8).
@@ -377,6 +623,12 @@ def session_series(recording, session_index=0, timebase_model="line"):
                 continue
             if fit["nominal_rate"]:
                 flags.append(f"{key}:chain{int(chain_id)}:single_anchor_nominal_rate")
+            if fit.get("merged_knots_k"):
+                # Not an error: sparse 10 s segments joined across an anchor gap.
+                flags.append(f"{key}:chain{int(chain_id)}:segments_merged")
+            if fit.get("split_gaps_k"):
+                # Not an error: separate fits on both sides of a long anchor gap.
+                flags.append(f"{key}:chain{int(chain_id)}:timebase_split")
             if fit.get("segment_problem"):
                 flags.append(f"{key}:chain{int(chain_id)}:segmented_fit_invalid")
             elif (fit["residual_block_max_us"] is not None
@@ -420,15 +672,85 @@ def _number(text, name, row):
     return value
 
 
+def cuff_log_version(path):
+    """``cuff-log-v1`` or ``cuff-log-v2`` from the header; any other header is an
+    error."""
+    with open(path, newline="", encoding="utf-8") as handle:
+        header = tuple(next(csv.reader(handle), ()))
+    if header not in CUFF_LOG_VERSIONS:
+        raise IngestError(f"cuff_log columns must be {CUFF_COLUMNS} (v1) or "
+                          f"{CUFF_COLUMNS_V2} (v2)")
+    return CUFF_LOG_VERSIONS[header]
+
+
+def _check_repeats(rows):
+    """cuff-log-v2 repeat links over the whole log, every recording (SAP section 2,
+    decided 2026-11-27). Rows are in the order of the attempts. A repeat names the
+    attempt just before it at the same slot: an earlier M0 row of the log that no
+    other repeat names. The motion itself (logged before t0) is in the session
+    journal of the session app, which this function does not see."""
+    position, children, repeats = {}, {}, 0
+    originals = dict.fromkeys(PHASES, 0)
+    for n, row in enumerate(rows, start=2):
+        parent, reason = row["repeat_of_event_id"], row["repeat_reason"]
+        if not parent:
+            # The schedule has M0 x2, M1, M2 (protocol 6.4): an unlinked repeat
+            # would otherwise become a slot of its own.
+            originals[row["phase"]] += 1
+            if originals[row["phase"]] > SLOTS_PER_PHASE[row["phase"]]:
+                raise IngestError(f"cuff_log row {n}: more than "
+                                  f"{SLOTS_PER_PHASE[row['phase']]} scheduled "
+                                  f"{row['phase']} attempts; a repeat needs "
+                                  "repeat_of_event_id")
+        if (parent == "") != (reason == ""):
+            raise IngestError(f"cuff_log row {n}: repeat_of_event_id and repeat_reason "
+                              "are both empty or both set")
+        if parent:
+            repeats += 1
+            if reason not in REPEAT_REASONS:
+                raise IngestError(f"cuff_log row {n}: repeat_reason {REPEAT_REASONS}")
+            if row["phase"] != "M0":
+                raise IngestError(f"cuff_log row {n}: repeats only at M0 (SAP section 2)")
+            if parent not in position:
+                raise IngestError(f"cuff_log row {n}: repeat_of_event_id {parent!r} is "
+                                  "not an earlier row of this log")
+            first = rows[position[parent]]
+            if first["phase"] != "M0" or first["status"] == "device_error":
+                raise IngestError(f"cuff_log row {n}: {parent} is not an M0 attempt that "
+                                  "may be repeated")
+            if reason == "no_result" and first["status"] != "no_result":
+                raise IngestError(f"cuff_log row {n}: reason no_result but {parent} "
+                                  f"has status {first['status']}")
+            if parent in children:
+                raise IngestError(f"cuff_log row {n}: {parent} is already repeated by "
+                                  f"{children[parent]}")
+            # Same recording and MCU session: the event ordinals give the real order.
+            same = all(first[k] == row[k] for k in ("recording", "device_session_id"))
+            if (same and first["t0_event_ordinal"].isdigit()
+                    and row["t0_event_ordinal"].isdigit()
+                    and int(row["t0_event_ordinal"]) <= int(first["t0_event_ordinal"])):
+                raise IngestError(f"cuff_log row {n}: its t0 is not after the t0 of "
+                                  f"{parent}")
+            children[parent] = row["event_id"]
+        position[row["event_id"]] = n - 2
+    if repeats > MAX_REPEATS:
+        raise IngestError(f"cuff_log: {repeats} repeats, at most {MAX_REPEATS} per "
+                          "session (protocol 6.4)")
+
+
 def read_cuff_log(path, recording_name):
     """Rows of ``cuff_log.csv`` (docs/data_convention.md section 4.4) for one
-    recording. Strict: unknown columns, duplicate ``event_id``, unknown phase or
-    status, and labels on rows that are not ``valid`` are errors."""
+    recording, v1 or v2 (``cuff_log_version``). Strict: unknown columns, duplicate
+    ``event_id``, unknown phase or status, labels on rows that are not ``valid``,
+    and on v2 a broken repeat link are errors. v1 rows carry no repeat link
+    (``repeat_of_event_id`` and ``repeat_reason`` None)."""
+    v2 = cuff_log_version(path) == "cuff-log-v2"
     with open(path, newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        if tuple(reader.fieldnames or ()) != CUFF_COLUMNS:
-            raise IngestError(f"cuff_log columns must be {CUFF_COLUMNS}")
-        rows = list(reader)
+        rows = list(csv.DictReader(handle))
+    for n, row in enumerate(rows, start=2):
+        # DictReader fills a short row with None and keeps extra fields under None.
+        if None in row or any(value is None for value in row.values()):
+            raise IngestError(f"cuff_log row {n}: wrong number of fields")
     for name in LOG_CONSTANT_COLUMNS:
         if len({row[name] for row in rows}) > 1:
             raise IngestError(f"cuff_log: {name} must be the same on every row")
@@ -444,12 +766,17 @@ def read_cuff_log(path, recording_name):
         for name in ("safety_stop", *LOG_CONSTANT_COLUMNS):
             if row[name] not in ("0", "1"):
                 raise IngestError(f"cuff_log row {n}: {name} must be 0 or 1")
+    if v2:
+        _check_repeats(rows)
+    for n, row in enumerate(rows, start=2):
         if row["recording"] != recording_name:
             continue
         cuff = {"event_id": row["event_id"], "phase": row["phase"],
                 "status": row["status"], "safety_stop": row["safety_stop"] == "1",
                 "led_readjusted": row["led_readjusted"] == "1",
-                "pilot": row["pilot"] == "1", "note": row["note"]}
+                "pilot": row["pilot"] == "1", "note": row["note"],
+                "repeat_of_event_id": (row["repeat_of_event_id"] or None) if v2 else None,
+                "repeat_reason": (row["repeat_reason"] or None) if v2 else None}
         for name in ("device_session_id", "t0_event_ordinal",
                      "phase_mark_event_ordinal", "cuff_end_event_ordinal"):
             text = row[name]
