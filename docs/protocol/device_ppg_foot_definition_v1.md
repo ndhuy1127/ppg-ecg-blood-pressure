@@ -146,14 +146,32 @@ Hệ quả: cách cũ (đáy thấp nhất trước **đỉnh cao nhất**) sai 
 độ dài sườn lên (với sườn dạng cos: 0,18 × độ dài sườn, ví dụ 18 ms cho 100 ms và 36 ms cho 200 ms;
 test `test_tangent_offset_grows_with_the_rise_width`). Lệch cố định triệt tiêu trong ΔPAT, nhưng nếu
 hình dạng sườn lên đổi giữa hai phiên (vị trí đeo, lực áp, bộ lọc) thì phần đổi đi thẳng vào ΔPAT.
-Phải báo kèm ΔPAT một chỉ số thời gian lên của sườn tâm thu theo phiên. Chưa có bản ghi nào có cả ECG
-thật và PPG thật, nên bộ tìm mục 3 mới chỉ chạy trên SYNTHETIC.
+Phải báo kèm ΔPAT một chỉ số thời gian lên của sườn tâm thu theo phiên.
+
+**Đã thử trên bản ghi có cả ECG thật và PPG thật (2026-12-08, phân tích 2026-12-13),** bộ tìm mục 3
+với ngưỡng nháp, màu xanh, mặt lưng cổ tay, một thành viên nhóm, dữ liệu phát triển
+([báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.21):
+
+| Bản ghi | Kết quả |
+| --- | --- |
+| 300 s, giữ bo bằng tay, mã LED mặc định | `ok` 93–100 % số R mỗi khối 60 s; hai cửa sổ 30 s: 37/37 và 34/34 |
+| Diễn tập chỉnh LED, dây velcro, mã 38/76/76: đoạn nới; đoạn tháo và đeo lại | `ok` 100 % ở cả bốn cửa sổ 30 s; hiệu trung bình PAT thô đeo lại − nới +0,45 ms, theo thứ tự cửa sổ +2,3 và −1,4 ms |
+| Cùng bản ghi, đoạn mang nhãn siết lần 2 | biên độ mạch xanh 3,4 mã so với 24,4 ở đoạn nới; `ok` 56–67 %, phần còn lại `out_of_range` và `ambiguous`; khoảng tứ phân vị của PAT khoảng 80 ms |
+
+Đây là quan sát mô tả, chưa đủ để chốt ngưỡng hay nói về độ lặp lại khi đeo lại: một người, một lần
+đeo lại, mốc theo kịch bản (không bấm lúc thao tác), nhịp `ok` chưa được người chấm đối chiếu (sửa
+2026-12-13). Đáng thử ở lần ghi sau: chỉ dẫn độ chặt dây trong protocol và một chỉ số chất lượng theo
+phiên bên cạnh trạng thái từng nhịp, vì ở đoạn biên độ thấp một phần nhịp vẫn mang `ok`.
 
 **Việc còn lại trước khi khóa:**
 
 1. Ghi cổ tay có ECG sau khi chỉnh dòng LED (bring-up mục 8): độ phủ nhịp và số nhịp theo từng trạng
    thái, cả sau khi tháo và đeo lại; độ nhạy theo biên cửa sổ; thay đổi của `tangent` − `valley_min`
-   và của thời gian lên giữa hai lần đeo. Huyết áp không được xem.
+   và của thời gian lên giữa hai lần đeo. Huyết áp không được xem. **Một phần đã có (2026-12-13):**
+   độ phủ và trạng thái theo độ chặt dây, một lần đeo lại (bảng trên). Còn: thêm người và lần đeo,
+   mốc bấm lúc thao tác; hai người chấm độc lập cả nhịp `ok` lẫn nhịp bị loại (tỷ lệ `ok` sai, độ phủ,
+   sai số thời điểm chân sóng); độ nhạy theo biên cửa sổ; `tangent` − `valley_min`; một cách đo thời
+   gian lên ổn định (cách thô chân sóng → cực đại trong 0,4 s dao động 210–343 ms giữa các cửa sổ).
 2. Chốt ba ngưỡng của mục 3 (30 %, 15 %, 10 ms / 2 %) trên dữ liệu phát triển ở bước 1, không theo
    PAT hay BP; nếu đổi thì tăng phiên bản.
 3. Kiểm hướng tín hiệu tự động theo phiên (trung vị PPG thô căn theo R) để gắn cờ khi hướng khác dự

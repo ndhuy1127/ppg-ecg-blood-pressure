@@ -74,6 +74,45 @@ def draw_variances(values, counts, constant):
     return np.where(constant, 0.0, second * subjects / (subjects - 1))
 
 
+def studentized_draws(values, counts):
+    """(t_draw, undefined) of the bootstrap-t: t_draw (replicates, draws) is each
+    draw's shift from the sample mean divided by its own standard error, and
+    ``undefined`` (replicates,) marks the replicates whose bootstrap-t distribution
+    is not defined. Shared by ``interval`` and the one-sided p-value of paper 1
+    (``paper1_inference.one_sided_p``), so both treat a draw of SE 0 alike.
+    Moved out of ``interval`` on 2026-12-13 without changing it."""
+    subjects = values.shape[1]
+    mean = values.mean(axis=1)
+    # The shift of each draw from the sample mean, summed on the deviations as
+    # in ``draw_variances``: from the means of the values it carries their
+    # rounding, eps x |value|, which a draw of small SE turns into a large
+    # error of t (2026-12-10).
+    centred = (values - mean[:, None]) @ counts.T / subjects
+    # A draw of one value has SE 0 by ``constant_draws`` (2026-12-10).
+    constant, common = constant_draws(values, counts)
+    se_draw = np.sqrt(draw_variances(values, counts, constant) / subjects)
+    degenerate = ~(se_draw > 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t_draw = np.where(degenerate, 0.0, centred / se_draw)
+    # A draw with SE 0 away from the sample mean has an unbounded t of the sign
+    # of its shift: it takes that sign at the largest |t| of the replicate's
+    # other draws, so it stays in its tail (before 2026-12-10 it counted as
+    # t = 0, which thinned the tails). A draw at the mean, up to the rounding of
+    # the mean (subjects x eps x the largest |value|), stays 0. A sample of
+    # equal values (se 0) gives [mean, mean].
+    extreme = np.abs(t_draw).max(axis=1, keepdims=True)
+    shift = np.where(constant, common - mean[:, None], centred)
+    rounding = (subjects * np.finfo(float).eps
+                * np.abs(values).max(axis=1, keepdims=True))
+    side = np.where(np.abs(shift) > rounding, np.sign(shift), 0.0)
+    t_draw = np.where(degenerate, side * extreme, t_draw)
+    # No t* other than 0 to stand for such a draw (two subjects: every draw not
+    # of one value sits at the mean): the bootstrap-t distribution is not
+    # defined, nor the CI, which is NaN and reads as inconclusive (2026-12-10).
+    undefined = (extreme[:, 0] == 0) & (degenerate & (side != 0)).any(axis=1)
+    return t_draw, undefined
+
+
 def interval(values, counts, level, method="percentile"):
     """Two-sided CI of the mean over subjects (axis 1); ``values`` (replicates,
     subjects) -> (low, high) arrays. Every bootstrap method uses the same subject
@@ -106,35 +145,9 @@ def interval(values, counts, level, method="percentile"):
                 np.quantile(means, 1 - alpha / 2, axis=1))
     centred = means - mean[:, None]
     if method == "bootstrap_t":
-        # The shift of each draw from the sample mean, summed on the deviations as
-        # in ``draw_variances``: from the means of the values it carries their
-        # rounding, eps x |value|, which a draw of small SE turns into a large
-        # error of t (2026-12-10).
-        centred = (values - mean[:, None]) @ counts.T / subjects
-        # A draw of one value has SE 0 by ``constant_draws`` (2026-12-10).
-        constant, common = constant_draws(values, counts)
-        se_draw = np.sqrt(draw_variances(values, counts, constant) / subjects)
-        degenerate = ~(se_draw > 0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            t_draw = np.where(degenerate, 0.0, centred / se_draw)
-        # A draw with SE 0 away from the sample mean has an unbounded t of the sign
-        # of its shift: it takes that sign at the largest |t| of the replicate's
-        # other draws, so it stays in its tail (before 2026-12-10 it counted as
-        # t = 0, which thinned the tails). A draw at the mean, up to the rounding of
-        # the mean (subjects x eps x the largest |value|), stays 0. A sample of
-        # equal values (se 0) gives [mean, mean].
-        extreme = np.abs(t_draw).max(axis=1, keepdims=True)
-        shift = np.where(constant, common - mean[:, None], centred)
-        rounding = (subjects * np.finfo(float).eps
-                    * np.abs(values).max(axis=1, keepdims=True))
-        side = np.where(np.abs(shift) > rounding, np.sign(shift), 0.0)
-        t_draw = np.where(degenerate, side * extreme, t_draw)
+        t_draw, undefined = studentized_draws(values, counts)
         low = mean - np.quantile(t_draw, 1 - alpha / 2, axis=1) * se
         high = mean - np.quantile(t_draw, alpha / 2, axis=1) * se
-        # No t* other than 0 to stand for such a draw (two subjects: every draw not
-        # of one value sits at the mean): the bootstrap-t distribution is not
-        # defined, nor the CI, which is NaN and reads as inconclusive (2026-12-10).
-        undefined = (extreme[:, 0] == 0) & (degenerate & (side != 0)).any(axis=1)
         return np.where(undefined, np.nan, low), np.where(undefined, np.nan, high)
     draws = means.shape[1]
     below = (centred < 0).mean(axis=1) + 0.5 * (centred == 0).mean(axis=1)
