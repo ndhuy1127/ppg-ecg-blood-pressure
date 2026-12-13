@@ -277,17 +277,33 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   trùng dấu thời gian (do làm tròn) chốt trước Cổng B; không bằng hai giá trị huyết áp trùng nhau (sửa
   2026-12-10). Lần cuff chỉ
   có một người đọc thì dùng số của người đó, báo số lần (đề xuất 2026-12-08).
+- **Đơn vị gắn nhãn (chốt 2026-12-13):** tài liệu công khai cho bốn trường `SBPpre`, `DBPpre`,
+  `SBPpost`, `DBPpost` trong `desc.csv`, nhưng chưa rõ mỗi lượt có cặp riêng hay chỉ một cặp cho cả
+  người ([ghi chép CAS-BP](../literature/cas_bp_access_request.md) mục 7). Xác định bằng xác nhận bằng
+  văn bản của Ban truy cập và bằng cấu trúc file (đường dẫn, tên cột, số dòng, mã lần đo nếu có);
+  không so giá trị hay hash của file chứa huyết áp giữa các lượt, vì hash trùng cũng là thông tin về
+  nhãn. Nhánh định trước:
+  - mỗi lượt có cặp trước/sau riêng: giữ nguyên mục này;
+  - một cặp cho cả người, một cặp mỗi ngày, hay chưa xác định được: CAS-BP ra khỏi bài 1, kéo theo
+    RQ-B và tuyên bố lặp lại (mục 8); thiết kế theo ngày cần SAP riêng. Lý do: nhãn theo người không
+    cho ΔBP giữa các ngày (chép một cặp cho mọi lượt tạo ΔBP = 0 giả), còn nhãn theo ngày không cho
+    ba nhãn cho ba lượt như mục này giả định.
 - **Mốc (chốt 2026-12-02):** lượt 1 ngày D. Lượt 1 không hợp lệ (thiếu nhãn hay tín hiệu không dùng
   được) thì lấy lượt hợp lệ đầu tiên của ngày D; báo số người phải thay. Đề cương mục 4.2 ghi "lượt
   đầu của ngày D"; thay mốc là cách xử lý thiếu dữ liệu của cùng thiết kế một lần hiệu chuẩn, nêu rõ
   trong bài.
 - **Tập chấm chính:** mọi lượt hợp lệ ở D+7, D+14, D+21.
 - **Phân tích cùng ngày:** các lượt hợp lệ của ngày D **sau** mốc theo thời gian, bỏ lượt dùng chung
-  lần cuff với mốc.
+  lần cuff với mốc. Không nhận ra được lần cuff dùng chung với mốc thì không làm phân tích cùng ngày
+  của CAS-BP (thêm 2026-12-13).
+- **ECG bấm ngón cái (thêm 2026-12-13):** ECG chỉ có khi người tham gia giữ ngón cái trên điện cực,
+  nên tỷ lệ nhịp dùng được tính trên các R đã dò thấy bỏ sót đoạn mất tiếp xúc. Báo thêm tỷ lệ thời
+  gian ECG đọc được của từng lượt và tỷ lệ người còn cặp mốc–ngày sau, riêng D+7, D+14, D+21.
 - **Kênh (chốt 2026-12-02):** hồng ngoại cho ΔPAT chính và cho đặc trưng PPG; đỏ, vàng, xanh lam chỉ
   cho phân tích thăm dò ở mục 4.3.
-- **Biến thời gian (chốt 2026-12-02):** số ngày danh định (7, 14, 21), dạng số. Thêm sin và cos của
-  giờ trong ngày chỉ khi xác minh được giờ địa phương trước Cổng B.
+- **Biến thời gian (chốt 2026-12-02; sửa 2026-12-13):** số ngày danh định (7, 14, 21), dạng số.
+  Không thêm sin và cos của giờ trong ngày: tài liệu công khai chỉ có thời gian tương đối
+  (`DIFFERENTIAL_TIME`), không có giờ tuyệt đối.
 - Không dùng sóng áp lực động mạch quay (đề cương mục 4.4).
 
 ## 4. Estimand và endpoint
@@ -298,8 +314,9 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
 - **MAE_s (chốt 2026-12-02):** trung bình |e| các hàng trong một ngày → trung bình các ngày của
   người s → mỗi người nặng như nhau. Aurora-BP chỉ có một lần quay lại nên MAE_s là trung bình |e|
   các hàng của người đó. Ngày không có hàng hợp lệ thì bỏ ngày đó và báo số ngày mất.
-- **Cài đặt (đề xuất 2026-12-08):** `evaluate_bp(...).by_subject` hiện lấy trung bình |e| thẳng trên
-  các hàng của một người, không qua ngày: người có ba lượt ở D+7 và một lượt ở D+21 sẽ bị tính hai
+- **Cài đặt (đề xuất 2026-12-08; cài 2026-12-13 ở `paper1_inference.subject_mae`):**
+  `evaluate_bp(...).by_subject` hiện lấy trung bình |e| thẳng trên các hàng của một người, không qua
+  ngày: người có ba lượt ở D+7 và một lượt ở D+21 sẽ bị tính hai
   ngày theo trọng số 3/4 và 1/4 thay vì 1/2 và 1/2. Code bài 1 tính d_s theo đúng ba bước trên rồi
   mới đưa mảng d_s vào hàm CI (`mean_intervals.interval`); cùng phép gộp cho tiêu chí chọn α (mục
   6). Test đáp án biết trước với ví dụ 3–1 này có trước khi khóa code.
@@ -399,6 +416,26 @@ Mọi tham số ở mục này chốt trên tín hiệu của nhóm phát triể
 dùng được, **không theo huyết áp hay sai số mô hình**. Giá trị đang có của thiết bị là điểm xuất
 phát, không phải giá trị khóa.
 
+- **Quy trình chỉnh trên nhóm phát triển (chốt 2026-12-13).** Cổng B khóa *quy trình*, chưa khóa giá
+  trị của các tham số chỉnh được; giá trị chọn sau Cổng B công bố theo mục 12 (bản sửa có ngày trước
+  khi mở nhãn). Lý do: tín hiệu của nhóm phát triển chưa được xử lý trước Cổng B, mà chọn vội để kịp
+  27/12 thì kém tin hơn một quy trình ghi trước. Điều kiện để hai cách tương đương:
+  1. *Khóa ở Cổng B:* danh sách tham số chỉnh được, giá trị mặc định và lưới ứng viên của từng tham
+     số, thứ tự ưu tiên của các cấu hình, tiêu chí chấp nhận kỹ thuật (không dùng huyết áp, ΔPAT hay
+     sai số mô hình), cách lấy mẫu nhịp và cách đánh dấu (mục này và foot v1 mục 5), mẫu số của độ
+     phủ, và mã của bộ đọc chặn người được chấm (mục 2).
+  2. *Chia nhóm phát triển:* trong từng giao thức, danh sách người phát triển (mục 3.1) hoán vị bằng
+     `numpy.random.Generator(PCG64(seed_tune))`, seed_tune = 20261213; ⌈n/2⌉ người đầu là phần chỉnh,
+     còn lại là phần giữ lại. SHA-256 của hai danh sách ghi như mục 3.1.
+  3. *Đúng một kết quả:* trên phần chỉnh, cấu hình đầu tiên theo thứ tự ưu tiên đạt mọi tiêu chí (mặc
+     định đứng đầu) được chọn; chỉ cấu hình đó được kiểm **một lần** trên phần giữ lại. Trượt thì RQ-A
+     của bộ đó dừng ở Cổng C, kể cả khi còn cấu hình khác đạt trên phần chỉnh. Mọi cấu hình đã thử
+     ghi vào nhật ký kèm kết quả tổng hợp.
+  4. *Hạn:* SHA-256 của file cấu hình đã chọn đăng OSF **trước lần chạy thử đầu tiên trên người được
+     chấm** (kế hoạch bài 1, Tuần 17), vì lần chạy thử xuất số người và trạng thái (mục 2) có thể
+     ảnh hưởng tới việc chọn; bản kê khóa của Cổng C dẫn chiếu hash đó. Đổi lưới hay tiêu chí sau
+     Cổng B là một bản sửa riêng theo mục 12.
+
 - **Hướng tín hiệu PPG:** quyết theo dạng sóng trên nhóm phát triển, riêng từng bộ và từng kênh
   (số đếm MAX30101 của thiết bị nhóm giảm theo mạch, [định nghĩa chân sóng](device_ppg_foot_definition_v1.md)
   mục 2). Điền trước Cổng B.
@@ -448,9 +485,12 @@ phát, không phải giá trị khóa.
   với đường ngang qua cực tiểu ngay trước, tìm sau mỗi R theo foot v1 (hạn 25/12; foot v1 đã duyệt
   là điều kiện của Cổng B). PAT từng nhịp = chân sóng − R, giữ trạng thái từng R (`ok`,
   `out_of_range`, `no_rise`, `ambiguous`, `edge`, xét theo thứ tự của foot v1 mục 3). Khoảng PAT hợp
-  lệ: điền trước Cổng B. "Cực tiểu ngay trước" là mức B của foot v1 (giá trị tại điểm bắt đầu của
-  sườn sau khi nối các đoạn cách nhau khoảng 10 ms, đúng 10 ms ở 500 S/s); B lấy ở điểm bắt đầu hay
-  ở cực tiểu của đoạn đã nối chốt khi khóa foot v1 (ghi 2026-12-10).
+  lệ: giá trị mặc định và lưới ghi trước Cổng B, chọn theo quy trình chỉnh ở đầu mục này. "Cực tiểu
+  ngay trước" là mức B của foot v1: **giá trị tại điểm bắt đầu của sườn đã nối** (các đoạn cách nhau
+  khoảng 10 ms, đúng 10 ms ở 500 S/s), không phải cực tiểu của cả đoạn (chốt 2026-12-13, khớp bản cài
+  `fiducials.feet_after_r`). Cổng B khóa định nghĩa foot v1 mục 3 và thứ tự trạng thái; ngưỡng (30 %,
+  15 %, nối 10 ms / 2 %, khoảng tìm) chỉnh theo quy trình ở đầu mục này. PPG của Aurora-BP lấy mẫu
+  gốc 250 S/s rồi lấy mẫu lại 500 S/s: bước 2 ms trên file không có nghĩa là chân sóng chính xác 2 ms.
 - **Đặc trưng PPG không phụ thuộc ECG (chốt 2026-12-10):** nhịp PPG và chân sóng của
   nhịp được tìm chỉ trên PPG, như `features-sqi-v2`; trạng thái nhịp PPG (dùng được hay không) cũng
   chỉ dựa trên PPG. Không dùng nhịp `ok` của bước ghép R–chân sóng để tính đặc trưng PPG, nếu không
@@ -525,7 +565,10 @@ phát, không phải giá trị khóa.
   lại seed; báo số fold như vậy. Tập học thiếu người (thêm 2026-12-10): fold trong có tập học dưới
   N_train người không góp vào tiêu chí chọn α; fold ngoài có tập học dưới N_train người, hay không
   còn fold trong nào để chọn α, thì người của fold đó "không ước lượng được" trong phép phân tích đó
-  (không có d_s; báo số người). N_train đề xuất 20, chốt trước Cổng B. Hai mô hình của cùng một phép
+  (không có d_s; báo số người). N_train = 20 (chốt 2026-12-13). Chọn α của một fold ngoài cần đủ
+  năm fold trong dùng được (tập học ≥ N_train người và có người kiểm); thiếu thì người của fold
+  ngoài đó "không ước lượng được" như trên (thêm 2026-12-13: một fold trong còn lại không đủ để chọn
+  α ổn định). Hai mô hình của cùng một phép
   so dùng cùng hàng, cùng mốc và cùng fold.
 - **XGBoost (độ nhạy, đề xuất 2026-12-08):** cùng đầu vào như từng mô hình, cùng trọng số; tham số
   cố định của B3 (`configs/models/b3_pulsedb_v0.json`: 300 cây, độ sâu 4, tốc độ học 0,05, seed 42,
@@ -745,18 +788,18 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | Cửa sổ Aurora-BP không chồng lần cuff trước và không chứa lúc đổi tư thế | ECG, PPG, gia tốc của nhóm phát triển | Mục 5 |
 | Độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển và các kịch bản hiệu ứng tổng hợp (giao–hợp, Holm, p lớn hơn của hai cách), kể cả hàng mất vì ECG hay PAT; chỉ báo, không đổi quy tắc chính | Nhóm phát triển, dữ liệu tổng hợp | Kế hoạch bài 1 mục 7.4 |
 | Ban truy cập CAS-BP trả lời về việc báo hai bộ cạnh nhau (đề cương mục 4.6) | Thư trả lời; không được thì bỏ tuyên bố lặp lại | Mục 8 |
-| CAS-BP: số lượt mỗi ngày, độ dài bản ghi, tần số lấy mẫu, lần cuff dùng chung, giờ địa phương | Cấu trúc file khi được cấp quyền | Mục 3.3 |
+| CAS-BP: số lượt mỗi ngày, độ dài bản ghi, tần số lấy mẫu, lần cuff dùng chung, giờ địa phương. Tài liệu công khai đọc 2026-12-13 ([ghi chép CAS-BP](../literature/cas_bp_access_request.md) mục 7): ba lượt mỗi ngày, khoảng 2 phút, ECG và PPG 1 000 Hz, không có giờ tuyệt đối; chưa rõ cặp cuff trước/sau gắn với từng lượt hay với cả người | Cấu trúc file khi được cấp quyền | Mục 3.3 |
 | Hướng tín hiệu PPG từng bộ, từng kênh | Dạng sóng nhóm phát triển | Mục 5 |
-| Foot v1 đã duyệt (hạn 25/12) | Tài liệu foot v1 | Mục 5 |
+| Foot v1 cho bài 1 (sửa 2026-12-13): định nghĩa mục 3, thứ tự trạng thái, mức B đã chốt; còn ghi trước Cổng B danh sách tham số chỉnh được, mặc định, lưới, thứ tự ưu tiên, tiêu chí chấp nhận, cách lấy mẫu nhịp và đánh dấu (mục 5, "Quy trình chỉnh") | Tài liệu foot v1, SAP mục 5 | Mục 5 |
 | Bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min | Độ chính xác mốc trên nhóm phát triển | Mục 5 |
 | Cửa sổ Aurora-BP (thời điểm bắt đầu cuff) và cắt đầu cuối của CAS-BP | Cấu trúc file, tín hiệu nhóm phát triển | Mục 5 |
-| Gộp MAE theo lượt → ngày → người; giá trị p (code hiện chưa có). Không cần bootstrap phân tầng (chốt 2026-12-08) | Code và test đáp án biết trước (ví dụ 3–1 ở mục 4.1), trước Cổng C | Mục 4.1, 7 |
+| ~~Gộp MAE theo lượt → ngày → người; giá trị p (code hiện chưa có)~~ **Cài 2026-12-13:** `software/evaluation/paper1_inference.py` (MAE_s ba bước, trọng số hàng train, p một phía = max(p_t; p_bt) với mẫu suy biến p = 1, giao–hợp, Holm), test đáp án biết trước gồm ví dụ 3–1 (`tests/test_paper1_inference.py`); bootstrap-t dùng chung `mean_intervals.studentized_draws` với CI. Không cần bootstrap phân tầng (chốt 2026-12-08) | Code và test đáp án biết trước, trước Cổng C | Mục 4.1, 7 |
 | Mốc R, hướng ECG theo bản ghi: W, đoạn nền, m_pol, r_pol; tiêu chí chấp nhận khóa trước khi đánh dấu (10 nhịp mỗi bản ghi, cùng sóng ≤ 15 ms, ≥ 8/10 nhịp, ≥ 95 % bản ghi, sai số tuyệt đối trung vị ≤ 4 ms), rồi so với R đánh dấu trên một mẫu nhịp (thêm 2026-12-10) | Dạng sóng nhóm phát triển | Mục 5 |
 | Chẩn đoán bất thường của cột `t` và của PAT trong bản ghi Aurora-BP; k nhịp mỗi khối, ngưỡng bước nhảy s, tỷ lệ bản ghi dưới 2k nhịp (thêm 2026-12-10) | Dạng sóng nhóm phát triển | Mục 5 |
 | m_MAD; định nghĩa bốn đặc trưng thêm của endpoint 14 (thêm 2026-12-10) | Dạng sóng nhóm phát triển | Mục 4.3, 5 |
 | Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10) | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
 | Thiết kế kiểm sai lầm loại I: bộ sinh, lưới c và k, bước lưới, hai cỡ mẫu ở Cổng C, ba bộ seed; định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
-| N_train của tập học ngoài và trong (thêm 2026-12-10) | Đề xuất 20; không dùng dữ liệu chấm | Mục 6 |
+| ~~N_train của tập học ngoài và trong (thêm 2026-12-10)~~ **Chốt 2026-12-13: 20 người** cho cả fold ngoài và fold trong, kèm điều kiện đủ năm fold trong để chọn α | Như đề xuất; không dùng dữ liệu chấm. Với 60 người đạt, fold ngoài học trên khoảng 48 người, fold trong khoảng 38–39 | Mục 6 |
 | Định dạng bản kê khóa và file khóa môi trường; bộ đọc chặn theo mã người, kể cả giai đoạn từ Cổng B tới Cổng C (thêm 2026-12-10) | Code và test trước Cổng C | Mục 2 |
 | Ban truy cập CAS-BP xác nhận năm điểm vượt chữ đề cương (thêm 2026-12-10) | Thư trả lời; điểm không được xác nhận làm theo mục 1 | Mục 1 |
 

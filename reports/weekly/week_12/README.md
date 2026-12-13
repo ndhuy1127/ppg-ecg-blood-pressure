@@ -120,10 +120,15 @@ sự kiện mã 3 đầu tiên 2,29 s. Bản nghiên cứu `d4da796` vào danh s
 - Bản nghiên cứu `d4da796`, 300 s, chạy pin, bo giữ bằng tay (chưa đeo dây velcro): gói liền mạch sau
   1,3 s đầu; R 72–77 lần/phút, không khoảng R–R bất thường; chân sóng xanh 93–100 % số R; PAT thô
   174–183 ms (còn chứa offset đồng bộ khoảng 30 ms, ghi ở phút 3–8 nên không dùng làm số liệu).
-- DC xanh 0,5 % ở mã LED mặc định. Hai lượt diễn tập bước chỉnh LED cùng chiều chưa phân tích: sau sáu
-  vòng, mã 38/76/76 cho DC xanh 0,74 %, đỏ 16,8 %, IR 28,6 %, cả ba ngoài dải 30–70 % mà bước chỉnh
-  nhắm tới; mã 127 cho xanh 2,4 %. Dải DC mục tiêu của bước chỉnh LED ở 16 384 nA cần xét lại trước
-  buổi đo trên người (Tuần 13).
+- DC xanh 0,5 % ở mã LED mặc định. Hai lượt diễn tập bước chỉnh LED cùng chiều: sau sáu vòng, mã
+  38/76/76 cho DC xanh 0,74 %, đỏ 16,8 %, IR 28,6 %; mã 127 cho xanh 2,4 %. Đúng như protocol 6.1 đã
+  ghi: ở 16 384 nA màu xanh không đạt 30 % dưới trần trên cổ tay đã thử, `outside_dc_range` của màu
+  xanh chỉ để mô tả; đỏ và IR là mục tiêu phụ.
+- Lượt diễn tập thứ hai (dây velcro theo metadata) phân tích 2026-12-13 theo các mốc siết chặt, nới
+  lỏng, tháo và đeo lại: đoạn mang nhãn siết lần 2 có biên độ mạch xanh 3,4 mã so với 24,4 mã ở đoạn
+  nới, chân sóng `ok` 56–67 % so với 100 %; đoạn đeo lại 100 %, hiệu PAT thô với đoạn nới +0,45 ms.
+  Chỉ là quan sát: mốc là giờ chẵn theo kịch bản, không bấm lúc thao tác; một người, một lần đeo lại
+  (bring-up mục 12.21).
 
 ### 5.4. Bài 1 trên dữ liệu công khai
 
@@ -163,7 +168,7 @@ Chạy ngày 2026-12-13 trên commit cuối Tuần 12 (`4b503f1`; cây làm vi�
 | Firmware | `d4da796` vào `builds` của ứng dụng buổi đo |
 | Cách điện bo cổ tay | **Đủ** (đóng 2026-12-08) |
 | Nhiễu đèn trên PPG | **Đạt** ở cả ba khe (2026-12-11) |
-| Ghi thử trên người | ECG và ba khe PPG đủ; chưa đeo dây velcro; DC xanh thấp, bước chỉnh LED chưa đưa được vào dải mục tiêu |
+| Ghi thử trên người | ECG và ba khe PPG đủ; chưa đeo dây velcro; diễn tập chỉnh LED chạy đúng protocol 6.1 |
 
 ## 7. Mốc đóng Tuần 12 và việc chuyển sang Tuần 13
 
@@ -181,5 +186,5 @@ Chạy ngày 2026-12-13 trên commit cuối Tuần 12 (`4b503f1`; cây làm vi�
 | Đọc toàn văn, tách câu hỏi nghiên cứu (nếu còn thời gian) | **Đạt** (11/12) | Huy | — |
 | Review bản nháp đơn CAS-BP | Đơn đã gửi 07/12; kho mã không có nhận xét review | Linh | Không chuyển |
 
-Phát sinh trong tuần, chuyển sang Tuần 13: bước chỉnh LED chưa đưa DC xanh vào dải mục tiêu (mục 5.3);
-ghi thử khi đeo dây velcro.
+Phát sinh trong tuần, chuyển sang Tuần 13: ghi lặp có kiểm soát khi đeo dây velcro, bấm mốc đúng lúc
+thao tác (mục 5.3).

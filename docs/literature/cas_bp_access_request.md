@@ -186,3 +186,43 @@ xét duyệt (mục 4.8), biến thời gian của baseline static và các đ�
 - Mỗi người có tên kiểm máy mình bật được mã hóa ổ đĩa trước khi nhận dữ liệu.
 - Tên hội đồng đạo đức của nghiên cứu gốc (mục 4.8).
 - Chữ ký của Huy, Linh, Đức Anh ở nửa dưới trang 1 và của thầy ở trang 2.
+
+## 7. Định dạng Dataset-1 theo tài liệu công khai (đọc 2026-12-13)
+
+Nguồn: README của kho `github.com/zdzdliu/CAS-BP` và `docs/README.md` trong kho đó. Kho chỉ có một
+mẫu nhỏ để minh họa cấu trúc; chưa mở notebook mẫu. Đây là mô tả cần có để viết sẵn bộ đọc (kế
+hoạch bài 1, Tuần 14–16); mọi điểm phải kiểm lại trên dữ liệu thật khi được cấp.
+
+| Mục | Theo tài liệu |
+| --- | --- |
+| Cấu trúc thư mục | Một thư mục mỗi người (`BA2001`); trong đó một thư mục mỗi lượt `ID_ngày_lượt` (`BA2001_1_1` là ngày D lượt 1, `BA2001_4_2` là D+21 lượt 2); ngày 1–4 là D, D+7, D+14, D+21; ba lượt mỗi ngày, tối đa 12 lượt mỗi người; có người thiếu lượt (bỏ cuộc hay tín hiệu kém) |
+| File mỗi lượt | `ppg_ecg.csv`, `ppw.csv`, `desc.csv` (CSV) |
+| `ppg_ecg.csv` | Cột `DIFFERENTIAL_TIME`, `ECG`, `PPGCIR`, `PPGCR`, `PPGCY`, `PPGCB`; 1 000 Hz; PPG bốn màu (hồng ngoại, đỏ, vàng, xanh lam) ở ngón trỏ phải, bước sóng nm không ghi; ECG hai điện cực ở cổ tay trái, điện cực thứ ba bấm bằng ngón cái phải |
+| `ppw.csv` | Cột `DIFFERENTIAL_TIME`, `PPW`; 200 Hz; sóng áp lực mạch ở động mạch quay, đơn vị tùy ý (SAP bài 1 không dùng) |
+| Thời gian | Chỉ `DIFFERENTIAL_TIME`, thời gian tương đối, không ghi đơn vị; không có giờ tuyệt đối hay ngày |
+| Độ dài lượt | Khoảng 2 phút ghi đồng thời |
+| `desc.csv` | Tuổi, chiều cao, cân nặng, giới, tiền sử tăng huyết áp (1/0), `SBPpre`, `DBPpre`, `SBPpost`, `DBPpost` |
+| Cuff | Bắp tay trái, ống nghe đôi với huyết áp kế thủy ngân, hai người đọc độc lập; lệch ≤ 5 mmHg thì lấy trung bình, không thì đo lại |
+| Thiết bị | Đồng hồ nguyên mẫu của Huawei |
+| Số người | README ghi Dataset-1 có 1 272 người; `docs/README.md` ghi 3 077 người tham gia nghiên cứu theo dõi khoảng một tháng (có lẽ là cả hai phần; tài liệu không giải thích) |
+
+**Lệch với giả định của SAP bài 1 mục 3.3, phải kiểm khi có dữ liệu (trước Cổng B hay trong phụ lục
+đăng OSF khi nhãn còn che):**
+
+1. *Cuff gắn với lượt nào.* `desc.csv` nằm trong thư mục mỗi lượt theo cây thư mục, nhưng phần mô tả
+   lại gọi nó là file của người tham gia; giao thức mô tả cuff trước và sau mỗi lần ghi. Nhánh định
+   trước ở SAP bài 1 mục 3.3 (chốt 2026-12-13): cặp riêng từng lượt thì giữ thiết kế; một cặp cho cả
+   người, mỗi ngày, hay chưa xác định được thì CAS-BP ra khỏi bài 1. Xác định bằng thư xác nhận của
+   Ban truy cập (cần hỏi khi có trả lời đơn) và bằng cấu trúc file (đường dẫn, tên cột, số dòng, mã
+   lần đo nếu có). Không so giá trị hay hash của `desc.csv` giữa các lượt: hash trùng cũng tiết lộ
+   quan hệ giữa các nhãn (sửa 2026-12-13).
+2. *Lần cuff dùng chung giữa hai lượt.* Tài liệu không nói cuff sau lượt 1 có phải cuff trước lượt 2.
+   Không có giờ tuyệt đối thì chỉ nhận ra được qua tài liệu hay thư hỏi Ban truy cập; không nhận ra
+   được thì ghi là giới hạn.
+3. *Giờ trong ngày.* Không có giờ tuyệt đối, nên sin và cos của giờ trong ngày (SAP mục 3.3) không
+   thêm được; biến thời gian chỉ là số ngày danh định.
+4. *Đơn vị và tần số thật của `DIFFERENTIAL_TIME`.* Kiểm bước thời gian trên dữ liệu (1 ms ở 1 000 Hz)
+   trước khi tính PAT; ECG và PPG chung một file nên cùng một trục thời gian.
+5. *Điện cực ECG bấm bằng ngón cái.* ECG chỉ có khi người tham gia giữ ngón cái; đoạn mất tiếp xúc làm
+   mất R. Báo tỷ lệ thời gian ECG đọc được, không chỉ tỷ lệ trên các R đã dò thấy, và tỷ lệ người còn
+   cặp mốc–ngày sau theo từng ngày (SAP bài 1 mục 3.3).
