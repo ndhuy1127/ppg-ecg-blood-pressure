@@ -131,7 +131,8 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   ngoại lệ.
 - Quy tắc lần cuff hợp lệ (mục 3.1) chỉ chạy trong lần mở nhãn, sau lần chạy thử của Cổng C. Số
   người đếm trước đó là cận trên của bước lọc này. Lần mở nhãn có hai pha (sửa 2026-12-10). Pha
-  đếm áp quy tắc này và chỉ xuất số người và số hàng chấm theo người, không xuất nhãn, đặc trưng
+  đếm áp quy tắc này và chỉ xuất số người và số hàng chấm theo người (chia theo ngày; với CAS-BP
+  kèm cấu trúc cuff dùng chung giữa các hàng còn chấm được, sửa 2026-12-17), không xuất nhãn, đặc trưng
   hay kết quả nào, để chạy kiểm sai lầm loại I ở n thật (mục 7). Pha phân tích chỉ chạy sau khi
   mức quyết định đã ghi vào file và SHA-256 của file đã đăng OSF.
 - Chế độ mở nhãn chỉ chạy khi có **bản kê khóa**, một file riêng (sửa 2026-12-10: config không
@@ -146,6 +147,37 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
 - Lần chạy thử dùng nhãn tổng hợp sinh từ seed, không hoán vị nhãn thật (hoán vị cần đọc nhãn
   thật).
 - Mỗi lần mở nhãn ghi nhật ký: commit, thời điểm, SHA-256 của đầu vào và config.
+- **Hai file của lần mở nhãn (chốt 2026-12-17).** Cả hai là JSON UTF-8, xuống dòng LF, khóa sắp
+  xếp, một file mỗi bộ dữ liệu. SHA-256 tính trên đúng các byte của file đã ghi; không cần sinh lại
+  file để khớp hash.
+  - *File đếm* (pha đếm), lược đồ `paper1-unmask-counts-v1`: bộ dữ liệu, SHA-256 của bản kê Cổng C,
+    commit đang chạy; theo từng giao thức (Aurora-BP hai giao thức, CAS-BP một khối), **mọi** mã
+    người ngoài nhóm phát triển, kể cả người không còn hàng nào, mỗi người gồm mã, fold ngoài và số
+    hàng chấm dùng được ở từng ngày sau (Aurora-BP: lần quay lại; CAS-BP: đúng ba vị trí D+7,
+    D+14, D+21 theo thứ tự, kể cả số 0). Hàng chấm dùng được là hàng của người đạt chuẩn (mục 3.1)
+    qua mọi quy tắc của tập chấm; người không đạt chuẩn có mọi số đếm bằng 0. CAS-BP thêm, theo
+    từng người, cặp hàng nào chia một lần cuff, chỉ giữa các hàng còn chấm được trong cùng ngày, đánh
+    chỉ số nội bộ (vị trí ngày, thứ tự hàng còn chấm được trong ngày từ 1), không dùng số lượt gốc.
+    Không có cờ riêng cho mốc,
+    không có giá trị huyết áp, đặc trưng, PAT, thời gian hay bảng lý do mất (bảng lý do mất chỉ
+    xuất ở pha phân tích). Chỉ cho tập chấm chính của RQ-A. File có mã người nên là dữ liệu mức bản
+    ghi: lưu cùng dữ liệu, ngoài Git và ngoài OSF; OSF nhận SHA-256.
+  - *File mức quyết định*, lược đồ `paper1-decision-level-v1`: bộ dữ liệu; SHA-256 của file đếm và
+    của bản kê Cổng C; commit; ba bộ seed; với từng ρ, từng đầu ra và từng kịch bản (1: θ; 2: θ⁰):
+    điểm biên (c hay k), θ̂ hay θ̂⁰ và sai số chuẩn Monte Carlo, trạng thái kẹp biên và toàn bộ
+    bảng lưới đã chạy; số lượt đã chạy và số lượt bác bỏ x của từng thành phần ở a = α / 2 và
+    a = α, cận trên Clopper–Pearson một phía; tiêu chí (a) theo đầu ra và tổng hai cận của tiêu chí
+    (b); khi tìm α′, ước lượng điểm theo lưới α′ và kết quả xác nhận (mục 7). Kết quả: `status` là
+    `nominal`, `alpha_prime` hay `descriptive_only`, mức một phía (0,025, α′ hay rỗng) và hai mức
+    Holm. Aurora-BP chỉ tính cho giao thức dao động kế (mục 3.2). File không có dữ liệu mức bản ghi
+    nên đăng nguyên file lên OSF trước pha phân tích. File nằm cùng dữ liệu, ngoài cây code đã
+    khóa: commit nó sẽ đổi HEAD và làm trượt phép kiểm commit ở trên.
+  - Trước khi chạy pha phân tích, một người đối chiếu SHA-256 sẽ nhập với bản đã đăng OSF và ghi
+    kết quả đối chiếu vào nhật ký. Pha phân tích tính lại SHA-256 của file mức quyết định và so với
+    giá trị nhập lúc chạy (ghi giá trị đó vào nhật ký); kiểm bộ dữ liệu, SHA-256 của file đếm
+    và của bản kê Cổng C ghi trong file khớp các file đang dùng, và mức khớp `status`. Lệch bất kỳ
+    điểm nào thì dừng toàn bộ, không chạy cả phần mô tả. File hợp lệ có `status` =
+    `descriptive_only` thì chỉ báo mô tả, không chạy phép kiểm.
 
 ## 3. Dữ liệu và tập phân tích
 
@@ -208,6 +240,11 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   `measurement` trong một lần khám. Hàng có dấu hiệu đó không dùng làm mốc hay hàng chấm; báo số hàng
   và số người. Nếu không có dấu hiệu nào nhận ra được, đó là giới hạn của cả bộ: không loại hàng nào
   vì lý do này, ghi giới hạn trong bài, và ghi quyết định khả thi đó vào SAP trước Cổng B.
+  *Cách kiểm (chốt 2026-12-17):* đếm các nhóm hàng trùng (`pid`, `phase`, `measurement`) trên mọi
+  hàng của `measurements_<giao thức>.tsv`, **trước** mọi bước lọc theo file sóng hay `date_time`, để
+  không mất dấu lần đo lỗi; chỉ đọc cột cho phép (mục 2). Có nhóm trùng thì mọi hàng trong nhóm không
+  dùng làm mốc hay hàng chấm. Không có nhóm trùng chỉ nói dấu hiệu này không phát hiện được lần đo
+  lại nào, không chứng minh bộ không có lần đo lại; điều đó ghi là giới hạn trong bài.
 - **Nhãn (chốt 2026-12-10):** cột `sbp`, `dbp` như bộ dữ liệu công bố. Không tính lại
   từ cột của hai quan sát viên, vì kiểm quan hệ giữa các cột đó cần xem giá trị huyết áp.
 - **Tham chiếu (chốt 2026-12-02; chốt không gộp 2026-12-08):** bản 2026-12-02 gộp hai giao thức
@@ -517,10 +554,11 @@ phát, không phải giá trị khóa.
 
 - **Hướng tín hiệu PPG:** quyết theo dạng sóng trên nhóm phát triển, riêng từng bộ và từng kênh
   (số đếm MAX30101 của thiết bị nhóm giảm theo mạch, [định nghĩa chân sóng](device_ppg_foot_definition_v1.md)
-  mục 2). Điền trước Cổng B.
+  mục 2). Quy tắc khóa ở Cổng B theo P11 (sửa 2026-12-17); áp trên phần chỉnh sau Cổng B, theo quy
+  trình chỉnh ở đầu mục này.
 - **Mốc R (sửa 2026-12-10):** ứng viên QRS lấy từ đường bao năng lượng của đạo hàm ECG (không phụ
   thuộc dấu); R là cực đại của ECG đã lọc và đã đổi hướng (dưới đây) trong ±W ms quanh mỗi ứng viên.
-  Bộ lọc, W và tiêu chí nhận ứng viên điền trước Cổng B. `fiducials.r_peaks` hiện có tìm đỉnh dương
+  Bộ lọc và tiêu chí nhận ứng viên cố định theo P1 và P3; W chọn theo lưới của P3 (sửa 2026-12-17). `fiducials.r_peaks` hiện có tìm đỉnh dương
   trực tiếp, nên chỉ đúng khi hướng đã đúng.
 - **Hướng ECG theo bản ghi (chốt 2026-12-10):** Aurora-BP đặt điện cực không theo đạo
   trình chuẩn (hai điện cực trên cùng tay, một trên ngực), nên dấu của QRS có thể khác giữa người.
@@ -533,9 +571,10 @@ phát, không phải giá trị khóa.
   mốc của chính endpoint đó. Mốc tính từ nhiều bản ghi (endpoint 5 của CAS-BP: ba lượt của ngày D)
   chỉ dùng khi mọi bản ghi của nó cùng hướng, và hướng của mốc là hướng chung đó; mốc có bản ghi
   khác hướng hay không rõ hướng thì không có ΔPAT ở endpoint đó, không bỏ bớt lượt để giữ mốc (thêm
-  2026-12-10). Báo số cặp và số người bị ảnh hưởng (sửa 2026-12-10). Đoạn nền, m_pol và r_pol chốt
-  trên nhóm phát triển trước Cổng B; khi chốt, so mốc tự động với R do người đánh dấu trên một mẫu
-  nhịp của nhóm phát triển (không xem huyết áp hay PAT), báo sai số thời gian và tỷ lệ người mà mốc
+  2026-12-10). Báo số cặp và số người bị ảnh hưởng (sửa 2026-12-10). Đoạn nền, m_pol và r_pol cố
+  định theo P4 ở Cổng B (sửa 2026-12-17); sau Cổng B, theo quy trình chỉnh, so mốc tự động với R do
+  người đánh dấu trên một mẫu nhịp của phần chỉnh rồi kiểm một lần trên phần giữ lại (không xem huyết
+  áp hay PAT), báo sai số thời gian và tỷ lệ người mà mốc
   rơi vào cùng một sóng ở hai lần khám. Cùng dấu cực trị chưa chứng minh cả hai mốc là R, nên tiêu
   chí chấp nhận khóa trước khi đánh dấu (chốt 2026-12-10). Ở mỗi bản
   ghi của mẫu, người đánh dấu đánh R ở 10 nhịp liên tiếp từ một thời điểm chọn theo seed. Một nhịp
@@ -555,7 +594,8 @@ phát, không phải giá trị khóa.
   nhịp; PAT tăng hay giảm đều tính, sửa 2026-12-10), nên một nhịp lệch rồi trở về không thành bước.
   Bản ghi có ít hơn 2k nhịp hợp lệ thì không xét được bước nhảy và không tính PAT, như bản ghi có
   bước nhảy; báo số bản ghi theo từng lý do (thêm 2026-12-10). Trôi là độ dốc Theil–Sen của PAT theo
-  thời gian, báo ms/phút. k và s chốt trên nhóm phát triển trước Cổng B; áp cho mọi bản ghi, cả mốc
+  thời gian, báo ms/phút. k = 10 và s = 20 ms cố định theo P8 ở Cổng B (sửa 2026-12-17); tỷ lệ bản
+  ghi dưới 2k nhịp đo trên phần chỉnh sau Cổng B. Áp cho mọi bản ghi, cả mốc
   và hàng chấm, vì chỉ dùng PAT, không dùng huyết áp. Đạt hai phép này không chứng minh trễ giữa hai
   kênh không đổi giữa hai lần khám, nên đó luôn là giả định nêu trong bài (không có mốc đồng bộ độc
   lập). Khi θ không đạt, kết luận chỉ nói về ΔPAT đo bằng thiết bị và quy trình này, không viết
@@ -564,11 +604,12 @@ phát, không phải giá trị khóa.
   với đường ngang qua cực tiểu ngay trước, tìm sau mỗi R theo foot v1 (hạn 25/12; foot v1 đã duyệt
   là điều kiện của Cổng B). PAT từng nhịp = chân sóng − R, giữ trạng thái từng R (`ok`,
   `out_of_range`, `no_rise`, `ambiguous`, `edge`, xét theo thứ tự của foot v1 mục 3). Khoảng PAT hợp
-  lệ: giá trị mặc định và lưới ghi trước Cổng B, chọn theo quy trình chỉnh ở đầu mục này. "Cực tiểu
+  lệ cố định [80; 400] ms (P6, sửa 2026-12-17). "Cực tiểu
   ngay trước" là mức B của foot v1: **giá trị tại điểm bắt đầu của sườn đã nối** (các đoạn cách nhau
   khoảng 10 ms, đúng 10 ms ở 500 S/s), không phải cực tiểu của cả đoạn (chốt 2026-12-13, khớp bản cài
-  `fiducials.feet_after_r`). Cổng B khóa định nghĩa foot v1 mục 3 và thứ tự trạng thái; ngưỡng (30 %,
-  15 %, nối 10 ms / 2 %, khoảng tìm) chỉnh theo quy trình ở đầu mục này. PPG của Aurora-BP lấy mẫu
+  `fiducials.feet_after_r`). Cổng B khóa định nghĩa foot v1 mục 3 và thứ tự trạng thái; chỉ hai
+  ngưỡng sườn lên và mơ hồ (30 %, 15 %) chỉnh theo lưới P5; nối 10 ms / 2 % và khoảng tìm 0,9 s cố
+  định (sửa 2026-12-17). PPG của Aurora-BP lấy mẫu
   gốc 250 S/s rồi lấy mẫu lại 500 S/s: bước 2 ms trên file không có nghĩa là chân sóng chính xác 2 ms.
 - **Đặc trưng PPG không phụ thuộc ECG (chốt 2026-12-10):** nhịp PPG và chân sóng của
   nhịp được tìm chỉ trên PPG, như `features-sqi-v2`; trạng thái nhịp PPG (dùng được hay không) cũng
@@ -587,7 +628,7 @@ phát, không phải giá trị khóa.
   `min_pairs` cho cả hai việc; bài 1 ghi m_MAD riêng). Mỗi đặc trưng PPG là trung vị trên các nhịp có
   giá trị của chính đặc trưng đó (ví dụ độ rộng 50 % cần nhịp có đủ hai giao điểm), với N_min riêng
   đếm trên các nhịp đó, ở cả mốc và hàng chấm; nhịp tim PPG đếm số khoảng giữa hai chân sóng liên
-  tiếp. Đề xuất 2026-12-08: N_min = 10; điền trước Cổng B cùng m_MAD. Code hiện có của thiết bị
+  tiếp. N_min = 10 và m_MAD = 5 cố định (P7, P9; chốt 2026-12-13). Code hiện có của thiết bị
   không đếm như vậy (`features-sqi-v2` lấy trung vị độ rộng 50 % trên mọi nhịp có giá trị khi đủ
   `min_beats` chân sóng), nên code bài 1 đếm riêng từng đại lượng. Không lọc thêm theo SQI.
 - **Đầu vào của mô hình (chốt 2026-12-10),** mọi hiệu tính so với cửa sổ của mốc:
@@ -705,8 +746,9 @@ phát, không phải giá trị khóa.
   - cỡ mẫu (sửa 2026-12-10): ở Cổng C chạy ở n_C (số người của tập chấm đếm ở lần chạy thử, trước
     quy tắc cuff hợp lệ, mục 2, nên là cận trên của n thật) và ở ⌈0,6 n_C⌉, để biết sớm mức có giữ
     không. Lần quyết định chạy ở n thật, với mọi n: pha đếm của lần mở nhãn (mục 2) chỉ xuất số
-    người và số hàng chấm theo người; code đã khóa chạy lại đặt biên và phép kiểm ở đúng cấu trúc đó
-    (cách chia fold và quy tắc N_train, mục 6) với các bộ seed đã khóa, không dùng nhãn thật. Mức
+    người và số hàng chấm theo người (file đếm, mục 2); code đã khóa chạy lại đặt biên và phép kiểm ở
+    đúng cấu trúc đó (cách chia fold và quy tắc N_train, mục 6) với các bộ seed đã khóa, không dùng
+    nhãn thật. Mức
     quyết định (α, hay α′ theo quy tắc dưới đây) ghi vào một file; SHA-256 của file đăng OSF trước
     pha phân tích, và pha phân tích chỉ đọc mức từ file đó;
   - đại lượng kiểm (sửa 2026-12-10): cỡ của từng phép kiểm thành phần tại biên của nó, đọc riêng SBP
@@ -753,16 +795,34 @@ phát, không phải giá trị khóa.
     lệch;
   - ba bộ seed (tìm biên, kiểm, xác nhận), lưới c, k và α′, bước lưới và tiêu chí khóa ở Cổng B; kết
     quả ở n_C và ⌈0,6 n_C⌉ đăng OSF ở Cổng C, kết quả ở n thật và mức quyết định đăng trước pha phân
-    tích (sửa 2026-12-10).
+    tích (sửa 2026-12-10). Ở n thật **luôn** chạy cả bộ seed kiểm và bộ seed xác nhận, kể cả khi mức
+    danh nghĩa đạt, và lưu số lượt bác bỏ x của từng thành phần ở mọi a ∈ {2,5 %; 1,25 %} và a ∈ {α′;
+    α′ / 2} với mọi α′ của lưới, cho cả hai bộ seed (sửa 2026-12-17). Nhờ vậy họ lặp lại (mục 8) tính
+    được trên giá trị đã lưu mà không chạy thêm.
   - **Giá trị đăng ký (chốt 2026-12-13; giả định, không có dữ liệu người):**
     - seed: tìm biên 20261214, kiểm 20261215, xác nhận 20261216. Mỗi lượt r dùng một luồng con
       `SeedSequence(seed).spawn` theo (bộ, ρ, n, r) và **dùng lại ở mọi điểm lưới** (cùng số ngẫu
       nhiên giữa các điểm); SBP và DBP sinh chung trong một luồng, nên ρ giữ đúng;
-    - người mô phỏng: mỗi người là một bản sao của một người phát triển rút có hoàn lại (phần chỉnh
-      và phần giữ lại gộp lại), mang theo số lần khám, số hàng mỗi ngày và đặc trưng của người đó tính
-      bằng cấu hình đã chọn, với **mã mới, BP₀ mới, hiệu ứng người/ngày mới và nhiễu mới**. Kết quả là
-      mức có điều kiện trên các kiểu đặc trưng của nhóm phát triển; báo số người nguồn khác nhau và
-      chạy lại điểm biên khi bỏ người nguồn có nhiều hàng nhất;
+    - người mô phỏng (sửa 2026-12-17): *tập nguồn* của một bộ (Aurora-BP: từng giao thức) là những
+      người phát triển, phần chỉnh và phần giữ lại gộp lại, có mốc với tín hiệu dùng được và ít nhất
+      một hàng cùng loại với tập chấm có tín hiệu dùng được. Tập nguồn xét **chỉ theo tín hiệu**, với
+      cấu hình đã chọn; cuff của người phát triển không đọc. Tập nguồn rỗng thì không chạy được kiểm
+      sai lầm loại I, RQ-A của bộ đó chỉ báo mô tả. Mỗi người mô phỏng nhận một người nguồn rút đều có
+      hoàn lại, với **mã mới, BP₀ mới, hiệu ứng người/ngày mới và nhiễu mới**; đặc trưng của mốc lấy
+      từ mốc của người nguồn. Kết quả là mức có điều kiện trên các kiểu đặc trưng của tập nguồn; báo
+      số người nguồn khác nhau và chạy lại điểm biên khi bỏ người nguồn có nhiều hàng nhất. Cấu trúc
+      hàng:
+      - ở Cổng C (chưa có cấu trúc theo người): n_C người mô phỏng, mỗi người mang đúng các hàng có
+        tín hiệu dùng được của người nguồn (số lần khám, số hàng mỗi ngày, đặc trưng, biến thời
+        gian);
+      - ở n thật: cấu trúc lấy từ file đếm (mục 2). Mỗi mã trong file là một người mô phỏng với đúng
+        fold ngoài và số hàng từng ngày của mã đó (CAS-BP kèm cấu trúc cuff dùng chung); người có mọi
+        số đếm bằng 0 vẫn giữ để chia fold trong và không nhận người nguồn. Mỗi hàng cần có lấy đặc
+        trưng từ một hàng có tín hiệu dùng được của người nguồn, rút đều có hoàn lại (CAS-BP: trong
+        các hàng cùng vị trí ngày; không có thì trong mọi hàng của người nguồn). Biến thời gian là
+        của hàng đích: CAS-BP lấy số ngày danh định của vị trí (7, 14, 21); Aurora-BP chỉ có một vị
+        trí (lần quay lại) nên lấy số ngày thực của hàng nguồn. Giả định nêu trong bài: đặc trưng
+        không phụ thuộc số hàng của người;
     - z hóa đặc trưng cho bộ sinh: trung bình và SD trên toàn bộ hàng của nhóm phát triển; Ridge vẫn
       z hóa lại trong từng fold (mục 6);
     - nhãn: BP₀ thật SBP ~ N(125; 15²), DBP ~ N(78; 10²). ΔBP thật = k × (biến thời gian + tổng bốn
@@ -797,6 +857,33 @@ phát, không phải giá trị khóa.
       p; chạy thử thời gian trên một điểm trước Cổng C, ghi vào nhật ký chạy;
     - đọc kết quả: các mức sai số và hệ số ở đây chỉ đổi độ mạnh của phép kiểm và vị trí biên, không
       phải điều kiện của mức; mức được kiểm tại biên tìm được.
+- **Khả năng phát hiện theo tỷ lệ giữ cặp (chốt 2026-12-17; thiết kế khóa ở Cổng B, kết quả đăng OSF
+  ở Cổng C cùng kiểm sai lầm loại I; chỉ báo, không đổi quy tắc nào, không là điều kiện đi tiếp):**
+  - bộ và tập: Aurora-BP, giao thức dao động kế, tập chấm chính. Tỷ lệ giữ f là tỷ lệ người có cặp
+    mốc–hàng chấm dùng được (cuff hợp lệ và tín hiệu dùng được) trên mẫu số. Mẫu số chính: 501 người
+    có cặp theo cấu trúc file, ngoài nhóm phát triển ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
+    mục 7.4). Kịch bản phụ: 224 người qua `optical_quality` ≥ 0,65. Cả hai mẫu số trừ thêm người mất
+    theo quy tắc lần cuff đo lại (mục 3.2). Lưới f ∈ {0,5; 0,6; 0,7; 0,8; 0,9}, n = ⌊f × mẫu số⌋;
+  - bộ sinh, code, cách chia fold và quy tắc N_train như kiểm sai lầm loại I ở trên (người mô phỏng
+    theo cách của Cổng C); ρ ∈ {0; 0,6};
+  - kịch bản hiệu ứng: c và k dùng cùng một giá trị cho cả SBP và DBP trong một ô, nên xác suất qua
+    Holm của đầu ra này tính với đầu ra kia ở cùng hệ số. Kịch bản 1: k = 1, c trên lưới thô của mục
+    7; kịch bản 2: c giữ ở giá trị biên của kịch bản 1 tìm ở n_C trong kiểm sai lầm loại I (riêng
+    từng đầu ra; hai đầu ra khác giá trị thì dùng giá trị lớn hơn cho cả hai), k trên lưới thô. Ở mỗi
+    ô báo θ̂, θ̂⁰ của từng đầu ra và sai số chuẩn Monte Carlo;
+  - đọc lực: riêng từng đầu ra, từng kịch bản và từng ρ, nội suy tuyến tính xác suất tuyên bố theo
+    θ̂ của đầu ra đó (kịch bản 1) hay theo θ̂⁰ (kịch bản 2), tại θ = −δ và θ = −2δ (δ ở mục 9; θ⁰
+    cùng các giá trị ở kịch bản 2). Đoạn nội suy là cặp điểm lưới liền kề đầu tiên, theo chiều tăng
+    của c (hay k), mà giá trị đích nằm giữa hai θ̂ (kể cả bằng một đầu); không có cặp nào như vậy thì
+    báo "ngoài lưới";
+  - đại lượng: xác suất tuyên bố đầu ra j sau toàn bộ quy trình (p = max(p_t; p_bt), giao–hợp, Holm)
+    ở mức danh nghĩa 2,5 %, và ở α′ nếu kiểm sai lầm loại I ở n_C đổi mức;
+  - 500 lượt mỗi ô (khoảng 95 % Monte Carlo khoảng ±4,4 điểm phần trăm ở lực 50 %), seed_power =
+    20261217, luồng con như mục này;
+  - báo thêm f_signal trên nhóm phát triển với cấu hình đã chọn: tỷ lệ người có cặp mốc–hàng chấm
+    có tín hiệu dùng được, mẫu số là người phát triển của giao thức có cặp theo cấu trúc file (phần
+    chỉnh và phần giữ lại gộp lại; khoảng bootstrap 95 % lấy cụm theo người). f_signal không gồm
+    phần mất do cuff, vì cuff còn che; phần đó chỉ biết sau khi mở nhãn.
 - **Độ nhạy:** CI percentile, BCa, bootstrap-t riêng, Student t riêng.
 - **Giới hạn (chốt 2026-12-02):** bootstrap trên dự đoán ngoài fold đã cố định coi d_s của các người
   là độc lập và không phản ánh biến thiên do các tập train chồng lấp; ghi trong bài.
@@ -829,7 +916,8 @@ phát, không phải giá trị khóa.
   Hai bộ có thể cùng đạt (b) mà SBP cao ở bộ này, DBP cao ở bộ kia: cận 2,8 % và 0,7 % ở một bộ,
   đổi chỗ ở bộ kia, cho tổng 5,6 % ở họ lặp lại. Không đạt thì α_lặp hạ theo lưới α′ (mục 7) tới
   giá trị lớn nhất đạt theo ước lượng điểm, rồi xác nhận trên bộ seed xác nhận của hai bộ; tính
-  trên các giá trị p đã lưu, không chạy thêm.
+  trên các giá trị p và số lượt bác bỏ đã lưu ở mọi mức của lưới (mục 7, bộ seed xác nhận luôn chạy
+  ở n thật; sửa 2026-12-17), không chạy thêm.
 - **Phạm vi kiểm soát sai lầm:** mỗi họ (từng bộ; lặp lại) kiểm soát sai lầm loại I của riêng nó ở
   mức một phía 2,5 %, xấp xỉ. Không có kiểm soát chung trên mọi phát biểu (từng bộ, lặp lại, static,
   tương đương, endpoint phụ).
@@ -911,7 +999,7 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | ~~Số người mỗi giao thức; gộp hay không~~ **Chốt 2026-12-08:** 673 nghe tim, 548 dao động kế; không gộp | Đếm `pid`; cấu trúc file | Mục 3.2 |
 | ~~Mã hóa nơi lưu bản Aurora-BP đã tải (đang lệch kế hoạch bài 1 mục 7.1)~~ **Xong 2026-12-10:** ổ chứa VeraCrypt, SHA-256 17/17 file khớp | Trước khi đọc dạng sóng | Kế hoạch bài 1 mục 7.1, 7.4 |
 | Cửa sổ Aurora-BP không chồng lần cuff trước và không chứa lúc đổi tư thế. **Sửa 2026-12-13:** chồng lần cuff không xác minh được (giả định nêu trong bài); đổi tư thế kiểm bằng gia tốc theo P10 trên phần chỉnh | ECG, PPG, gia tốc của nhóm phát triển | Mục 5 |
-| Độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển và các kịch bản hiệu ứng tổng hợp (giao–hợp, Holm, p lớn hơn của hai cách), kể cả hàng mất vì ECG hay PAT; chỉ báo, không đổi quy tắc chính | Nhóm phát triển, dữ liệu tổng hợp | Kế hoạch bài 1 mục 7.4 |
+| Độ nhạy của khả năng phát hiện theo tỷ lệ tín hiệu dùng được của nhóm phát triển và các kịch bản hiệu ứng tổng hợp (giao–hợp, Holm, p lớn hơn của hai cách), kể cả hàng mất vì ECG hay PAT; chỉ báo, không đổi quy tắc chính. **Sửa 2026-12-17:** thiết kế khóa ở Cổng B (mục 7, "Khả năng phát hiện theo tỷ lệ giữ cặp"), kết quả ở Cổng C: tỷ lệ dùng được của nhóm phát triển chỉ có sau quy trình chỉnh, và không quyết định đi tiếp nào phụ thuộc vào nó | Nhóm phát triển, dữ liệu tổng hợp | Kế hoạch bài 1 mục 7.4; mục 7 |
 | Ban truy cập CAS-BP trả lời về việc báo hai bộ cạnh nhau (đề cương mục 4.6) | Thư trả lời; không được thì bỏ tuyên bố lặp lại | Mục 8 |
 | CAS-BP: số lượt mỗi ngày, độ dài bản ghi, tần số lấy mẫu, lần cuff dùng chung, giờ địa phương. Tài liệu công khai đọc 2026-12-13 ([ghi chép CAS-BP](../literature/cas_bp_access_request.md) mục 7): ba lượt mỗi ngày, khoảng 2 phút, ECG và PPG 1 000 Hz, không có giờ tuyệt đối; chưa rõ cặp cuff trước/sau gắn với từng lượt hay với cả người | Cấu trúc file khi được cấp quyền | Mục 3.3 |
 | Hướng tín hiệu PPG từng bộ, từng kênh. **Quy tắc chốt 2026-12-13** (mục 5, P11); áp trên phần chỉnh | Dạng sóng nhóm phát triển | Mục 5 |
@@ -922,10 +1010,10 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | Mốc R, hướng ECG theo bản ghi: W, đoạn nền, m_pol, r_pol; tiêu chí chấp nhận khóa trước khi đánh dấu (10 nhịp mỗi bản ghi, cùng sóng ≤ 15 ms, ≥ 8/10 nhịp, ≥ 95 % bản ghi, sai số tuyệt đối trung vị ≤ 4 ms), rồi so với R đánh dấu trên một mẫu nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P3–P4): đoạn nền [−200; −120] ms, m_pol 10, r_pol 0,6 cố định; W bằng cửa sổ đường bao, 100 ms hay 60 ms theo quy trình chỉnh. | Dạng sóng nhóm phát triển | Mục 5 |
 | Chẩn đoán bất thường của cột `t` và của PAT trong bản ghi Aurora-BP; k nhịp mỗi khối, ngưỡng bước nhảy s, tỷ lệ bản ghi dưới 2k nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P8 và P12): k = 10, s = 20 ms, bước `t` 2 ms ± 0,02 ms; tỷ lệ bản ghi dưới 2k nhịp đo trên phần chỉnh. | Dạng sóng nhóm phát triển | Mục 5 |
 | m_MAD; định nghĩa bốn đặc trưng thêm của endpoint 14 (thêm 2026-12-10). m_MAD: **chốt 2026-12-13** m_MAD = 5 (mục 5, P7). Bốn đặc trưng của endpoint 14 đã định nghĩa ở mục 4.3 | Dạng sóng nhóm phát triển | Mục 4.3, 5 |
-| Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10) | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
-| Thiết kế kiểm sai lầm loại I: ~~bộ sinh, lưới c và k, bước lưới, ba bộ seed~~ **chốt 2026-12-13** (mục 7, "Giá trị đăng ký"); còn định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
+| Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10). **Cách kiểm chốt 2026-12-17** (mục 3.2): đếm nhóm trùng (`pid`, `phase`, `measurement`) trước mọi bước lọc; còn chạy đếm (cần ổ dữ liệu) | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
+| Thiết kế kiểm sai lầm loại I: ~~bộ sinh, lưới c và k, bước lưới, ba bộ seed~~ **chốt 2026-12-13** (mục 7, "Giá trị đăng ký"); ~~định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10)~~ **chốt 2026-12-17** (mục 2, "Hai file của lần mở nhãn"; cấu trúc người mô phỏng ở n thật, mục 7) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
 | ~~N_train của tập học ngoài và trong (thêm 2026-12-10)~~ **Chốt 2026-12-13: 20 người** cho cả fold ngoài và fold trong, kèm điều kiện đủ năm fold trong để chọn α | Như đề xuất; không dùng dữ liệu chấm. Với 60 người đạt, fold ngoài học trên khoảng 48 người, fold trong khoảng 38–39 | Mục 6 |
-| Định dạng bản kê khóa và file khóa môi trường; bộ đọc chặn theo mã người, kể cả giai đoạn từ Cổng B tới Cổng C (thêm 2026-12-10) | Code và test trước Cổng C | Mục 2 |
+| Định dạng bản kê khóa và file khóa môi trường; bộ đọc chặn theo mã người, kể cả giai đoạn từ Cổng B tới Cổng C (thêm 2026-12-10). **Tách 2026-12-17:** trước Cổng B cần mã bộ đọc chặn người được chấm có test (mục 5, quy trình chỉnh điều 1) và bản kê Cổng B; định dạng bản kê Cổng C và file khóa môi trường hoàn thiện trước Cổng C | Code và test | Mục 2, 5 |
 | Ban truy cập CAS-BP xác nhận năm điểm vượt chữ đề cương (thêm 2026-12-10) | Thư trả lời; điểm không được xác nhận làm theo mục 1 | Mục 1 |
 
 ## 14. Các mục chốt 2026-12-10
