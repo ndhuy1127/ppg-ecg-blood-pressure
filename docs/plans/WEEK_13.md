@@ -26,7 +26,7 @@
 | CAS-BP | Đơn gửi 07/12, chờ trả lời |
 | SAP bài 1 | Bản khung 08/12, sửa 10/12; còn các mục "điền trước Cổng B" (mục 13) |
 | Foot v1 | Bản nháp; mục 2 chốt, mục 3 đã cài, ngưỡng chưa khóa |
-| Bước chỉnh LED | Diễn tập 08/12 chạy đúng protocol 6.1 (xanh ngoài khoảng chỉ để mô tả); lượt thứ hai có mốc siết, nới, tháo và đeo lại, chưa phân tích (bring-up mục 12.21) |
+| Bước chỉnh LED | Diễn tập 08/12 chạy đúng protocol 6.1 (xanh ngoài khoảng chỉ để mô tả; đỏ và IR không vào khoảng sau sáu lần đo, được khóa và gắn cờ) |
 | Ghi trên cổ tay | Lượt 300 s giữ bo bằng tay; lượt diễn tập 08/12 đeo dây velcro, đã phân tích 13/12 nhưng mốc theo kịch bản (bring-up mục 12.21) |
 | Máy đo huyết áp | Chưa có model |
 
@@ -34,10 +34,10 @@
 
 | Phụ trách | Việc | Đầu ra và nghiệm thu |
 | --- | --- | --- |
-| Huy | **SAP bài 1, mục 13:** cửa sổ Aurora-BP (thời điểm bắt đầu cuff, không chồng lần cuff trước, không chứa lúc đổi tư thế); hướng tín hiệu PPG; bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min; chẩn đoán cột `t` và bước nhảy PAT; m_MAD và bốn đặc trưng của endpoint 14; dấu hiệu cuff đo lại; N_train; thiết kế kiểm sai lầm loại I. Chỉ dùng nhóm phát triển | Mỗi mục ghi giá trị kèm ngày; mục chưa chốt được ghi lý do và ngày dự kiến trong Tuần 14 |
-| Huy | **Foot v1 cho bài 1** (SAP bài 1 mục 5, "Quy trình chỉnh", sửa 2026-12-13): ghi trước danh sách tham số chỉnh được, mặc định, lưới, thứ tự ưu tiên, tiêu chí chấp nhận kỹ thuật, cách lấy mẫu nhịp và cách hai người đánh dấu sườn; tạo và hash hai danh sách phần chỉnh/phần giữ lại (seed_tune). Giá trị tham số chọn ở Tuần 15–16, không cần trước Cổng B | Bản đủ mục để duyệt đầu Tuần 14; duyệt muộn nhất **25/12** |
+| Huy | **SAP bài 1, mục 13:** cửa sổ Aurora-BP (thời điểm bắt đầu cuff, không chồng lần cuff trước, không chứa lúc đổi tư thế); hướng tín hiệu PPG; bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min; chẩn đoán cột `t` và bước nhảy PAT; m_MAD và bốn đặc trưng của endpoint 14; dấu hiệu cuff đo lại; N_train; thiết kế kiểm sai lầm loại I. Chỉ dùng nhóm phát triển | Mỗi mục ghi giá trị kèm ngày; mục chưa chốt được ghi lý do và ngày dự kiến trong Tuần 14. **Ghi 2026-12-13:** đã chốt bộ lọc, mốc R, hướng ECG và PPG, khoảng PAT, N_min, m_MAD, k và s của bước nhảy, dung sai cột `t`, cửa sổ Aurora-BP theo đầu file, N_train, giá trị mô phỏng sai lầm loại I (SAP mục 5, 6, 7). Còn các mục phải đo trên dạng sóng nhóm phát triển (cần mở ổ dữ liệu) và định dạng file đếm, file mức quyết định |
+| Huy | **Foot v1 cho bài 1** (SAP bài 1 mục 5, "Quy trình chỉnh", sửa 2026-12-13): ghi trước danh sách tham số chỉnh được, mặc định, lưới, thứ tự ưu tiên, tiêu chí chấp nhận kỹ thuật, cách lấy mẫu nhịp và cách hai người đánh dấu sườn; tạo và hash hai danh sách phần chỉnh/phần giữ lại (seed_tune). Giá trị tham số chọn ở Tuần 15–16, không cần trước Cổng B | Bản đủ mục để duyệt đầu Tuần 14; duyệt muộn nhất **25/12**. **Ghi 2026-12-13:** bảng tham số, sáu cấu hình theo thứ tự, tiêu chí chấp nhận, mẫu nhịp và cách đánh dấu đã ghi (SAP mục 5); còn tạo và hash danh sách (cần ổ dữ liệu) |
 | Linh | **Aurora-BP: bộ đọc có che nhãn** (đọc thẳng từ zip), cấu trúc người → lần khám → lần đo, kiểm kê có hash; test dùng giá trị cấm tổng hợp và mã ngoài nhóm phát triển | Module và test có commit; Linh tải bản riêng thẳng vào ổ đã mã hóa khi bắt đầu |
-| Huy | **Module dùng chung:** nhãn ΔBP từ cuff, hiệu chuẩn theo người, mô hình, đánh giá; test chặn nạp hai nguồn trong một lần chạy | Bản đầu có test (xong muộn nhất Tuần 15) |
+| Huy | **Module dùng chung:** nhãn ΔBP từ cuff, hiệu chuẩn theo người, mô hình, đánh giá; test chặn nạp hai nguồn trong một lần chạy | Bản đầu có test (xong muộn nhất Tuần 15). **Ghi 2026-12-13:** đã có gộp MAE và p-value (`paper1_inference`), chia fold, Ridge, mô hình chỉ ΔPAT, học chéo lồng và chặn hai nguồn (`paper1_models`); còn nhãn ΔBP từ cuff và nối với bộ đọc |
 | Huy | **Bộ đọc CAS-BP viết sẵn** theo mô tả định dạng trong bài gốc và tài liệu của bộ dữ liệu; test bằng dữ liệu tổng hợp | Bắt đầu Tuần 14, xong Tuần 16; tuần này chỉ ghi mô tả định dạng cần có |
 | Huy, Linh | **Rà soát độc lập SAP bài 1** sau khi điền mục 13 | Nhận xét và bản sửa trong Tuần 14, trước 27/12 |
 | Huy | Introduction, Related Work của bài 1 | Bản nháp, muộn nhất Tuần 15 |
