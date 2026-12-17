@@ -245,6 +245,10 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   không mất dấu lần đo lỗi; chỉ đọc cột cho phép (mục 2). Có nhóm trùng thì mọi hàng trong nhóm không
   dùng làm mốc hay hàng chấm. Không có nhóm trùng chỉ nói dấu hiệu này không phát hiện được lần đo
   lại nào, không chứng minh bộ không có lần đo lại; điều đó ghi là giới hạn trong bài.
+  *Kết quả (2026-12-17):* dao động kế 27 633 hàng, 548 mã; nghe tim 11 597 hàng, 673 mã; **không có
+  nhóm trùng nào**, không hàng nào thiếu `pid`, `phase` hay `measurement`. Quyết định khả thi: bộ công
+  bố không có dấu hiệu nhận ra lần đo lại; không loại hàng nào vì lý do này; nêu là giới hạn trong
+  bài.
 - **Nhãn (chốt 2026-12-10):** cột `sbp`, `dbp` như bộ dữ liệu công bố. Không tính lại
   từ cột của hai quan sát viên, vì kiểm quan hệ giữa các cột đó cần xem giá trị huyết áp.
 - **Tham chiếu (chốt 2026-12-02; chốt không gộp 2026-12-08):** bản 2026-12-02 gộp hai giao thức
@@ -464,6 +468,15 @@ phát, không phải giá trị khóa.
   2. *Chia nhóm phát triển:* trong từng giao thức, danh sách người phát triển (mục 3.1) hoán vị bằng
      `numpy.random.Generator(PCG64(seed_tune))`, seed_tune = 20261213; ⌈n/2⌉ người đầu là phần chỉnh,
      còn lại là phần giữ lại. SHA-256 của hai danh sách ghi như mục 3.1.
+     **Đã chia 2026-12-17:** trong từng giao thức, mã sắp theo điểm mã Unicode rồi hoán vị bằng một bộ
+     sinh mới `PCG64(20261213)` (`rng.permutation(n)`); mỗi file một mã mỗi dòng, sắp tăng dần, LF,
+     có dòng trống cuối; lưu cùng dữ liệu, ngoài Git. Danh sách nhóm phát triển dùng làm đầu vào khớp
+     SHA-256 ở mục 3.1.
+
+     | Giao thức | n | Phần chỉnh: số người, SHA-256 | Phần giữ lại: số người, SHA-256 |
+     | --- | --- | --- | --- |
+     | Dao động kế | 28 | 14, `50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3` | 14, `3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8` |
+     | Nghe tim | 34 | 17, `b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c` | 17, `fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc` |
   3. *Đúng một kết quả:* trên phần chỉnh, cấu hình đầu tiên theo thứ tự ưu tiên đạt mọi tiêu chí (mặc
      định đứng đầu) được chọn; chỉ cấu hình đó được kiểm **một lần** trên phần giữ lại. Trượt thì RQ-A
      của bộ đó dừng ở Cổng C, kể cả khi còn cấu hình khác đạt trên phần chỉnh. Mọi cấu hình đã thử
@@ -1003,14 +1016,14 @@ Chốt mà không dùng huyết áp, ghi kèm ngày vào SAP này.
 | Ban truy cập CAS-BP trả lời về việc báo hai bộ cạnh nhau (đề cương mục 4.6) | Thư trả lời; không được thì bỏ tuyên bố lặp lại | Mục 8 |
 | CAS-BP: số lượt mỗi ngày, độ dài bản ghi, tần số lấy mẫu, lần cuff dùng chung, giờ địa phương. Tài liệu công khai đọc 2026-12-13 ([ghi chép CAS-BP](../literature/cas_bp_access_request.md) mục 7): ba lượt mỗi ngày, khoảng 2 phút, ECG và PPG 1 000 Hz, không có giờ tuyệt đối; chưa rõ cặp cuff trước/sau gắn với từng lượt hay với cả người | Cấu trúc file khi được cấp quyền | Mục 3.3 |
 | Hướng tín hiệu PPG từng bộ, từng kênh. **Quy tắc chốt 2026-12-13** (mục 5, P11); áp trên phần chỉnh | Dạng sóng nhóm phát triển | Mục 5 |
-| ~~Foot v1 cho bài 1: tham số chỉnh được, mặc định, lưới, thứ tự ưu tiên, tiêu chí chấp nhận, cách lấy mẫu nhịp và đánh dấu~~ **Chốt 2026-12-13** (mục 5, "Tham số chỉnh được"); định nghĩa mục 3, thứ tự trạng thái, mức B đã chốt. Còn: tạo và hash danh sách phần chỉnh/phần giữ lại (cần ổ dữ liệu) | Tài liệu foot v1, SAP mục 5 | Mục 5 |
+| ~~Foot v1 cho bài 1: tham số chỉnh được, mặc định, lưới, thứ tự ưu tiên, tiêu chí chấp nhận, cách lấy mẫu nhịp và đánh dấu~~ **Chốt 2026-12-13** (mục 5, "Tham số chỉnh được"); định nghĩa mục 3, thứ tự trạng thái, mức B đã chốt. Danh sách phần chỉnh/phần giữ lại **tạo và hash 2026-12-17** (mục 5, quy trình chỉnh điều 2) | Tài liệu foot v1, SAP mục 5 | Mục 5 |
 | Bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min. **Chốt 2026-12-13** (mục 5, bảng tham số): bộ lọc, khoảng PAT [80; 400] ms và N_min = 10 cố định; mốc R chọn giữa hai cửa sổ theo quy trình chỉnh sau Cổng B | Độ chính xác mốc trên nhóm phát triển | Mục 5 |
 | Cửa sổ Aurora-BP (thời điểm bắt đầu cuff) và cắt đầu cuối của CAS-BP. Aurora-BP: **chốt 2026-12-13** cửa sổ theo đầu file [50; 110) s, không gọi là "trước cuff" (P10); kiểm độ dài file và đổi tư thế bằng gia tốc trên phần chỉnh. CAS-BP: phụ lục | Cấu trúc file, tín hiệu nhóm phát triển | Mục 5 |
 | ~~Gộp MAE theo lượt → ngày → người; giá trị p (code hiện chưa có)~~ **Cài 2026-12-13:** `software/evaluation/paper1_inference.py` (MAE_s ba bước, trọng số hàng train, p một phía = max(p_t; p_bt) với mẫu suy biến p = 1, giao–hợp, Holm), test đáp án biết trước gồm ví dụ 3–1 (`tests/test_paper1_inference.py`); bootstrap-t dùng chung `mean_intervals.studentized_draws` với CI. Không cần bootstrap phân tầng (chốt 2026-12-08) | Code và test đáp án biết trước, trước Cổng C | Mục 4.1, 7 |
 | Mốc R, hướng ECG theo bản ghi: W, đoạn nền, m_pol, r_pol; tiêu chí chấp nhận khóa trước khi đánh dấu (10 nhịp mỗi bản ghi, cùng sóng ≤ 15 ms, ≥ 8/10 nhịp, ≥ 95 % bản ghi, sai số tuyệt đối trung vị ≤ 4 ms), rồi so với R đánh dấu trên một mẫu nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P3–P4): đoạn nền [−200; −120] ms, m_pol 10, r_pol 0,6 cố định; W bằng cửa sổ đường bao, 100 ms hay 60 ms theo quy trình chỉnh. | Dạng sóng nhóm phát triển | Mục 5 |
 | Chẩn đoán bất thường của cột `t` và của PAT trong bản ghi Aurora-BP; k nhịp mỗi khối, ngưỡng bước nhảy s, tỷ lệ bản ghi dưới 2k nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P8 và P12): k = 10, s = 20 ms, bước `t` 2 ms ± 0,02 ms; tỷ lệ bản ghi dưới 2k nhịp đo trên phần chỉnh. | Dạng sóng nhóm phát triển | Mục 5 |
 | m_MAD; định nghĩa bốn đặc trưng thêm của endpoint 14 (thêm 2026-12-10). m_MAD: **chốt 2026-12-13** m_MAD = 5 (mục 5, P7). Bốn đặc trưng của endpoint 14 đã định nghĩa ở mục 4.3 | Dạng sóng nhóm phát triển | Mục 4.3, 5 |
-| Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10). **Cách kiểm chốt 2026-12-17** (mục 3.2): đếm nhóm trùng (`pid`, `phase`, `measurement`) trước mọi bước lọc; còn chạy đếm (cần ổ dữ liệu) | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
+| Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10). ~~Cách kiểm~~ **Xong 2026-12-17** (mục 3.2): không có nhóm trùng (`pid`, `phase`, `measurement`) ở cả hai giao thức; không nhận ra được lần đo lại, không loại hàng nào, nêu là giới hạn | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
 | Thiết kế kiểm sai lầm loại I: ~~bộ sinh, lưới c và k, bước lưới, ba bộ seed~~ **chốt 2026-12-13** (mục 7, "Giá trị đăng ký"); ~~định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10)~~ **chốt 2026-12-17** (mục 2, "Hai file của lần mở nhãn"; cấu trúc người mô phỏng ở n thật, mục 7) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
 | ~~N_train của tập học ngoài và trong (thêm 2026-12-10)~~ **Chốt 2026-12-13: 20 người** cho cả fold ngoài và fold trong, kèm điều kiện đủ năm fold trong để chọn α | Như đề xuất; không dùng dữ liệu chấm. Với 60 người đạt, fold ngoài học trên khoảng 48 người, fold trong khoảng 38–39 | Mục 6 |
 | Định dạng bản kê khóa và file khóa môi trường; bộ đọc chặn theo mã người, kể cả giai đoạn từ Cổng B tới Cổng C (thêm 2026-12-10). **Tách 2026-12-17:** trước Cổng B cần mã bộ đọc chặn người được chấm có test (mục 5, quy trình chỉnh điều 1) và bản kê Cổng B; định dạng bản kê Cổng C và file khóa môi trường hoàn thiện trước Cổng C | Code và test | Mục 2, 5 |

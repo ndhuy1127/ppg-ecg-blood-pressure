@@ -200,8 +200,8 @@ với bảng và hình trống, phụ lục.
   đạt, ghi 2026-12-13 (mục 7.4). Bản của Huy đã mã hóa 2026-12-10 (mục 7.1).
 - Kiểm khi có dữ liệu, trước Cổng B, chỉ bằng cấu trúc file và tín hiệu (không xem huyết áp): cuff
   CAS-BP có dùng chung giữa các lượt không; giờ trong ngày của CAS-BP có tin được không. Các mục của
-  Aurora-BP đã kiểm 2026-12-08 (mục 7.4), trừ dấu hiệu lần cuff đo lại: cách kiểm chốt 2026-12-17
-  (SAP mục 3.2), còn chạy đếm.
+  Aurora-BP đã kiểm 2026-12-08 (mục 7.4), dấu hiệu lần cuff đo lại kiểm 2026-12-17: không có hàng trùng,
+  không loại hàng nào (SAP mục 3.2).
 
 ### 7.4. Cổng A: kiểm kê, số cặp và quyết định (2026-12-08)
 
