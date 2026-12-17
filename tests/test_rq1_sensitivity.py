@@ -9,19 +9,172 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from software.evaluation import rq1_sensitivity as sim
+from software.evaluation.mean_intervals import constant_draws, draw_variances
 
 CONFIG = json.loads((Path(__file__).resolve().parents[1]
                      / "configs/analysis/rq1_sensitivity_v1.json").read_bytes())
 
 
 def test_readings_follow_the_sap():
-    low = np.array([-3.0, -2.5, -0.5, 0.5, -3.0, -1.0])
-    high = np.array([-2.5, -1.0, 0.5, 3.0, 1.0, -0.2])
-    assert sim.reading(low, high, 2.0).tolist() == [
-        "benefit_at_delta", "benefit_below_delta", "equivalent", "harm", "inconclusive",
-        "equivalent"]
+    # Seven readings since 2026-12-10: a CI inside [-delta, delta] is split by sign.
+    cases = [((-3.0, -2.5), "benefit_at_delta"), ((-2.5, -1.0), "benefit_delta_uncertain"),
+             ((-2.1, -2.0), "benefit_delta_uncertain"), ((-1.0, -0.2), "benefit_within_delta"),
+             ((-2.0, -0.1), "benefit_within_delta"), ((-0.5, 0.5), "equivalent"),
+             ((-2.0, 0.0), "equivalent"), ((0.0, 2.0), "equivalent"),
+             ((0.5, 1.5), "harm_within_delta"), ((0.5, 3.0), "harm"),
+             ((-3.0, 1.0), "inconclusive"), ((-1.0, 3.0), "inconclusive")]
+    low, high = (np.array([c[0][i] for c in cases]) for i in (0, 1))
+    assert sim.reading(low, high, 2.0).tolist() == [c[1] for c in cases]
+
+
+
+def test_reading_of_an_undefined_or_invalid_ci():
+    # A NaN bound is a CI that is not defined (two subjects under bootstrap-t): it
+    # reads as inconclusive, never as a benefit (before 2026-12-10, L = NaN and
+    # U = -1 read "benefit_within_delta"). Infinite bounds read like others.
+    assert sim.reading(np.nan, -1.0, 2.0) == "inconclusive"
+    assert sim.reading(-1.0, np.nan, 2.0) == "inconclusive"
+    assert sim.reading(np.array([np.nan, -1.0]), np.array([-1.0, -0.5]),
+                       2.0).tolist() == ["inconclusive", "benefit_within_delta"]
+    assert sim.reading(-np.inf, -3.0, 2.0) == "benefit_at_delta"
+    assert sim.reading(-np.inf, np.inf, 2.0) == "inconclusive"
+    for low, high, delta in ((1.0, 0.0, 2.0), (-1.0, 1.0, 0.0), (-1.0, 1.0, np.nan)):
+        try:
+            sim.reading(low, high, delta)
+        except ValueError:
+            continue
+        raise AssertionError((low, high, delta))
+
+def test_within_delta_is_the_ci_inside_plus_minus_delta():
+    # R1 of rq1_sensitivity_v3.json and the "equivalent" shares of the runs before
+    # 2026-12-10 count CIs inside [-delta, delta]; the union of the three readings
+    # must keep that meaning whatever the sign of the CI.
+    rng = np.random.default_rng(0)
+    low = rng.uniform(-4, 3, 20_000)
+    high = low + rng.uniform(0, 4, low.size)
+    within = np.isin(sim.reading(low, high, 1.5), sim.WITHIN_DELTA)
+    assert np.array_equal(within, (low >= -1.5) & (high <= 1.5))
+    assert set(sim.reading(low, high, 1.5)) == set(sim.READINGS)
+
+
+def test_every_ci_of_a_constant_sample_is_the_constant():
+    # se = 0 in the sample: every method gives [mean, mean] (SAP section 5).
+    counts = sim.draw_counts(300, 8, np.random.default_rng(3))
+    for method in sim.CI_METHODS:
+        low, high = sim.interval(np.full((2, 8), 1.5), counts, 0.95, method)
+        assert np.allclose(low, 1.5) and np.allclose(high, 1.5), method
+
+
+def test_bootstrap_t_keeps_a_draw_of_equal_values_in_its_tail():
+    # n = 3, values 0, 0, 10 (mean 10/3, se 10/3). Draw (3, 0, 0) has SE 0 and lies
+    # below the mean; the other draws give t = 0, 0, 1. Since 2026-12-10 the SE-0
+    # draw counts as t = -1 (the largest |t| of the other draws, with its own
+    # sign), not as t = 0. Sorted t -1, 0, 0, 1: quantiles -0.25 and 0.25 at 50 %.
+    values = np.array([[0.0, 0.0, 10.0]])
+    counts = np.array([[3, 0, 0], [2, 0, 1], [1, 1, 1], [1, 0, 2]])
+    low, high = sim.interval(values, counts, 0.5, "bootstrap_t")
+    assert np.isclose(low[0], 10 / 3 - 0.25 * 10 / 3)
+    assert np.isclose(high[0], 10 / 3 + 0.25 * 10 / 3)
+
+
+def test_bootstrap_t_finds_draws_of_one_value_despite_rounding():
+    # Decimal values: the draw (3, 0, 0) has mean 0.1 * 3 / 3, one rounding off 0.1,
+    # so a variance from the values leaves a residue near 1e-17 and t near -1e8,
+    # which then stood as the largest |t| for every SE-0 draw. Draws of one value
+    # are found from the values they hold (2026-12-10). Here t = -1/6, -1/6, +1/6
+    # for the three such draws, 0 for (1, 1, 1) and -1/6 for (2, 0, 1); at 50 %
+    # the quantiles of t are -1/6 and 0.
+    values = np.array([[0.1, 0.2, 0.7]])
+    counts = np.array([[3, 0, 0], [0, 3, 0], [0, 0, 3], [1, 1, 1], [2, 0, 1]])
+    low, high = sim.interval(values, counts, 0.5, "bootstrap_t")
+    mean, se = values.mean(), values.std(ddof=1) / np.sqrt(3)
+    assert np.isclose(low[0], mean) and np.isclose(high[0], mean + se / 6)
+    # Two subjects tied at 0.1: the draw (1, 2, 0) holds one value too (t = -1);
+    # (0, 0, 3) gives +1, (1, 0, 2) gives 1, (1, 1, 1) gives 0.
+    values = np.array([[0.1, 0.1, 0.7]])
+    counts = np.array([[1, 2, 0], [1, 1, 1], [0, 0, 3], [1, 0, 2]])
+    low, high = sim.interval(values, counts, 0.5, "bootstrap_t")
+    assert np.isclose(low[0], 0.3 - 1.0 * 0.2) and np.isclose(high[0], 0.3 + 0.25 * 0.2)
+    # A draw at the sample mean up to its rounding (0.2 against a mean computed as
+    # 0.6 / 3) counts as t = 0, not as a tail: t = 0, 0, 0, -2, 2, -2, 2, quantiles
+    # -1 and 1 at 50 % (with the rounding taken as a shift: -2 and 0).
+    values = np.array([[0.1, 0.2, 0.3]])
+    counts = np.array([[0, 3, 0]] * 3 + [[3, 0, 0], [0, 0, 3], [2, 1, 0], [0, 1, 2]])
+    constant, _ = constant_draws(values, counts)
+    assert constant[0].tolist() == [True] * 5 + [False] * 2
+    low, high = sim.interval(values, counts, 0.5, "bootstrap_t")
+    mean, se = values.mean(), values.std(ddof=1) / np.sqrt(3)
+    assert np.isclose(low[0], mean - se) and np.isclose(high[0], mean + se)
+
+
+
+def test_draw_variance_survives_a_draw_of_nearly_one_value():
+    # Draw (2, 1, 0) of 0, 1e-10, 10 holds 0, 0, 1e-10: variance 1e-20 / 3. The one
+    # pass on deviations to the sample mean (squares near 11) loses it to rounding;
+    # it is recomputed around the draw's own mean (2026-12-10).
+    values = np.array([[0.0, 1e-10, 10.0]])
+    counts = np.array([[2, 1, 0], [1, 1, 1], [3, 0, 0]])
+    constant, _ = constant_draws(values, counts)
+    variance = draw_variances(values, counts, constant)
+    assert np.isclose(variance[0, 0], 1e-20 / 3, rtol=1e-6, atol=0)
+    assert np.isclose(variance[0, 1], values.var(ddof=1))
+    assert variance[0, 2] == 0
+
+
+def test_draw_variance_and_t_do_not_carry_the_rounding_of_the_values():
+    # Values 8 + [0, 2, 8] h, h = 2**-49 (the spacing of floats near 8): draw (2, 1, 0)
+    # has variance 4 h^2 / 3. Means taken on the values round at h and gave about
+    # 3.5 h^2, a draw the rounding check did not catch; taken on the deviations, the
+    # variance is that of 0, 2 h, 8 h (2026-12-10). The bootstrap-t CI moves with a
+    # constant added to the values.
+    h = 2.0 ** -49
+    counts = np.array([[2, 1, 0], [1, 1, 1], [3, 0, 0]])
+    for values in (8 + np.array([[0.0, 2, 8]]) * h, np.array([[0.0, 2, 8]]) * h):
+        constant, _ = constant_draws(values, counts)
+        variance = draw_variances(values, counts, constant)
+        assert variance[0] / h ** 2 == pytest.approx([4 / 3, 52 / 3, 0], rel=1e-9)
+    rng = np.random.default_rng(3)
+    values = rng.normal(size=(1, 15))
+    counts = rng.multinomial(15, np.full(15, 1 / 15), size=500)
+    for method in ("bootstrap_t", "t_envelope"):
+        low, high = sim.interval(values, counts, 0.95, method)
+        low_c, high_c = sim.interval(values + 1e6, counts, 0.95, method)
+        assert low_c[0] - 1e6 == pytest.approx(low[0], abs=1e-6)
+        assert high_c[0] - 1e6 == pytest.approx(high[0], abs=1e-6)
+
+
+def test_bootstrap_t_of_two_subjects_is_not_defined():
+    # Values 0 and 2: the draws (1, 1) sit at the mean (t = 0) and the draws (2, 0)
+    # and (0, 2) hold one value away from it, with no other t to stand for them.
+    # The bootstrap-t CI is NaN (and so is the envelope), not [1, 1]; the other
+    # methods are unchanged (2026-12-10).
+    values = np.array([[0.0, 2.0]])
+    counts = np.array([[1, 1], [2, 0], [0, 2], [1, 1]])
+    for method in ("bootstrap_t", "t_envelope"):
+        low, high = sim.interval(values, counts, 0.95, method)
+        assert np.isnan(low[0]) and np.isnan(high[0]), method
+    low, high = sim.interval(values, counts, 0.95, "percentile")
+    assert np.isfinite(low[0]) and np.isfinite(high[0])
+    assert sim.reading(low=np.nan, high=np.nan, delta=2.0) == "inconclusive"
+
+
+def test_bca_past_its_pole_takes_the_end_of_that_side():
+    # Strong skew (1000 among 0..13, acceleration 0.149) and no draw holding the
+    # 1000 (every bootstrap mean below the sample mean, bias z0 at its clip): at
+    # 99.99 % the upper BCa map passes its pole, 1 - a (z0 + z) < 0. The upper
+    # limit is then the largest bootstrap mean; before 2026-12-10 the formula
+    # jumped to the smallest one.
+    values = np.array([list(range(14)) + [1000.0]])
+    rng = np.random.default_rng(0)
+    counts = np.zeros((1000, 15), dtype=int)
+    for row in counts:
+        np.add.at(row, rng.integers(0, 14, 15), 1)
+    means = values @ counts.T / 15
+    low, high = sim.interval(values, counts, 0.9999, "bca")
+    assert high[0] == means.max() and low[0] <= high[0]
 
 
 def test_bootstrap_of_a_constant_is_the_constant_and_the_ci_covers_the_mean():
@@ -173,6 +326,92 @@ def test_runner_summary_has_the_method_and_reading_tables():
     # A v1 config (no CI keys) still runs, with the percentile CI as before.
     old = {**CONFIG, "replicates": 30, "bootstrap_draws": 40, "subject_grid": [15]}
     assert "`percentile`" in summary(run(old), old)
+
+
+def test_m6_adds_one_cuff_and_leaves_the_v2_draws_alone():
+    target = CONFIG["targets"]["SBP"]
+    args = (11, 80, 60, 15, 2, target, target["models"]["strong"],
+            target["m2"]["moderate"], target["deltas"], [0.95])
+    assert sim.run_design(*args) == sim.run_design(*args, m6=None)
+    assert sim.session_cuffs() == sim.CUFFS
+    assert sim.session_cuffs({"m6_mean": 10, "m6_sd": 0}) == (*sim.CUFFS, "M6")
+    m6 = sim.run_design(*args, m6={"m6_mean": 20.0, "m6_sd": 6.0})
+    assert m6["eval_cuffs_per_subject"] == 5 and "p6_median" in m6
+    assert "p6_median" not in sim.run_design(*args)
+
+
+def test_p6_tracks_the_m6_response_with_a_noise_free_cuff():
+    rng = np.random.default_rng(12)
+    target = {**CONFIG["targets"]["SBP"], "sigma_cuff": 0.0, "tau_day": 0.0}
+    m6 = {"m6_mean": 18.0, "m6_sd": 0.0}
+    *_, reference = sim.simulate_d(rng, 5, 10, 2, target, target["models"]["null"],
+                                   target["m2"]["moderate"], m6)
+    cuffs = sim.session_cuffs(m6)
+    assert reference.shape == (5, 10, 1, 5)
+    # No day effect and no cuff noise: M0 changes are 0 and M6 is exactly +18.
+    assert np.allclose(reference[..., cuffs.index("M6")], 18.0)
+    assert np.allclose(sim.p2_statistic(reference, cuffs, "M6"), 18.0)
+
+
+def test_repeat_scales_only_the_listed_phases():
+    target = {**CONFIG["targets"]["SBP"], "tau_day": 0.0, "m1_mean": 0.0, "m1_sd": 0.0}
+    args = (20, 4, 2, target, target["models"]["null"],
+            {"m2_mean": 0.0, "m2_sd": 0.0})
+    base = sim.simulate_d(np.random.default_rng(13), *args)[3]
+    # rho = -1: two perfectly opposed errors cancel, so M1 and M2 equal minus BP0 error.
+    rep = sim.simulate_d(np.random.default_rng(13), *args,
+                         repeat={"phases": ["M1", "M2"], "rho": -1.0})[3]
+    m0 = [i for i, c in enumerate(sim.CUFFS) if c == "M0"]
+    assert np.array_equal(rep[..., m0], base[..., m0])
+    # No true change: both averaged phases hold only minus the BP0 error.
+    assert np.allclose(rep[..., sim.CUFFS.index("M2")], rep[..., sim.CUFFS.index("M1")])
+    same = sim.simulate_d(np.random.default_rng(13), *args,
+                          repeat={"phases": ["M1", "M2"], "rho": 1.0})[3]
+    assert np.allclose(same, base)  # rho = 1: averaging does not help
+
+
+def test_no_pat_gain_at_m6_gives_the_ppg_slope_there():
+    target = {**CONFIG["targets"]["SBP"], "sigma_cuff": 0.0}
+    models = {"ppg": {"b": 0.3, "sigma_u": 0.0, "sigma_v": 0.0},
+              "ppg_pat": {"b": 0.8, "sigma_u": 0.0, "sigma_v": 0.0},
+              "rho_u": 0.0, "rho_v": 0.0}
+    args = (np.random.default_rng(14), 3, 6, 2, target, models,
+            {"m2_mean": 0.0, "m2_sd": 0.0})
+    m6 = {"m6_mean": 20.0, "m6_sd": 0.0}
+    gain = sim.simulate_d(*args, m6={**m6, "pat_gain": True}, extras=True)[4]
+    args = (np.random.default_rng(14), *args[1:])
+    flat = sim.simulate_d(*args, m6={**m6, "pat_gain": False}, extras=True)[4]
+    # Same draws; only the M6 cuff differs, and only for PPG+PAT.
+    assert np.allclose(gain["d_core"], flat["d_core"])
+    assert (flat["d_true"] > gain["d_true"]).all()
+    assert gain["mae_ppg"] == flat["mae_ppg"]
+
+
+def test_v3_rules_and_a_small_run():
+    from scripts.simulate_rq1_sensitivity import (resting_median, rule_delta,
+                                                  run_v3, summary_v3)
+
+    rule = {"factor": 0.5, "floor": 1.0, "step": 0.5}
+    assert [rule_delta(s, rule) for s in (1.0, 2.5, 3.0, 4.0, 5.0, 7.0)] == [
+        1.0, 1.5, 1.5, 2.0, 2.5, 3.5]
+    # v2 calibration: tau 2.5 and sigma 3 give a resting median of about 3 mmHg.
+    assert abs(resting_median(2.5, 3.0) - 3.0) < 0.01
+    v3 = json.loads((Path(__file__).resolve().parents[1]
+                     / "configs/analysis/rq1_sensitivity_v3.json").read_bytes())
+    assert v3["targets"] == json.loads((Path(__file__).resolve().parents[1]
+                                        / "configs/analysis/rq1_sensitivity_v2.json"
+                                        ).read_bytes())["targets"]
+    small = {**v3, "replicates": 20, "bootstrap_draws": 30, "designs": [[32, 2]],
+             "noise_levels": {"SBP": [5.0], "DBP": [4.0]},
+             "decision_check": {**v3["decision_check"], "bootstrap_draws": 40}}
+    results, decision = run_v3(small)
+    # 3 M2 x 5 M6 x 2 repeat x 3 models per target; check rows: null and strong.
+    assert len(results) == 2 * 3 * 5 * 2 * 3 and len(decision) == 2 * 2
+    assert all("mean_d_true" in r for r in results)
+    text = summary_v3(results, decision, small)
+    assert "## Decision check (40 bootstrap draws)" in text
+    assert "## SBP, options at 32 × 2" in text
+    assert text.count("| pass |") + text.count("| **fail** |") == 2  # R1: SBP, DBP
 
 
 def test_one_set_of_draws_serves_both_differences():

@@ -8,6 +8,7 @@ set onset and the PAT error left is the R-peak quantization (half an ECG period,
 
 import copy
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -33,10 +34,13 @@ CLEAN = dict(ppg_noise_sd=0.0, ecg_noise_sd=0.0)
 
 
 def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
-         session_update=None):
+         session_update=None, mutate_packets=None, mutate_series=None,
+         source_type="SYNTHETIC"):
     directory, truth = make_recording(tmp_path, spec)
     recording = si.load_recording(directory)
     series, _, flags = si.session_series(recording)
+    if mutate_series is not None:
+        mutate_series(series)
     events = si.session_events(recording)
     cuff = {"event_id": "E01", "phase": "M0", "status": "valid", "safety_stop": False,
             "led_readjusted": False, "pilot": False, "note": "", "device_session_id": 1,
@@ -47,8 +51,11 @@ def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
     session = {**recording["decode"]["sessions"][0], **(session_update or {})}
     identity = {"subject_id": subject, "session_id": "S001" if subject else None,
                 "recording": "rec", "raw_sha256": recording["manifest"]["raw"]["sha256"],
-                "source_type": "SYNTHETIC", "clock_id": "SYN_ESP_TIMER_US"}
-    packets = [p for p in recording["packets"] if p["chain_id"] is not None]
+                "source_type": source_type, "clock_id": "SYN_ESP_TIMER_US"}
+    if mutate_packets is not None:
+        mutate_packets(recording["packets"])
+    packets = [p for p in fe.annotate_ecg_timing(recording["packets"])
+               if p["chain_id"] is not None]
     result = fe.window_features(window, series, packets, session, config, identity)
     return result, result["by_color"].get(color), truth, flags
 
@@ -94,7 +101,7 @@ def test_missed_ppg_beat_is_flagged(tmp_path):
     r = np.array(chosen["fiducials"]["r_times_s"])
     index = int(np.argmin(np.abs(r - missed_r)))
     assert abs(r[index] - missed_r) < 0.002
-    assert validity["r_status"][index] == "no_foot"
+    assert validity["r_status"][index] == "no_rise"  # rise-after-r-v1 status
 
 
 def test_noisy_span_is_flagged_and_clean_window_is_not(tmp_path):
@@ -137,7 +144,8 @@ def test_window_without_ecg_keeps_ppg_features(tmp_path):
     identity = {"subject_id": None, "session_id": None, "recording": "rec",
                 "raw_sha256": recording["manifest"]["raw"]["sha256"],
                 "source_type": "SYNTHETIC", "clock_id": "SYN_ESP_TIMER_US"}
-    packets = [p for p in recording["packets"] if p["chain_id"] is not None]
+    packets = [p for p in fe.annotate_ecg_timing(recording["packets"])
+               if p["chain_id"] is not None]
     result = fe.window_features(window, series, packets,
                                 recording["decode"]["sessions"][0], CONFIG, identity)
     assert result["missing"] == "ecg" and "ecg:absent" in result["hardware_flags"]
@@ -177,11 +185,17 @@ def test_baseline_wander_needs_the_configured_filter(tmp_path):
     # Wander of about 3 R heights (ECG) and 4 pulse heights (PPG) peak to peak: the
     # prominence threshold (0.2 x the window's range) then hides most beats unless
     # the 0.5 Hz high-pass of the config removes the wander (added 2026-11-15).
+    # The generator's R peak is 30 000 codes (about 11 mV), so this wander reaches
+    # about 46 mV, beyond the physical range the lead-off rule targets: the rule is
+    # set to full scale here (a code never reaches it) and tested below.
     spec = SessionSpec(duration_s=80, events=((1, 70.0),), ecg_wander=1.5,
                        ppg_wander=2.0, **CLEAN)
-    _, raw, _, _ = _run(tmp_path / "none", spec, config=NO_FILTER)
+    no_filter, config = (copy.deepcopy(c) for c in (NO_FILTER, CONFIG))
+    for c in (no_filter, config):
+        c["sqi_hardware"]["ecg_lead_off_abs_mv"] = c["sqi_hardware"]["ecg_full_scale_mv"]
+    _, raw, _, _ = _run(tmp_path / "none", spec, config=no_filter)
     assert CONFIG["signal"]["filter_mode"] == "zero_phase"
-    _, filtered, truth, _ = _run(tmp_path / "filtered", spec)
+    _, filtered, truth, _ = _run(tmp_path / "filtered", spec, config=config)
     assert len(raw["fiducials"]["r_times_s"]) < len(filtered["fiducials"]["r_times_s"]) / 2
     assert filtered["flags"] == [] and filtered["pat_validity"]["n_valid"] >= 30
     assert np.max(np.abs(_pat_errors(filtered, truth))) <= FILTERED_PAT_MS
@@ -271,3 +285,564 @@ def test_slot_spacing_is_the_datasheet_table():
     from software.device.max30101 import SLOT_SPACING_US
     assert SLOT_SPACING_US == {0: 427, 1: 525, 2: 720, 3: 1107}
     assert si.SLOT_SPACING_US is SLOT_SPACING_US
+
+
+# ECG timing rule of sync_10min_test_plan.md section 11.4 (device-features-v2): a
+# window whose ECG packets A10 flagged or could not check yet, or that carry
+# STATUS bit 3, gets no PAT; PPG features stay (the cuff can still enter PPG-only).
+
+def _ecg_in(packets, start_s, end_s, start_us=1_000_000):
+    return [p for p in packets if p["channel_id"] == "0xE1"
+            and start_us + start_s * 1e6 <= p["t_anchor_us"] < start_us + end_s * 1e6]
+
+
+def _no_pat_but_ppg(result, chosen, flag):
+    assert flag in result["hardware_flags"]
+    assert chosen["pat_validity"] is None and chosen["features"]["pat_median_ms"] is None
+    assert chosen["features"]["ppg_hr_bpm"] is not None
+    row = fe.cuff_row({"event_id": "E01", "phase": "M0", "status": "valid",
+                       "safety_stop": False, "led_readjusted": False, "pilot": False,
+                       "sbp_mmhg": 120.0, "dbp_mmhg": 80.0}, result,
+                      {"subject_id": None, "session_id": None, "recording": "rec",
+                       "source_type": "SYNTHETIC"}, "green")
+    assert row["pat_ms"] is None and flag in row["flags"]
+
+
+def test_clean_window_after_10_s_keeps_pat(tmp_path):
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN))
+    assert not set(fe.ECG_TIMING_FLAGS) & set(result["hardware_flags"])
+    assert chosen["pat_validity"]["n_valid"] > 0
+
+
+def test_window_in_the_first_10_s_of_the_chain_has_no_pat(tmp_path):
+    # Window [5 s, 35 s): its first packets have under 10 s of history.
+    spec = SessionSpec(duration_s=40, events=((1, 35.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec)
+    _no_pat_but_ppg(result, chosen, "ecg:timing_unverified")
+
+
+def test_anchor_step_flagged_by_a10_stops_pat(tmp_path):
+    def step(packets):
+        for p in _ecg_in(packets, 50.0, 80.0):
+            p["t_anchor_us"] += 1953  # one ECG sample late from 50 s on
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN), mutate_packets=step)
+    _no_pat_but_ppg(result, chosen, "ecg:timing_unverified")
+
+
+def test_ecg_afe_error_bit_stops_pat(tmp_path):
+    def bit3(packets):
+        _ecg_in(packets, 55.0, 56.0)[0]["status"] |= 1 << 3
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN), mutate_packets=bit3)
+    _no_pat_but_ppg(result, chosen, "ecg:afe_error")
+
+
+def test_hardware_flags_refuse_unannotated_ecg_packets(tmp_path):
+    directory, _ = make_recording(tmp_path, SessionSpec(duration_s=40,
+                                                        events=((1, 35.0),), **CLEAN))
+    recording = si.load_recording(directory)
+    series, _, _ = si.session_series(recording)
+    rows = {key: np.arange(len(s.t_us)) for key, s in series.items()}
+    packets = [p for p in recording["packets"] if p["chain_id"] is not None]
+    with pytest.raises(ValueError, match="a10_state"):
+        fe.hardware_flags(series, rows, packets, recording["decode"]["sessions"][0], {},
+                          CONFIG["sqi_hardware"], "not_applicable", (0.0, 41e6),
+                          CONFIG["signal"]["gap_factor"])
+
+
+# ECG lead-off from the signal (device-features-v3, decided 2026-11-24; bring-up
+# report 9.10, sync_10min_test_plan.md 11.4, SQI v1 3.3): STATUS bit 2 is not used;
+# a window is flagged, and gets no PAT, when an ECG sample of [start - 30 s, t0)
+# reaches |35 mV| = 35 / 50 x 2^17 = 91 750.4 codes. Window [40 s, 70 s) here.
+LEAD_OFF_CODES = 91_751
+
+
+def _ecg_codes_at(start_s, end_s, code, start_us=1_000_000, etag=0):
+    def mutate(series):
+        s = series["0xE1"]
+        rows = np.flatnonzero((s.t_us >= start_us + start_s * 1e6)
+                              & (s.t_us < start_us + end_s * 1e6))
+        assert len(rows)
+        s.value[rows] = ((code & 0x3FFFF) << 6) | (etag << 3)
+    return mutate
+
+
+def test_lead_off_level_matches_the_rule():
+    sqi = CONFIG["sqi_hardware"]
+    assert (sqi["ecg_lead_off_abs_mv"], sqi["ecg_lead_off_hold_s"],
+            sqi["ecg_full_scale_mv"]) == (35.0, 30.0, 50.0)
+    assert sqi["ecg_lead_off_abs_mv"] / sqi["ecg_full_scale_mv"] * 2**17 == pytest.approx(
+        LEAD_OFF_CODES - 0.6, abs=0.01)
+
+
+@pytest.mark.parametrize("code", [LEAD_OFF_CODES, -LEAD_OFF_CODES, 131071, -131072])
+def test_saturated_ecg_in_the_window_is_lead_off_and_stops_pat(tmp_path, code):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, mutate_series=_ecg_codes_at(55.0, 56.0, code))
+    _no_pat_but_ppg(result, chosen, "ecg:lead_off")
+    assert result["hardware_quality"]["ecg_max_abs_mv"] >= 35.0
+
+
+def test_ecg_just_under_the_level_keeps_pat(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec,
+                                mutate_series=_ecg_codes_at(55.0, 55.01, LEAD_OFF_CODES - 1))
+    assert "ecg:lead_off" not in result["hardware_flags"]
+    assert chosen["pat_validity"]["n_valid"] > 0
+    assert 34.9 < result["hardware_quality"]["ecg_max_abs_mv"] < 35.0
+
+
+@pytest.mark.parametrize("span, flagged", [((15.0, 16.0), True),   # 24-25 s before start
+                                           ((9.0, 9.9), False)])   # over 30 s before
+def test_lead_off_holds_30_s_after_the_last_saturated_sample(tmp_path, span, flagged):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, mutate_series=_ecg_codes_at(*span, 120000))
+    assert ("ecg:lead_off" in result["hardware_flags"]) == flagged
+    assert (chosen["pat_validity"] is None) == flagged
+    # The quality index is that of the window itself: the samples before stay out.
+    assert result["hardware_quality"]["ecg_max_abs_mv"] < 35.0
+    assert result["hardware_quality"]["ecg_lead_off_lookback_s"] == pytest.approx(30, abs=0.01)
+
+
+def test_status_bit_2_alone_is_not_lead_off(tmp_path):
+    def bit2(packets):
+        for p in packets:
+            if p["channel_id"] == "0xE1":
+                p["status"] |= 1 << 2
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN), mutate_packets=bit2)
+    assert "ecg:lead_off" not in result["hardware_flags"]
+    assert chosen["pat_validity"]["n_valid"] > 0
+
+
+def _chip(cnfg_ecg, configured=True):
+    return {"source": "chip", "configured": configured, "registers": {"0x15": cnfg_ecg}}
+
+
+@pytest.mark.parametrize("states, source_type, error", [
+    ([_chip("0x001000")], "DEVICE", None),
+    ([_chip("0x011000")], "DEVICE", "ECG_GAIN"),
+    ([_chip("0x031000")], "SYNTHETIC", "ECG_GAIN"),
+    ([_chip("0x001000"), _chip("0x011000")], "DEVICE", "ECG_GAIN"),  # later change
+    ([], "DEVICE", "unverified"),  # no readback on a device recording
+    ([_chip("0x001000", configured=False)], "DEVICE", "unverified"),
+    ([{"source": "fake", "configured": True, "registers": {}}], "DEVICE", "unverified"),
+    ([], "SYNTHETIC", None),
+])
+def test_lead_off_level_needs_the_20_v_per_v_gain(tmp_path, states, source_type, error):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    def run():
+        return _run(tmp_path, spec, source_type=source_type,
+                    session_update={"afe_config": {"MAX30001": states}})
+    if error is None:
+        assert run()[1]["pat_validity"]["n_valid"] > 0
+    else:
+        with pytest.raises(ValueError, match=error):
+            run()
+
+
+def test_fast_recovery_is_not_a_lead_off_level_but_stops_pat(tmp_path):
+    # ETAG 001 (fast recovery) carries no valid voltage (p. 65 Table 48): it is not a
+    # lead-off level; from device-features-v5 it sets ecg:fast_recovery, which stops
+    # PAT for the window (PPG features stay).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec,
+                                mutate_series=_ecg_codes_at(55.0, 55.01, 120000, etag=1))
+    assert "ecg:lead_off" not in result["hardware_flags"]
+    assert result["hardware_quality"]["ecg_max_abs_mv"] < 35.0
+    assert result["hardware_quality"]["ecg_fast_recovery_samples"] > 0
+    _no_pat_but_ppg(result, chosen, "ecg:fast_recovery")
+
+
+@pytest.mark.parametrize("etag", [1, 3])
+def test_fast_recovery_voltage_never_reaches_the_r_peaks(tmp_path, etag):
+    # Half a second tagged fast recovery (001, or 011 = EOF): whatever its voltage
+    # bits, R is found on the same samples, since the voltage of those samples is
+    # interpolated from the valid neighbours (v5). Before v5 a code of 120 000
+    # became a giant R peak.
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    r = {}
+    for code in (120000, -120000, 0):
+        _, chosen, _, _ = _run(tmp_path / f"{etag}_{code}", spec,
+                               mutate_series=_ecg_codes_at(55.0, 55.5, code, etag=etag))
+        r[code] = chosen["fiducials"]["r_times_s"]
+    assert r[120000] == r[-120000] == r[0]
+    _, clean, _, _ = _run(tmp_path / "clean", spec)
+    assert len(r[0]) >= len(clean["fiducials"]["r_times_s"]) - 1
+
+
+def _series(t_us, codes):
+    from types import SimpleNamespace
+    return SimpleNamespace(t_us=np.asarray(t_us, float), fs_nominal_hz=512.0,
+                           value=(np.asarray(codes, np.int64) & 0x3FFFF) << 6)
+
+
+@pytest.mark.parametrize("at_us, flagged", [
+    (10_000_000, True),    # exactly start - 30 s: inside the hold
+    (9_999_999, False),    # just before it
+    (69_999_999, True),    # last instant of the window
+    (70_000_000, False),   # t0 itself: outside [start, t0)
+])
+def test_lead_off_hold_and_window_boundaries(at_us, flagged):
+    # Window [40 s, 70 s); one saturated sample among quiet ones every 1 ms.
+    t = np.arange(0, 80_000_000, 1000.0)
+    t = np.sort(np.append(t[t != at_us], at_us))
+    codes = np.where(t == at_us, 120000, 10)
+    flag, quality = fe.ecg_lead_off(_series(t, codes), 40e6, 70e6, CONFIG["sqi_hardware"])
+    assert flag == flagged
+
+
+def test_lookback_reports_a_gap_before_the_window():
+    t = np.arange(0, 80_000_000, 1e6 / 512)
+    t = t[(t < 20e6) | (t >= 30e6)]  # 10 s of ECG lost in the hold
+    flag, quality = fe.ecg_lead_off(_series(t, np.full(t.size, 10)), 40e6, 70e6,
+                                    CONFIG["sqi_hardware"])
+    assert not flag and quality["ecg_lead_off_lookback_s"] == pytest.approx(20, abs=0.01)
+
+
+def test_config_without_the_lead_off_keys_is_refused():
+    old = copy.deepcopy(CONFIG)
+    del old["sqi_hardware"]["ecg_lead_off_hold_s"]
+    with pytest.raises(ValueError, match="ecg_lead_off_hold_s"):
+        fe.load_config(old)
+
+
+# PPG orientation (2026-11-25): the MAX30101 reflectance counts fall with the
+# systolic blood volume, so device_session_v1 turns the PPG up (ppg_polarity -1) and
+# the generator emits falling counts (synthetic-device-session-v2). The generator
+# and the config are checked apart, so a matching sign error in both cannot pass.
+
+def _raw_green(tmp_path, spec):
+    directory, truth = make_recording(tmp_path, spec)
+    series, _, _ = si.session_series(si.load_recording(directory))
+    s = series["0xF1"]
+    return np.asarray(s.t_us, float), np.asarray(s.value, float), truth
+
+
+def _level(t_us, values, at_us, half_width_us=4000):
+    return float(np.mean(values[np.abs(t_us - at_us) <= half_width_us]))
+
+
+def test_raw_ppg_counts_fall_with_the_pulse(tmp_path):
+    from software.device.synthetic_session import VERSION
+    assert VERSION == "synthetic-device-session-v2"
+    assert CONFIG["signal"]["ppg_polarity"] == -1
+    t, v, truth = _raw_green(tmp_path, SessionSpec(duration_s=20, **CLEAN))
+    lat = 1500  # ppg_latency_us of the spec: times in series are latency-corrected
+    for r_us, pat in list(zip(truth["r_us"], truth["pat_ms"]))[5:10]:
+        foot = r_us + pat * 1000
+        before, top = _level(t, v, foot - 30_000), _level(t, v, foot + 100_000)
+        assert top < before - 1000, (before, top, lat)
+
+
+def test_upright_counts_of_v1_are_still_available(tmp_path):
+    t, v, truth = _raw_green(tmp_path, SessionSpec(duration_s=20, ppg_raw_inverted=False,
+                                                   **CLEAN))
+    foot = truth["r_us"][5] + truth["pat_ms"][5] * 1000
+    assert _level(t, v, foot + 100_000) > _level(t, v, foot - 30_000) + 1000
+
+
+def test_stimulus_light_still_raises_the_counts(tmp_path):
+    spec = SessionSpec(duration_s=20, ppg_beats=False, stim_s=(10.0,), stim_width_s=0.05,
+                       **CLEAN)
+    t, v, _ = _raw_green(tmp_path, spec)
+    on = 1_000_000 + 10.0e6
+    assert _level(t, v, on + 25_000, 15_000) > _level(t, v, on - 40_000, 15_000) + 1000
+
+
+def test_wrong_ppg_orientation_loses_the_pat(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    upright = copy.deepcopy(NO_FILTER)
+    upright["signal"]["ppg_polarity"] = 1
+    _, chosen, truth, _ = _run(tmp_path, spec, config=upright)
+    validity = chosen["pat_validity"]
+    # Upside down, the "upstroke" is the falling edge of the real pulse: the feet
+    # pair with R but sit far from the set onset (about 175 ms on this spec).
+    assert validity is not None and validity["pairs"]
+    assert np.median(np.abs(_pat_errors(chosen, truth))) > 50
+
+
+# device-features-v5 (2026-12-10): edges of the window, ADC ceiling and floor, and
+# the filter run over up to FILTER_PAD_S of signal before the window.
+
+@pytest.mark.parametrize("lost", [range(1000, 1500), range(1625, 1750)],
+                         ids=["first_20_s", "last_5_s"])
+def test_ppg_lost_at_a_window_edge_is_a_stream_gap(tmp_path, lost):
+    # Window [40, 70) s; green packets of 8 samples (40 ms): 1000-1499 hold
+    # [40, 60) s, 1625-1749 hold [65, 70) s. Before v5 only a hole between the first
+    # and the last sample of the window was flagged.
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),),
+                       drop_packets=tuple(("0xF1", seq) for seq in lost), **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec)
+    assert "stream:gap" in result["hardware_flags"]
+    assert result["by_color"]["red"]["flags"] == []
+
+
+def test_complete_window_is_not_a_stream_gap(tmp_path):
+    result, _, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                 **CLEAN))
+    assert "stream:gap" not in result["hardware_flags"]
+
+
+def _ppg_state(seq, t_us, led_pw, configured=True):
+    return {"first_seq": seq, "t_anchor_us": t_us, "source": "chip",
+            "configured": configured, "generation": seq,
+            "registers": {"0x0A": f"0x{(3 << 5) | (2 << 2) | led_pw:02X}"}}
+
+
+def test_adc_ceiling_is_that_of_the_state_of_each_sample():
+    # LED_PW 3 (18 bits) from 1 s, LED_PW 0 (15 bits) from 50 s. Before v5 every
+    # sample took the last state of the session (15 bits here).
+    states = [_ppg_state(1, 1e6, 3), _ppg_state(2, 50e6, 0)]
+    full = (1 << 18) - 1
+    t = np.array([0.5e6, 1e6, 10e6, 49.999e6, 50e6, 70e6])
+    ceilings = fe.ppg_adc_ceilings({"afe_config": {"MAX30101": states}}, t)
+    assert np.isnan(ceilings[0])  # before any state
+    assert ceilings[1:4].tolist() == [full] * 3
+    assert ceilings[4:].tolist() == [full & ~7] * 2
+    down = {"afe_config": {"MAX30101": states + [_ppg_state(3, 60e6, 3, False)]}}
+    assert np.isnan(fe.ppg_adc_ceilings(down, np.array([65e6]))).all()
+    assert np.isnan(fe.ppg_adc_ceilings({}, t)).all()
+
+
+def test_each_ppg_sample_meets_the_ceiling_of_its_own_state(tmp_path):
+    # 18 bits up to 56 s of the session (t_us 57e6), 15 bits after. Green at 0x3FFFE
+    # is under the 18-bit ceiling (0x3FFFF) and over the 15-bit one (0x3FFF8): of
+    # its 5 s before the change and 3 s after it, in the window [40, 70) s, only the
+    # 3 s count (10 %). One ceiling for the whole window counted 27 %.
+    def high(series):
+        s = series["0xF1"]
+        s.value[((s.t_us >= 46e6) & (s.t_us < 51e6))
+                | ((s.t_us >= 60e6) & (s.t_us < 63e6))] = (1 << 18) - 2
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    states = [_ppg_state(1, 0.0, 3), _ppg_state(2, 57e6, 0)]
+    result, _, _, _ = _run(tmp_path, spec, mutate_series=high,
+                           session_update={"afe_config": {"MAX30101": states}})
+    quality = result["hardware_quality"]
+    assert quality["green_saturation_fraction"] == pytest.approx(0.1, abs=0.002)
+    assert quality["green_ceiling_unknown_fraction"] == 0.0
+
+
+def test_ppg_floor_counts_even_where_the_ceiling_is_unknown(tmp_path):
+    # No MAX30101 state before 56 s of the session: the ceiling of the first 16 s of
+    # the window is unknown (reported apart); its 3 s at code 0 still count.
+    def floor(series):
+        s = series["0xF1"]
+        s.value[(s.t_us >= 51e6) & (s.t_us < 54e6)] = 0
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec, mutate_series=floor,
+                           session_update={"afe_config": {"MAX30101": [
+                               _ppg_state(1, 57e6, 3)]}})
+    quality = result["hardware_quality"]
+    assert quality["green_saturation_fraction"] == pytest.approx(0.1, abs=0.002)
+    assert quality["green_ceiling_unknown_fraction"] == pytest.approx(16 / 30, abs=0.002)
+    assert quality["red_saturation_fraction"] == 0.0
+    assert "ppg:adc_saturation" in result["hardware_flags"]
+
+
+def test_ppg_at_the_adc_floor_counts_as_saturation(tmp_path):
+    # 3 s of the 30 s green window at code 0 (10 %, over the 5 % of SQI v1 3.3).
+    def floor(series):
+        s = series["0xF1"]
+        s.value[(s.t_us >= 51e6) & (s.t_us < 54e6)] = 0
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec, mutate_series=floor)
+    quality = result["hardware_quality"]
+    assert quality["green_saturation_fraction"] == pytest.approx(0.1, abs=0.002)
+    assert quality["red_saturation_fraction"] == 0.0
+    assert "ppg:adc_saturation" in result["hardware_flags"]
+
+
+def _shift_ppg(start_s, end_s, step):
+    def mutate(series):
+        for key in ("0xF1", "0xF2", "0xF3"):
+            s = series[key]
+            span = (s.t_us >= 1e6 + start_s * 1e6) & (s.t_us < 1e6 + end_s * 1e6)
+            s.value[span] = s.value[span] + step
+    return mutate
+
+
+def test_filter_pads_before_the_window_and_never_uses_samples_after_t0(tmp_path):
+    # Window [40, 70) s. A step put 2 s before the window reaches its first feet
+    # through the zero-phase filter; one put 6-10 s before it (out of the 5 s pad)
+    # changes nothing, and neither do samples after t0 (cuff inflation).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, base, _, _ = _run(tmp_path / "base", spec)
+    assert set(result["filter_pad_s"]) == {"ecg", "green", "red", "ir"}
+    for pad in result["filter_pad_s"].values():
+        assert pad == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+    feet = base["pat_validity"]["pat_feet_s"]
+    for name, mutate, same in (("pad", _shift_ppg(38.0, 40.0, 5000), False),
+                               ("before_pad", _shift_ppg(30.0, 34.0, 5000), True),
+                               ("after_t0", _shift_ppg(70.2, 80.0, -20000), True)):
+        _, chosen, _, _ = _run(tmp_path / name, spec, mutate_series=mutate)
+        assert (chosen["pat_validity"]["pat_feet_s"] == feet) is same, name
+        if same:
+            assert chosen["features"] == base["features"], name
+
+
+def test_window_with_a_gap_is_filtered_alone_as_before(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), drop_packets=(("0xF1", 1375),),
+                       **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec)
+    assert result["filter_pad_s"]["green"] is None
+    assert result["filter_pad_s"]["red"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+
+
+PPG_ONLY = ("ppg_rise_time_median_ms", "ppg_width50_median_ms", "ppg_amplitude_median",
+            "ppg_hr_bpm", "ppg_std")
+
+
+@pytest.mark.parametrize("ecg_state", ["flat", "gap"])
+def test_ppg_features_do_not_depend_on_the_ecg(tmp_path, ecg_state):
+    # Each channel is padded on its own (v5): an ECG flat over the window [40, 70) s
+    # or with a lost packet in it is processed on the window alone and flagged,
+    # while the PPG keeps its padding and the same features (an ECG without any
+    # sample in the window: test_window_without_ecg_keeps_ppg_features).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _, base, _, _ = _run(tmp_path / "base", spec)
+    def flat(series):
+        s = series["0xE1"]
+        s.value[(s.t_us >= 41e6) & (s.t_us < 71e6)] = 0
+    if ecg_state == "flat":
+        result, chosen, _, _ = _run(tmp_path / "flat", spec, mutate_series=flat)
+    else:
+        # ECG packets of 16 samples at 512 sps: seq 1760 starts at 55 s.
+        gapped = SessionSpec(duration_s=80, events=((1, 70.0),),
+                             drop_packets=(("0xE1", 1760),), **CLEAN)
+        result, chosen, _, _ = _run(tmp_path / "gap", gapped)
+    assert result["filter_pad_s"]["ecg"] is None
+    assert result["filter_pad_s"]["green"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+    assert f"ecg:{'flat' if ecg_state == 'flat' else 'time_gap'}" in chosen["flags"]
+    assert chosen["features"]["pat_median_ms"] is None
+    for name in PPG_ONLY:
+        assert chosen["features"][name] == base["features"][name], name
+
+
+def _from(key, start_s):
+    # Keeps the samples of one channel from ``start_s`` (session time) on.
+    def mutate(series):
+        s = series[key]
+        keep = s.t_us >= 1e6 + start_s * 1e6
+        series[key] = replace(s, chain=s.chain[keep], index=s.index[keep],
+                              value=s.value[keep], t_us=s.t_us[keep])
+    return mutate
+
+
+def _ramp_from(key, start_s):
+    # One channel from ``start_s`` on, its samples before t0 = 70 s set to a ramp so
+    # that they are not flat (CLEAN signals can repeat a value over a few samples).
+    def mutate(series):
+        _from(key, start_s)(series)
+        s = series[key]
+        rows = np.flatnonzero(s.t_us < 1e6 + 70.0 * 1e6)
+        assert 0 < len(rows) < 10
+        ramp = 1000 * np.arange(1, len(rows) + 1)
+        s.value[rows] = (ramp & 0x3FFFF) << 6 if key == "0xE1" else 100000 + ramp
+    return mutate
+
+
+def test_ecg_too_short_for_the_filter_leaves_the_ppg_padded(tmp_path):
+    # The ECG starts 10 ms before t0 = 70 s: its few samples in the window [40, 70) s
+    # pass the raw checks but not the filter. The ECG is flagged with that issue and
+    # gives no R; the PPG keeps its padding and the same features (before 2026-12-10
+    # the pair went the pre-v5 way and the PPG was filtered on the window alone).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _, base, _, _ = _run(tmp_path / "base", spec)
+    result, chosen, _, _ = _run(tmp_path / "short", spec,
+                                mutate_series=_ramp_from("0xE1", 69.99))
+    assert result["filter_pad_s"]["ecg"] is None
+    assert result["filter_pad_s"]["green"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+    assert "ecg:too_short_for_filter" in chosen["flags"]
+    assert chosen["fiducials"]["r_times_s"] == []
+    assert chosen["features"]["ecg_hr_bpm"] is None
+    assert chosen["features"]["pat_median_ms"] is None and chosen["pat_validity"] is None
+    for name in PPG_ONLY:
+        assert chosen["features"][name] == base["features"][name], name
+
+
+def test_ppg_too_short_for_the_filter_leaves_the_ecg_padded(tmp_path):
+    # Green starts 10 ms before t0: flagged, no foot, no PAT. The ECG of that colour
+    # is the padded one of the other colours (before 2026-12-10 it was filtered on
+    # the window alone for this colour, so its ecg_std differed).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, mutate_series=_ramp_from("0xF1", 69.99))
+    red = result["by_color"]["red"]
+    assert result["filter_pad_s"]["green"] is None
+    assert result["filter_pad_s"]["ecg"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+    assert "ppg:too_short_for_filter" in chosen["flags"]
+    assert chosen["features"]["pat_median_ms"] is None and chosen["pat_validity"] is None
+    assert chosen["features"]["ppg_std"] is None
+    assert chosen["fiducials"]["foot_times_s"] == []
+    assert chosen["quality"]["ecg_std"] == red["quality"]["ecg_std"]
+    assert chosen["fiducials"]["r_times_s"] == red["fiducials"]["r_times_s"]
+    assert chosen["features"]["ecg_hr_bpm"] == red["features"]["ecg_hr_bpm"]
+
+
+def test_without_a_filter_nothing_is_padded(tmp_path):
+    # filter_mode "none": padding would change no sample, so none is taken, and fast
+    # recovery 2 s before the window [40, 70) s is not counted (2026-12-10).
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, config=NO_FILTER,
+                                mutate_series=_ecg_codes_at(38.0, 38.01, 120000, etag=1))
+    assert set(result["filter_pad_s"].values()) == {None}
+    assert result["hardware_quality"]["ecg_fast_recovery_samples"] == 0
+    assert "ecg:fast_recovery" not in result["hardware_flags"]
+    assert chosen["features"]["pat_median_ms"] is not None
+
+
+def test_ppg_with_a_filter_issue_gives_no_pat_even_over_a_full_window(tmp_path,
+                                                                       monkeypatch):
+    # The guard on the PAT feet, apart from the span check that stops a colour too
+    # short for the filter first: every PPG is made to fail the filter over a full
+    # window [40, 70) s, padded or not, so each colour enters raw with that issue.
+    # No feature, fiducial or PAT may come from its raw samples; the ECG keeps its
+    # padding and its R peaks.
+    real = fe.fd.prepare
+    def prepare(channel, signal, kind):
+        values, times, issues, fraction = real(channel, signal, kind)
+        if kind == "ppg" and signal.filter_mode != "none":
+            issues = [*issues, "too_short_for_filter"]
+        return values, times, issues, fraction
+    monkeypatch.setattr(fe.fd, "prepare", prepare)
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec)
+    assert result["filter_pad_s"]["ecg"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)
+    for name, colour in result["by_color"].items():
+        assert result["filter_pad_s"][name] is None, name
+        assert {"ppg:too_short_for_filter", "pat:ppg_not_usable"} <= set(
+            colour["flags"]), name
+        assert colour["pat_validity"] is None, name
+        assert colour["features"]["ppg_std"] is None, name
+        assert colour["fiducials"]["foot_times_s"] == [], name
+        assert colour["fiducials"]["r_times_s"], name
+    assert chosen["features"]["pat_median_ms"] is None
+
+
+@pytest.mark.parametrize("at_s, counted", [(36.0, False), (38.0, True)])
+def test_fast_recovery_counts_only_in_the_ecg_the_filter_used(tmp_path, at_s, counted):
+    # A lost ECG packet at 37 s cuts the padding of the window [40, 70) s to the
+    # 3 s after it: fast recovery before the gap reaches no filtered sample.
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),),
+                       drop_packets=(("0xE1", 1184),), **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec,
+                           mutate_series=_ecg_codes_at(at_s, at_s + 0.01, 120000, etag=1))
+    assert result["filter_pad_s"]["ecg"] == pytest.approx(40.0 - 37.03125, abs=0.01)
+    assert (result["hardware_quality"]["ecg_fast_recovery_samples"] > 0) is counted
+    assert ("ecg:fast_recovery" in result["hardware_flags"]) is counted
+
+
+def test_window_flat_inside_keeps_its_flag_despite_the_padding(tmp_path):
+    # Green held at one code over the whole window [40, 70) s, moving in the 5 s
+    # before it: the window is processed alone, as before v5, and stays flat
+    # instead of carrying the filter's tail from the padding.
+    def hold(series):
+        s = series["0xF1"]
+        s.value[(s.t_us >= 41e6) & (s.t_us < 71e6)] = 100000
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, _, _, _ = _run(tmp_path, spec, mutate_series=hold)
+    assert result["filter_pad_s"]["green"] is None
+    assert "ppg:flat" in result["by_color"]["green"]["flags"]
+    assert result["filter_pad_s"]["red"] == pytest.approx(fe.FILTER_PAD_S, abs=0.01)

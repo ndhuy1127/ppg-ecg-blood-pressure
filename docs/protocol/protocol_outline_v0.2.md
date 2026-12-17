@@ -1,7 +1,7 @@
 # Khung protocol nghiên cứu thực nghiệm (Protocol Outline), phiên bản v0.3
 
 > **Phiên bản:** v0.3, thay cho v0.2 (bản trước nữa: [v0.1](protocol_outline_v0.1.md)). Tên file vẫn giữ `v0.2` để không làm gãy liên kết.
-> **Ngày lập:** 2026-09-22. **Cập nhật:** 2026-11-16 (mục 8.1: dừng đánh dấu tay PulseDB, phải chốt định nghĩa foot trước khi đánh dấu trên dữ liệu thiết bị); 2026-11-15 (nhãn của các mục đã chốt trong SAP v1; mục 9.2 ghi CI và đa kiểm định theo SAP mục 5–6); 2026-11-12 (mục 6.5: P2 theo ΔSBP có dấu của M2, ngưỡng báo động 10 mmHg; R3 chỉ để mô tả; theo SAP v1); 2026-10-14 (v0.1: đồng bộ với RQ v0.2, với yêu cầu phần cứng V0 và với nguồn bổ sung); 2026-10-21 (v0.2); 2026-10-22 (sửa theo review); 2026-10-29 (v0.3); 2026-10-30 (dẫn N7 cho dạng bài của M2; ngưỡng P2/R3 dùng các kịch bản δ khai báo trước; mục 4.1: trần tuyển 35, mục tiêu ≥ 25 người đạt chuẩn, giới hạn công suất và luật dừng tuyển); 2026-10-31 (rà soát hồ sơ đạo đức: mô tả thiết kế ở mục 3, L1/L4/L5 chép đúng phiếu sàng lọc, cách đo hai tay, liên kết tới đề cương nộp hội đồng; số mục của các file hồ sơ đổi theo bản viết lại).
+> **Ngày lập:** 2026-09-22. **Cập nhật:** 2026-12-12 (mục 5.2: ghi lý do bố trí điện cực theo hướng thiết bị đeo tay và các chỗ còn khác); 2026-12-10 (mục 5.1, 5.2, 12 và rủi ro kỹ thuật: điện cực LA dời lên mặt lòng cẳng tay trái, chốt 2026-12-10); 2026-11-27 (mục 6.4 "Số lần bơm" và mục 11: chỉ đo lại ở M0, cử động phải được ghi trước `t0`, một nhãn cho mỗi vị trí; theo SAP v1 mục 2); 2026-11-21 (mục 3, 4.1, 6.4, 9.1: mỗi người 2 phiên, phiên 2 cách phiên 1 từ 7 ngày tới 4 tuần, không có phiên 3; công suất 7–10 buổi/tuần; chốt 2026-11-19 cùng hạn kết thúc đề tài đầu tháng 7/2027; theo [hồ sơ đạo đức](../ethics/README.md) sửa cùng ngày); 2026-11-16 (mục 8.1: dừng đánh dấu tay PulseDB, phải chốt định nghĩa foot trước khi đánh dấu trên dữ liệu thiết bị); 2026-11-15 (nhãn của các mục đã chốt trong SAP v1; mục 9.2 ghi CI và đa kiểm định theo SAP mục 5–6); 2026-11-12 (mục 6.5: P2 theo ΔSBP có dấu của M2, ngưỡng báo động 10 mmHg; R3 chỉ để mô tả; theo SAP v1); 2026-10-14 (v0.1: đồng bộ với RQ v0.2, với yêu cầu phần cứng V0 và với nguồn bổ sung); 2026-10-21 (v0.2); 2026-10-22 (sửa theo review); 2026-10-29 (v0.3); 2026-10-30 (dẫn N7 cho dạng bài của M2; ngưỡng P2/R3 dùng các kịch bản δ khai báo trước; mục 4.1: trần tuyển 35, mục tiêu ≥ 25 người đạt chuẩn, giới hạn công suất và luật dừng tuyển); 2026-10-31 (rà soát hồ sơ đạo đức: mô tả thiết kế ở mục 3, L1/L4/L5 chép đúng phiếu sàng lọc, cách đo hai tay, liên kết tới đề cương nộp hội đồng; số mục của các file hồ sơ đổi theo bản viết lại).
 > **Lưu ý:** Chưa thu dữ liệu trên người, và chỉ thu sau khi có phê duyệt đạo đức. Phân bổ tay và điện cực ở mục 5.1–5.2 đã được xác nhận về phần cứng ngày 2026-10-23. Các nghiệm pháp ở 6.4–6.5 chưa được hội đồng đạo đức duyệt. Những mục ghi "đề xuất của nhóm, chờ thầy/hội đồng" trong v0.3 là phương án mặc định mang đi xin ý kiến, chưa phải quyết định cuối cùng.
 
 **Changelog v0.3 (2026-10-29):** chốt các mục thiết kế nghiên cứu còn mở để chuẩn bị hồ sơ đạo đức.
@@ -55,9 +55,11 @@
 ## 3. Thiết kế nghiên cứu (Study Design)
 
 - **Hình thức:** nghiên cứu thực nghiệm tiến cứu trên người tình nguyện khỏe mạnh, đo lặp lại theo thời gian (repeated-measures longitudinal design), có hai nghiệm pháp sinh lý không dùng thuốc (6.4). Sửa 2026-10-31 theo rà soát hồ sơ: bản trước gọi là "quan sát" (observational), không đúng khi nghiệm pháp do nhóm chỉ định.
-- **Cấu trúc phiên đo (chốt 2026-10-29; cửa sổ tối đa là đề xuất của nhóm, chờ thầy/hội đồng):** mục tiêu là 3 phiên độc lập (`session_id`) cho mỗi người, tối thiểu 2. Người có ≥ 2 phiên hợp lệ vẫn được đưa vào phân tích RQ1. Phiên 2 cách phiên 1 ít nhất 1 ngày, và mọi phiên nằm trong 4 tuần kể từ phiên 1. Con số 4 tuần chưa có nguồn; nhóm chọn theo lịch thu Tuần 12–18. Không có hai phiên nào cùng ngày. Giờ bắt đầu phiên được ghi vào metadata; các phiên không bắt buộc cùng khung giờ.
+- **Cấu trúc phiên đo (chốt 2026-11-19, thay bản 2026-10-29):** mỗi người đúng 2 phiên độc lập (`session_id`). Phiên 2 cách phiên 1 ít nhất 7 ngày và nằm trong 4 tuần kể từ phiên 1; khi đặt phiên 1 thì đặt luôn phiên 2. Không có phiên 3. Giờ bắt đầu phiên được ghi vào metadata; hai phiên không bắt buộc cùng khung giờ. Lịch thu chính: phiên 1 cuối cùng 2027-04-29, phiên cuối 2027-05-14, khóa dữ liệu 2027-05-21 (đề tài kết thúc đầu tháng 7/2027).
+  - **Lý do:** mô phỏng độ nhạy ([SAP v1](sap_v1.md) mục 9, kết quả 1; chỉ dựa trên giả định) cho thấy cùng số buổi thì 2 hay 3 phiên mỗi người cho CI gần như bằng nhau, nên ưu tiên nhiều người hơn. Khoảng ≥ 7 ngày khác S4 (≥ 24 giờ). Cái giá là ít dữ liệu lặp lại trong người, và kết quả chỉ nói về sai số ở khoảng 7 ngày tới 4 tuần, không suy ra thời hạn của hiệu chuẩn. Con số 4 tuần vẫn chưa có nguồn.
+  - **Bản 2026-10-29 (bỏ):** mục tiêu 3 phiên, tối thiểu 2; phiên 2 cách phiên 1 ít nhất 1 ngày, mọi phiên trong 4 tuần.
   - **Phiên 1 (Calibration Session):** mốc hiệu chuẩn $\text{BP}_0$ là trung bình các lần cuff M0 hợp lệ của phiên 1. $\text{PAT}_0$ và đặc trưng nền lấy từ cửa sổ của chính các lần cuff M0 đó.
-  - **Phiên 2 trở đi (Evaluation Sessions):** dùng để đánh giá khả năng theo dõi $\Delta\text{BP}$ ở các phiên sau (endpoint ở mục 6.4).
+  - **Phiên 2 (Evaluation Session):** dùng để đánh giá khả năng theo dõi $\Delta\text{BP}$ (endpoint ở mục 6.4). Người chỉ có phiên 1 không đạt chuẩn và không vào RQ1.
   - Phiên nào cũng theo cùng một trình tự: nghỉ ổn định (6.1), M0, rồi M1, M2 (6.4) nếu hội đồng đã duyệt và người tham gia đồng ý với từng nghiệm pháp.
 - **Hệ quả cần lưu ý:** Ở người trẻ khỏe mạnh đo lúc nghỉ, $\Delta\text{BP}$ giữa các phiên có thể nhỏ. Khi đó baseline zero-change (dự đoán $\Delta\text{BP} = 0$) đã có sai số thấp, và mô hình khó cho thấy khác biệt. Mukkamala et al. (2021, [10.1161/HYPERTENSIONAHA.121.17747](https://doi.org/10.1161/HYPERTENSIONAHA.121.17747)) chỉ ra rằng thiết bị có hiệu chuẩn có thể trông chính xác chỉ vì BP ít thay đổi. Vì vậy, cùng với sai số của mô hình, phải báo cáo sai số của baseline chỉ dùng BP hiệu chuẩn và độ lệch chuẩn của $\Delta\text{BP}$ tham chiếu.
 
@@ -67,15 +69,15 @@
 
 ### 4.1. Cỡ mẫu dự kiến
 - Mức tối thiểu là **≥ 15 người đạt chuẩn** (định nghĩa ở [kịch bản bài báo](../paper_scenarios_v0.1.md)); **mục tiêu là ≥ 25 người đạt chuẩn**. Tuyển tối đa **35** tình nguyện viên khỏe mạnh (sinh viên hoặc cán bộ tại trường, 18–35 tuổi) để bù cho người bỏ cuộc hoặc mất ECG. Trần 35 tính mọi người tham gia, kể cả người làm pilot. Mức tối thiểu và mục tiêu chỉ tính người ngoài pilot, vì người có dữ liệu đã dùng để khóa các lựa chọn thì không vào vòng đánh giá (mục 9.1). Trần tuyển được ghi trong hồ sơ, nên muốn tăng về sau thì phải xin sửa đổi.
-- **Sửa 2026-10-30:** thầy góp ý nên tăng cỡ mẫu để kết quả đáng tin hơn, nên trần tăng từ 25 lên 35 và thêm mục tiêu ≥ 25 người. Hai con số này là đề xuất của nhóm, chưa có nguồn, chờ thầy/hội đồng chốt. Căn cứ:
+- **Sửa 2026-10-30:** thầy góp ý nên tăng cỡ mẫu để kết quả đáng tin hơn, nên trần tăng từ 25 lên 35 và thêm mục tiêu ≥ 25 người. Hai con số này chưa có nguồn, chốt 2026-12-10; hội đồng đạo đức vẫn duyệt cùng hồ sơ. Căn cứ:
   - Yavarimanesh et al. (2022, N18) ước tính cần 31 người cho một phép so sánh tương tự ([RQ](../research_questions_v0.1.md) mục 4.G);
   - với trần 25, sau khi trừ 2–3 người pilot và người bỏ cuộc hay bị loại, chỉ còn khoảng 20 người phân tích được (ước tính của nhóm, giả định hao hụt 10–15%, chưa có số liệu).
-- **Giới hạn công suất:** nhóm có một bộ thiết bị, mỗi lúc đo một người. Ước tính của nhóm là khoảng 8–10 buổi mỗi tuần, tức khoảng 50–60 buổi cho đợt thu chính. Ví dụ, 25 người × 2 phiên là 50 buổi, còn 25 người × 3 phiên là 75 buổi. Vì vậy, số buổi là giới hạn thật, và mục tiêu ≥ 25 người có thể buộc một phần người tham gia chỉ làm 2 phiên.
-- **Luật dừng tuyển (đề xuất 2026-10-30; ý 1 chốt 2026-11-12 theo [SAP v1](sap_v1.md) mục 9; ý 2 và 3 chưa có trong SAP, chờ duyệt):**
-  - Số người cần tuyển $N$ và cách phân bổ phiên được chốt sau pilot, bằng mô phỏng độ nhạy ở [RQ](../research_questions_v0.1.md) mục 4.E, rồi ghi vào SAP trước khi thu dữ liệu chính. Mô phỏng so cả hai cách dùng cùng một số buổi: nhiều người với 2 phiên, hay ít người hơn với 3 phiên.
-  - Nhóm ngừng tuyển người mới khi đủ $N$ người có phiên 1 đạt, hoặc khi hết cửa sổ thu dữ liệu chính đã lên lịch, tùy điều nào đến trước.
+- **Giới hạn công suất (sửa 2026-11-21):** nhóm có một bộ thiết bị, mỗi lúc đo một người. Lập kế hoạch theo khoảng 7 buổi mỗi tuần, tới 10 buổi mỗi tuần khi có thêm 2 người trực đã huấn luyện (chốt 2026-11-19). Mỗi người 2 phiên (mục 3), nên 25 người là 50 buổi và 32 người là 64 buổi, chưa kể pilot và buổi hỏng. Với khoảng 85 % người vào thu chính đạt chuẩn, cần khoảng 32 người vào thu chính để có xác suất cao đạt mục tiêu 25 (ước tính của nhóm, giả định độc lập, chưa có số liệu).
+- **Luật dừng tuyển (đề xuất 2026-10-30; ý 1 chốt 2026-11-12 theo [SAP v1](sap_v1.md) mục 9, sửa 2026-11-21 khi số phiên cố định là 2; ý 2 và 3 chốt 2026-12-10):**
+  - Số người cần tuyển $N$ được chốt sau pilot, bằng mô phỏng độ nhạy ở [RQ](../research_questions_v0.1.md) mục 4.E và [SAP v1](sap_v1.md) mục 9, rồi ghi vào SAP trước khi thu dữ liệu chính. Số phiên mỗi người cố định là 2, nên không còn chọn cách phân bổ phiên.
+  - Nhóm ngừng tuyển người mới khi đủ $N$ người có phiên 1 đạt, hoặc khi hết cửa sổ thu dữ liệu chính đã lên lịch (phiên 1 cuối cùng 2027-04-29), tùy điều nào đến trước.
   - Quyết định dừng hay tuyển tiếp không dựa trên kết quả RQ1. Không xem sai số của mô hình trước khi dừng tuyển, để tránh tuyển thêm cho tới khi kết quả "đẹp".
-- Đây là cỡ mẫu khả thi cho giai đoạn thử nghiệm nguyên mẫu (feasibility), chưa dựa trên phân tích power. Với 2–3 phiên mỗi người và ít nhất 2 lần cuff hợp lệ mỗi phiên ([RQ](../research_questions_v0.1.md), mục 4.G), 15 người cho tối thiểu $15 \times 2 \times 2 = 60$ lần cuff hợp lệ, còn 25 người cho tối thiểu $25 \times 2 \times 2 = 100$ lần, chưa kể cuff nghiệm pháp. Các lần đo này lặp lại trên cùng một người nên **không phải quan sát độc lập**. Đơn vị cho kiểm định cặp là người. Cỡ mẫu chính thức cần được tính lại từ dữ liệu pilot.
+- Đây là cỡ mẫu khả thi cho giai đoạn thử nghiệm nguyên mẫu (feasibility), chưa dựa trên phân tích power. Với 2 phiên mỗi người và ít nhất 2 lần cuff hợp lệ mỗi phiên ([RQ](../research_questions_v0.1.md), mục 4.G), 15 người cho tối thiểu $15 \times 2 \times 2 = 60$ lần cuff hợp lệ, còn 25 người cho tối thiểu $25 \times 2 \times 2 = 100$ lần, chưa kể cuff nghiệm pháp. Các lần đo này lặp lại trên cùng một người nên **không phải quan sát độc lập**. Đơn vị cho kiểm định cặp là người. Cỡ mẫu chính thức cần được tính lại từ dữ liệu pilot.
 
 Tiêu chí chọn và loại (chốt 2026-10-29) chỉ có một nguồn là
 [eligibility_screening_v0.1.md](../ethics/eligibility_screening_v0.1.md): tiêu chí chọn ở
@@ -106,11 +108,11 @@ Tiêu chí loại trừ là L1–L9 của phiếu sàng lọc:
 L9 cũ (Raynaud, bệnh bàn chân; chỉ cần cho M3) đã bỏ ngày 2026-10-29 cùng với M3. L10 cũ
 đổi số thành L9.
 
-**Đo hai tay (chốt 2026-10-29; ngưỡng là đề xuất, chờ thầy/bác sĩ):** ở buổi 1, trước khi gắn
+**Đo hai tay (chốt 2026-10-29; ngưỡng chốt 2026-12-10):** ở buổi 1, trước khi gắn
 thiết bị, đo huyết áp mỗi tay một lần bằng máy cuff của nghiên cứu. Hai lần đo này chỉ để sàng
 lọc; ngoài hai lần này, mọi lần đo cuff đều ở tay phải (K1, mục 5.4) và không đổi bên. Nếu SBP hai tay chênh nhau ≥ 10 mmHg thì vẫn đo ở tay phải,
 gắn cờ `interarm_diff` trong metadata, báo số người có cờ và làm phân tích độ nhạy loại những
-người này. Ngưỡng 10 mmHg chưa có nguồn. Hai lần đo này không phải nhãn. Đề xuất 2026-10-31 (rà soát hồ sơ, chờ thầy): đo sau ít nhất 5 phút ngồi nghỉ, tay phải trước, cách nhau ít nhất 2 phút; ngưỡng dừng 180/110 áp cho cả hai lần đo; khi chênh ≥ 10 mmHg thì báo số đo hai tay cho người tham gia ([phiếu sàng lọc](../ethics/eligibility_screening_v0.1.md) mục 3).
+người này. Ngưỡng 10 mmHg chưa có nguồn. Hai lần đo này không phải nhãn. Đề xuất 2026-10-31, chốt 2026-12-10: đo sau ít nhất 5 phút ngồi nghỉ, tay phải trước, cách nhau ít nhất 2 phút; ngưỡng dừng 180/110 áp cho cả hai lần đo; khi chênh ≥ 10 mmHg thì báo số đo hai tay cho người tham gia ([phiếu sàng lọc](../ethics/eligibility_screening_v0.1.md) mục 3).
 
 ---
 
@@ -147,13 +149,14 @@ Theo [custom_board_proposal.md, Phần A](../../configs/hardware/custom_board_pr
   đóng ứng dụng.
 - **ECG:** dùng **ba** điện cực dán Ag/AgCl có gel, loại dùng một lần (LA, RA và RL tham
   chiếu), nối qua cáp 3 điện cực đi kèm kit và jack 3,5 mm của breakout. Đạo trình I lấy giữa
-  **hai cổ tay** (chốt 2026-10-23, vị trí ở 5.2). **Trên người chỉ dùng cấu hình này**
+  **hai tay**, cẳng tay trái (LA) và cổ tay phải (RA) (chốt 2026-10-23; LA dời từ cổ tay lên
+  cẳng tay, chốt 2026-12-10; vị trí ở 5.2). **Trên người chỉ dùng cấu hình này**
   (chốt 2026-10-29). Điện cực khô
   ([Hai_phuong_an_dien_cuc_ECG.md](../../hardware/Hai_phuong_an_dien_cuc_ECG.md)) và cấu hình
   hai điện cực (bỏ RL, bật lead bias nội) không thuộc hồ sơ đạo đức lần này. Hai phương án này
   chỉ được thử trên bàn, không có người, hoặc đưa vào sau pilot bằng sửa đổi đạo đức; khi đó
   phải thêm chúng vào phiếu thông tin, phiếu đồng thuận và L6.
-- **Cuff (tiêu chí chốt 2026-10-29, đề xuất của nhóm, chờ thầy):** nhãn chính lấy từ máy đo
+- **Cuff (tiêu chí chốt 2026-10-29):** nhãn chính lấy từ máy đo
   bắp tay tự động (dao động ký) có kết quả validation đã công bố cho đúng model đó. Nếu mượn
   được thiết bị đo huyết áp liên tục thì thiết bị này chỉ làm tham chiếu phụ, không thay nhãn
   cuff (mục 7.1). Model chưa được chọn (mục 12). Phải chọn trước khi nộp hồ sơ, vì dải cỡ vòng
@@ -175,12 +178,41 @@ giữ ngón tay trong lúc cuff bơm.
 | --- | --- | --- |
 | Bo PPG cổ tay | Mặt lưng cổ tay **trái**, cách mỏm trâm trụ khoảng 1,5–2,0 cm (như v0.1); vị trí cố định cho mọi người, tay thuận ghi vào metadata | Không đổi bên giữa những người tham gia hay giữa các lượt đo, để tránh thêm biến số |
 | Cuff đối chứng | Bắp tay **phải**, ngang tim, vòng bít đúng cỡ | Khác tay với PPG (5.4, K1) |
-| Điện cực LA (ECGP) | Cổ tay **trái**, mặt lòng, không nằm dưới dây đeo hay bo PPG | Phía tay trái của đạo trình I |
+| Điện cực LA (ECGP) | Cẳng tay **trái**, mặt lòng, cách nếp cổ tay 8–10 cm, ngoài đường dây đeo và bo PPG (chốt 2026-12-10; trước đó: mặt lòng cổ tay trái) | Phía tay trái của đạo trình I. Lần thử 02/12, laptop chạy pin ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.9, "ECG khi chạy pin và vị trí LA"): LA ở mặt lòng cổ tay, dưới đường dây velcro, cho cú nhảy điện lặp lại hay mất QRS; dời lên cẳng tay và **lót nilon dưới bo** thì 7/8 đoạn 15 s tốt; bỏ nilon thì 19–20 R mỗi 15 s, nhiễu khoảng 6 mV. Đây là kết quả thử bố trí, chưa phải nghiệm thu cách điện của bo |
 | Điện cực RA (ECGN) | Cổ tay **phải**, mặt lòng | Phía tay phải, nằm xa cuff ở bắp tay. Điện cực 4 × 3,3 cm dán vừa, không cần loại nhỏ dành cho ngón tay |
 | Điện cực RL (tham chiếu, VCM) | Cẳng tay **trái**, mặt lòng, cách LA khoảng 5 cm về phía khuỷu | Mặt lòng cổ tay không đủ chỗ cho hai miếng dán; tay đeo cuff chỉ mang một dây điện cực |
-| Cực tính | Tay trái là cực dương của đạo trình I: LA → ECGP (vòng giữa, ring của jack), RA → ECGN (đầu, tip), RL → sleeve → VCM qua R3 (theo schematic `pc_max30001_brk_v1.0`; bo nhận về là v2 `03/24`, phải đo xác nhận); tắt lead bias nội (`custom_board_proposal.md` A.2) | `ecg_polarity = 1`. Màu nắp đầu bấm khác nhau tùy lô cáp, nên phải đo thông mạch giữa đầu bấm và tip/ring/sleeve trước buổi đo đầu tiên |
+| Cực tính | Tay trái là cực dương của đạo trình I: LA → ECGP (vòng giữa, ring của jack), RA → ECGN (đầu, tip), RL → sleeve → VCM qua R3 trên breakout (breakout không sửa, chốt 2026-11-19; không dùng đầu chuyển ECG, chốt 2026-11-26; theo schematic `pc_max30001_brk_v1.0`; bo nhận về là v2 `03/24`, phải đo xác nhận); tắt lead bias nội (`custom_board_proposal.md` A.2) | `ecg_polarity = 1`. Màu nắp đầu bấm khác nhau tùy lô cáp, nên phải đo thông mạch giữa đầu bấm và tip/ring/sleeve trước buổi đo đầu tiên |
 | Cáp | Cáp dẹt PPG và dây điện cực đi dọc cẳng tay, cố định bằng băng dính y tế, không kéo căng bo PPG | Giảm nhiễu do cáp lay động |
 | Tư thế | Như mục 5.3 | |
+
+Vị trí LA ở cẳng tay (chốt 2026-12-10) cần ghi đồng bộ vào phiếu thông tin, phiếu đồng thuận
+và sơ đồ đặt điện cực trước pilot; các phiếu hiện còn ghi cổ tay.
+
+**Lý do bố trí điện cực: gần với thiết bị đeo tay (ghi 2026-12-12).** Bố trí trên được chọn để
+giống nhất có thể với một thiết bị đeo cổ tay có điện cực khô: một điện cực ở mặt đáy vòng áp
+cổ tay trái, một điện cực ở mặt trên do tay phải chạm. Cả hai cùng là đạo trình I giữa hai tay;
+PPG ở cùng vị trí mặt lưng cổ tay trái. Đặc trưng chính của RQ1 là thời điểm đỉnh R (cho PAT) và
+đặc trưng PPG, nên phần này có cơ sở chuyển sang thiết bị đeo dùng cùng chip. Những chỗ còn khác
+với thiết bị đeo, cần kiểm riêng khi chuyển:
+
+- **Vị trí LA:** nay ở cẳng tay, không ở cổ tay dưới dây đeo. Trên thiết bị đeo, điện cực đáy
+  buộc phải nằm sát bo PPG và dưới dây, đúng chỗ lần thử 02/12 cho cú nhảy điện và mất QRS (bảng
+  trên, dòng LA). Nguyên nhân chưa tách được (bo PPG, dây đeo hay lực ép), nên cần thử cơ khí
+  trước khi thiết kế vòng.
+- **Số điện cực:** ở đây có ba điện cực, LA và RL cùng ở tay trái, RA ở tay phải; vòng đeo giữ
+  được bố trí này nếu mặt đáy có hai điện cực (LA, RL) và mặt trên một điện cực (RA). Bản hai
+  điện cực dùng phân cực nội của MAX30001 thì nhạy hơn với chênh trở kháng tiếp xúc và nhiễu
+  50 Hz; khác biệt này đổi nhiễu, ít đổi thời điểm R.
+- **Lực chạm của ngón tay:** khi tay phải ấn lên điện cực mặt trên, lực truyền xuống bo PPG và có
+  thể đổi chân sóng, độ rộng xung và biên độ, kể cả khi ECG tốt.
+- **Gel và khô:** điện cực khô có trở kháng cao và đổi theo lực ép, mồ hôi, cử động, nên nhiễu
+  nhiều hơn và tỉ lệ nhịp phát hiện được R có thể thấp hơn.
+- **Liên tục và chạm tay:** ở đây có ECG suốt buổi; trên thiết bị đeo chỉ có ECG khi tay phải chạm
+  điện cực mặt trên. Cửa sổ 20–30 s trước cuff (6.2) tương ứng với một lần chạm khoảng 30 s.
+
+Dữ liệu nghiên cứu vẫn chỉ thu bằng bố trí ở bảng trên. Dùng mô hình học từ dữ liệu này trên
+thiết bị đeo cần một phép kiểm chuyển miền trên thành viên nhóm (tỉ lệ phát hiện R, phân bố PAT,
+đặc trưng PPG giữa hai cấu hình), không thuộc nghiên cứu này.
 
 **Phương án B cũ** (điện cực ở cổ tay phải và ngón tay trái) không còn dùng. Phương án A đã
 dời RA từ ngón trỏ sang cổ tay phải, nên không còn vướng việc dán điện cực lên ngón tay. Chiều
@@ -272,6 +304,27 @@ Kết luận (trên giấy, 2026-10-22; sửa 2026-10-29 khi bỏ M3, M4):
       (`outside_dc_range`).
    5. Khóa mã của từng màu và ghi vào metadata phiên.
 
+   **Dải ADC (chốt 2026-11-26; báo cáo bring-up 2026-11-20 mục 12.6).**
+   `SPO2_ADC_RGE` là một hằng số cho cả nghiên cứu, đặt khi biên dịch firmware và đọc lại trong
+   `0xD2`; không chỉnh theo người. Bring-up cho thấy ở mặt lưng cổ tay, với 16 384 nA, màu xanh
+   chỉ khoảng 0,5 % thang ở mã mặc định và theo ước lượng tuyến tính không đạt 30 % dưới trần.
+   - Chọn dải trước người tham gia đầu tiên: trên cổ tay một thành viên nhóm, đeo bằng dây thật, thử
+     16 384, 8 192 và 4 096 nA; có tháo ra đeo lại, đổi độ chặt dây trong mức dự kiến, cử động cổ
+     tay và đổi ánh sáng. Ghi DC và khoảng cách tới trần từng màu, số mẫu bão hòa, `ALC_OVF`, biên độ
+     và nhiễu trong dải của màu xanh, tỉ lệ nhịp có chân sóng. Không xem huyết áp.
+   - Chọn **dải rộng nhất** mà màu xanh đạt tiêu chí chân sóng ghi trước lần thử (tỉ lệ nhịp có chân
+     sóng và không bão hòa); DC 30–70 % của đỏ và IR là mục tiêu phụ. Giá trị chọn là giá trị tạm
+     cho pilot; kiểm trên nhiều cổ tay ở pilot, ca không đạt vẫn tính vào mẫu số.
+   - Màu xanh vẫn là màu chính. Không thêm vòng chỉnh để đẩy màu xanh lên tới trần: dừng theo bước 4;
+     `outside_dc_range` của màu xanh chỉ để mô tả, không loại dữ liệu.
+   - **Chốt tạm 2026-12-03: 16 384 nA (`SPO2_ADC_RGE` = 3) cho pilot**, theo tiêu chí ghi trước ở
+     [báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.9.
+     - 16 384 nA đạt ở cả 10 cửa sổ (độ phủ 0,92–1,0). 8 192 nA chưa xác định. Phép kiểm độ ổn định
+       bằng lượt lặp C1 chưa đánh giá được.
+     - Đây là mặc định của firmware.
+     - Ở mặt lưng cổ tay, với dải này: xanh khoảng 1 % thang ở mã `0x2A` (ngoài khoảng 30–70 %), đỏ
+       khoảng 19 %, IR khoảng 32 %.
+
    **Buổi sau lệch thang (chốt 2026-10-29):** giữ nguyên mã đã khóa. Chỉ khi cửa sổ M0 đầu
    tiên có mẫu chạm trần ADC quá 5% thời gian thì mới chỉnh lại **một lần** theo quy trình
    trên. Lần chỉnh này được ghi là sai lệch protocol, và phiên đó mang cờ `led_readjusted`. Biên
@@ -352,11 +405,11 @@ Thứ tự trong một buổi (đề xuất của nhóm 2026-10-29, chưa có ng
 kéo sang lúc thở chậm. Nếu trung bình M0 của buổi có SBP ≥ 140 mmHg hoặc DBP ≥ 90 mmHg thì
 không làm M1, M2. Nếu có lần cuff nào có SBP ≥ 180 mmHg hoặc DBP ≥ 110 mmHg thì dừng buổi
 ([an toàn buổi đo](../ethics/session_safety_stopping_v0.1.md) mục 6, đề xuất 2026-10-29,
-chờ thầy). Tiêu chí "BP đã về gần nền" trước M2: **chưa khóa, chưa có nguồn**. Mỗi lần đo
+chốt 2026-12-10). Tiêu chí "BP đã về gần nền" trước M2: **chưa khóa, chưa có nguồn**. Mỗi lần đo
 cuff vẫn chỉ là một nhãn; nhiều cửa sổ trong cùng một nghiệm pháp không thành nhiều nhãn.
 
 **Trục thời gian đo cuff** (chốt 2026-10-29, đóng hai mâu thuẫn ghi nhận ngày 2026-10-22; các
-khoảng chờ là đề xuất của nhóm, chưa có nguồn, chờ thầy). Ký hiệu như ở 6.2: `t0` là lúc bấm
+khoảng chờ chưa có nguồn, chốt 2026-12-10). Ký hiệu như ở 6.2: `t0` là lúc bấm
 cuff, cửa sổ tín hiệu là `[t0 − L, t0)`.
 
 - **M1:** người vận hành ghi lúc bắt đầu thở chậm bằng sự kiện mã 4 (`OPERATOR_MARK`) gửi từ
@@ -409,7 +462,11 @@ cuff, cửa sổ tín hiệu là `[t0 − L, t0)`.
 
 - Theo kế hoạch, M0 đo hai lần, M1 và M2 mỗi nghiệm pháp một lần, tổng cộng 4 lần mỗi buổi.
   Trần là 6 lần mỗi buổi, trong đó có tối đa 2 lần đo lại, dùng khi máy xả bình thường nhưng
-  không ra kết quả, hoặc khi lượt đo bị cử động. Nếu máy gặp lỗi bơm không xả, bơm quá mức hoặc
+  không ra kết quả, hoặc khi lượt đo bị cử động. **Sửa 2026-11-27 (chốt, [SAP v1](sap_v1.md) mục
+  2):** chỉ đo lại ở M0; "bị cử động" nghĩa là người vận hành thấy cử động trong 60 s trước cuff
+  và ghi lại (sự kiện mã 4 loại cử động) trước khi bấm `t0`. Không đo lại ở M1, M2, vì lượt đo
+  lại sau 2 phút nghỉ rơi vào thời điểm khác của nghiệm pháp; vị trí đó để trống nhãn. Mỗi vị trí
+  trong lịch chỉ cho một nhãn: lượt hợp lệ đầu tiên. Nếu máy gặp lỗi bơm không xả, bơm quá mức hoặc
   lỗi phần cứng thì dừng buổi theo
   [an toàn buổi đo](../ethics/session_safety_stopping_v0.1.md) mục 4 và không đo lại. Buổi
   chỉ có M0 thì tối đa 4 lần.
@@ -420,9 +477,13 @@ cuff, cửa sổ tín hiệu là `[t0 − L, t0)`.
   M0–M2 là khoảng 60–80 phút; buổi 1 dài hơn vì có thêm bước đo chu vi bắp tay, đo hai tay
   và chỉnh LED. Ước tính
   này chưa có nguồn. Sau buổi diễn tập, trần này chỉ được giảm.
-- Mỗi người tối đa 3 buổi, trong cửa sổ 4 tuần (mục 3).
+- Mỗi người 2 buổi, buổi 2 cách buổi 1 từ 7 ngày tới 4 tuần (mục 3; sửa 2026-11-21, bản trước
+  ghi tối đa 3 buổi trong cửa sổ 4 tuần).
 
 ### 6.5. Tiêu chí biên độ ΔBP kiểm ở pilot — **CHỐT 2026-11-12, KHÓA TRƯỚC PILOT**
+
+Người làm pilot (2–3 người) theo đúng lịch 2 phiên của mục 3, như người tham gia khác
+(sửa 2026-11-21; [đề cương nộp hội đồng](../ethics/committee_protocol_v0.1.md) mục 6.5).
 
 Định nghĩa trong pilot: ΔBP của một lần cuff trong nghiệm pháp bằng giá trị cuff đó trừ
 trung bình các lần cuff M0 cùng buổi, tính riêng cho SBP và DBP.
@@ -532,7 +593,7 @@ $$\mathrm{PAT} = t_{\mathrm{PPG,foot}} - t_{\mathrm{ECG,Rpeak}}$$
   - đạo hàm bậc hai cực đại ($d^2\text{PPG}/dt^2$);
   - cực tiểu trước sườn lên (`valley_min`; thêm 2026-10-29, [Tuần 5](week05_fiducials_pat_validity.md)).
 
-  Mốc đánh dấu tay ở Tuần 5 là cực tiểu trước sườn lên, nên phương pháp tiếp tuyến gần như không thể đạt khi so với mốc tay. Khoảng PAT hợp lệ 80–400 ms chỉ dùng cho dữ liệu thiết bị; PulseDB dùng chế độ ghép riêng `pat-validity-pulsedb-v0` (Tuần 5 mục 3.1, chốt 2026-10-29). Phương pháp foot và quy tắc ghép nhịp vẫn chưa khóa. Chúng phải được khóa trên pilot/validation, không điều chỉnh theo test. Đánh dấu tay trên PulseDB đã dừng ngày 2026-11-16 vì định nghĩa foot không vận hành được nhất quán khi đáy có gờ hoặc đáy phẳng (Tuần 5 mục 9.7); trước khi đánh dấu tay trên dữ liệu thiết bị phải chốt một định nghĩa foot có quy tắc cho các trường hợp này, kèm hình ví dụ, và thử trên bản ghi ngoài tập thẩm định trước khi khóa.
+  Mốc đánh dấu tay ở Tuần 5 là cực tiểu trước sườn lên, nên phương pháp tiếp tuyến gần như không thể đạt khi so với mốc tay. Khoảng PAT hợp lệ 80–400 ms chỉ dùng cho dữ liệu thiết bị; PulseDB dùng chế độ ghép riêng `pat-validity-pulsedb-v0` (Tuần 5 mục 3.1, chốt 2026-10-29). Phương pháp foot và quy tắc ghép nhịp vẫn chưa khóa. Chúng phải được khóa trên pilot/validation, không điều chỉnh theo test. Đánh dấu tay trên PulseDB đã dừng ngày 2026-11-16 vì định nghĩa foot không vận hành được nhất quán khi đáy có gờ hoặc đáy phẳng (Tuần 5 mục 9.7); trước khi đánh dấu tay trên dữ liệu thiết bị phải chốt một định nghĩa foot có quy tắc cho các trường hợp này, kèm hình ví dụ, và thử trên bản ghi ngoài tập thẩm định trước khi khóa. Bản nháp `device-foot-v1` (2026-11-25): [device_ppg_foot_definition_v1.md](device_ppg_foot_definition_v1.md); hướng tín hiệu PPG của thiết bị (`ppg_polarity = −1`) đã chốt và cài cùng ngày, phần chân sóng chưa khóa.
 
 ### 8.2. Cảnh báo phương pháp luận: $\text{PAT} \neq \text{PTT}$
 - Nhóm nghiên cứu ghi nhận rõ:
@@ -563,7 +624,7 @@ $$\mathrm{PAT} = t_{\mathrm{PPG,foot}} - t_{\mathrm{ECG,Rpeak}}$$
 2. **Temporal Cross-Session Split (Đánh giá hiệu chuẩn cá nhân):**
    - Với người test của mỗi lượt ngoài:
      - `Session 1`: chỉ dùng làm mốc hiệu chuẩn ($\text{BP}_0$, $\text{PAT}_0$, $\text{Features}_0$, lấy từ M0; mục 3).
-     - Phiên 2 trở đi: mọi lần cuff hợp lệ dùng để kiểm tra dự đoán $\Delta\text{SBP}$ và $\Delta\text{DBP}$ (endpoint ở 6.4).
+     - Phiên 2: mọi lần cuff hợp lệ dùng để kiểm tra dự đoán $\Delta\text{SBP}$ và $\Delta\text{DBP}$ (endpoint ở 6.4).
      - Các lần cuff nghiệm pháp M1, M2 ở phiên 1 (đề xuất 2026-10-29; chốt 2026-11-12 cùng endpoint 8 của [SAP v1](sap_v1.md) mục 3): vòng ngoài sinh dự đoán cho các lần này trong cùng lần chạy. Các dự đoán này chỉ dùng cho RQ2b (cùng phiên so với khác phiên, [RQ](../research_questions_v0.1.md) mục 5.B), không dùng để hiệu chuẩn và không vào endpoint của RQ1.
    - Tuyệt đối không xáo trộn ngẫu nhiên dữ liệu giữa các phiên đo.
 
@@ -593,10 +654,10 @@ $$\mathrm{PAT} = t_{\mathrm{PPG,foot}} - t_{\mathrm{ECG,Rpeak}}$$
 
 | Rủi ro kỹ thuật | Khả năng | Mức độ | Biện pháp phòng ngừa và xử lý |
 |---|---|---|---|
-| ECG đạo trình I nhiễu, SNR thấp | Cao | Cao | Dùng điện cực dán Ag/AgCl cho đạo trình I qua hai tay (LA ở mặt lòng cổ tay trái, RA ở mặt lòng cổ tay phải, RL ở cẳng tay trái; mục 5.2). Thiết kế lọc dải thông khoảng $0{,}5 - 40\text{ Hz}$ và khuếch đại vi sai có CMRR cao (thông số cụ thể theo AFE được chọn). Thiết bị theo [custom_board_proposal.md, Phần A](../../configs/hardware/custom_board_proposal.md). Trên người chỉ dùng Ag/AgCl có gel; điện cực khô không thuộc hồ sơ lần này (mục 5.1). |
+| ECG đạo trình I nhiễu, SNR thấp | Cao | Cao | Dùng điện cực dán Ag/AgCl cho đạo trình I qua hai tay (LA ở mặt lòng cẳng tay trái, cách nếp cổ tay 8–10 cm, chốt 2026-12-10; RA ở mặt lòng cổ tay phải; RL ở cẳng tay trái, cách LA khoảng 5 cm; mục 5.2). Thiết kế lọc dải thông khoảng $0{,}5 - 40\text{ Hz}$ và khuếch đại vi sai có CMRR cao (thông số cụ thể theo AFE được chọn). Thiết bị theo [custom_board_proposal.md, Phần A](../../configs/hardware/custom_board_proposal.md). Trên người chỉ dùng Ag/AgCl có gel; điện cực khô không thuộc hồ sơ lần này (mục 5.1). |
 | Nhiễu trôi đường nền PPG do dây đeo lỏng | Trung bình | Trung bình | Thêm phần hiển thị SQI trực quan trên giao diện thu thập; hướng dẫn kỹ thuật viên siết vòng vừa đủ chặt trước khi bắt đầu đếm ngược 60 giây. |
 | Biên độ biến thiên huyết áp tự nhiên giữa các phiên quá nhỏ ($< 5\text{ mmHg}$) | Cao (từ 2026-10-29, khi chỉ còn M1, M2) | Cao | Dùng nghiệm pháp M1, M2 ở mục 6.4 và tiêu chí kiểm ở pilot (6.5), chỉ khi đã được duyệt đạo đức. Báo SD của ΔBP tham chiếu và sai số của baseline zero-change (mục 3). Nếu P2 thấp thì cùng thầy rà lại protocol, có thể xin sửa đổi để thêm nghiệm pháp (6.4, "Dự phòng"). |
-| Người tham gia cử động tay trong khi đo | Cao | Trung bình | Hiển thị SQI và cờ cử động (`motion-sqi-v0`) cho người vận hành. Khi có cử động trong cửa sổ trước cuff, người vận hành đánh dấu (sự kiện mã 4) và có thể đo lại sau thời gian nghỉ theo quy tắc an toàn. Mọi lượt, kể cả lượt có cử động, vẫn được giữ trong raw kèm cờ. Phân tích chính không loại theo SQI; lọc SQI là phân tích phụ đăng ký trước (7.3, chốt 2026-10-29), không quyết định ngay lúc đang đo, để RQ3 có dữ liệu SQI kém (sửa 2026-10-26; bản trước ghi là tự động hủy lượt đo). Việc đánh dấu dùng lệnh sự kiện mã 4 gửi từ PC. |
+| Người tham gia cử động tay trong khi đo | Cao | Trung bình | Hiển thị SQI và cờ cử động (`motion-sqi-v0`) cho người vận hành, chỉ để mô tả, không chặn thao tác. Khi **thấy** người tham gia cử động trong cửa sổ trước cuff, người vận hành đánh dấu (sự kiện mã 4) **trước khi bấm `t0`** và, nếu là M0, có thể đo lại sau thời gian nghỉ theo quy tắc an toàn; đèn trên màn hình không phải căn cứ để đo lại (sửa 2026-11-27, [SAP v1](sap_v1.md) mục 2). Mọi lượt, kể cả lượt có cử động, vẫn được giữ trong raw kèm cờ. Phân tích chính không loại theo SQI; lọc SQI là phân tích phụ đăng ký trước (7.3, chốt 2026-10-29), không quyết định ngay lúc đang đo, để RQ3 có dữ liệu SQI kém (sửa 2026-10-26; bản trước ghi là tự động hủy lượt đo). Việc đánh dấu dùng lệnh sự kiện mã 4 gửi từ PC. |
 
 ---
 
@@ -604,7 +665,7 @@ $$\mathrm{PAT} = t_{\mathrm{PPG,foot}} - t_{\mathrm{ECG,Rpeak}}$$
 
 > [!IMPORTANT]
 > **Checklist trước khi hoàn thiện protocol v1.0:**
-> 1. [x] Phân bổ tay/điện cực (mục 5.2): phương án A, ba điện cực gồm LA ở cổ tay trái, RA ở cổ tay phải, RL ở cẳng tay trái; cực tính LA → ECGP (chốt 2026-10-23). Còn phải kiểm K3–K5 ở mục 5.4 trên thành viên nhóm ở G2.
+> 1. [x] Phân bổ tay/điện cực (mục 5.2): phương án A, ba điện cực gồm LA ở cổ tay trái (dời lên cẳng tay trái, chốt 2026-12-10), RA ở cổ tay phải, RL ở cẳng tay trái; cực tính LA → ECGP (chốt 2026-10-23). Còn phải kiểm K3–K5 ở mục 5.4 trên thành viên nhóm ở G2.
 > 2. [ ] Định danh trong dữ liệu: `SESSION_ID`, timestamp vi giây và sự kiện cuff (packet `0xC1`; SBP/DBP nhập ở PC theo `event_id`) đã có trong Packet Schema V0.1/V0.2. `subject_id`, `session_id` của buổi nghiên cứu và mã LED đã khóa nằm trong metadata phiên `packet-session-metadata-v1` của logger `packet-logger-v3` (chốt 2026-10-29).
 > 3. [ ] Chọn nhãn hiệu và model máy đo huyết áp bắp tay đối chứng (tiêu chí ở 5.1, 2026-10-29). Phải chọn trước khi nộp hồ sơ.
 > 4. [ ] Làm rõ quy trình nộp hồ sơ cho hội đồng đạo đức trước khi tuyển tình nguyện viên. Từ 2026-10-31, hội đồng nhận [đề cương nộp hội đồng](../ethics/committee_protocol_v0.1.md) (bản tóm tắt của protocol này) cùng các phụ lục ở [docs/ethics](../ethics/README.md); khi protocol đổi thì sửa cả bản đó. Trước khi nộp, mang các mục ghi "đề xuất của nhóm, chờ thầy" trong v0.3 tới buổi gặp thầy ở Tuần 6: endpoint RQ1, bộ nghiệm pháp thu gọn M0–M2 và trục thời gian M2, trần tuyển, tiêu chí chọn/loại và đo hai tay, máy cuff, cùng các mục của hồ sơ đạo đức. Thầy xác nhận xong thì mới nộp.

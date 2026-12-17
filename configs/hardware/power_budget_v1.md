@@ -1,11 +1,13 @@
 # Ước lượng dòng V1-module so với cổng USB của laptop
 
-> **Ước lượng từ datasheet, không phải số đo.** Phải đo lại trên bo thật ở bring-up. Hai
+> **Ước lượng từ datasheet, không phải số đo.** Sửa 2026-12-10: không đo lại ở bring-up (BU mục 8
+> bước 2 bỏ, chốt 2026-12-10, vì dư biên lớn so với cổng USB và các lượt 72, 120 phút chạy pin không
+> reset); các số dưới đây giữ là ước tính. Hai
 > datasheet Maxim đọc từ bản mirror cũ hơn bản đang dùng trong
 > [hardware/datasheets/README.md](../../hardware/datasheets/README.md) (trang
 > analog.com chặn công cụ tải tự động), nên **số trang phải đối chiếu lại** với Rev 3.
 > Datasheet PAM2401, BMI270 và SGM2212 đã đối chiếu lại ngày 2026-10-26 trên bản tải
-> từ trang hãng (sửa theo review: chế độ BMI270, số trang, dòng khởi động của boost,
+> từ trang hãng (sửa 2026-10-26: chế độ BMI270, số trang, dòng khởi động của boost,
 > giới hạn USB có điều kiện). Từ 2026-10-27 MCU là bo Waveshare ESP32-S3-DEV-KIT-N8R8-M
 > ([custom_board_proposal.md](custom_board_proposal.md) A.2): số của DevKitC và SGM2212
 > dưới đây là tham chiếu cũ; các khối riêng của bo Waveshare chưa có số (mục 2).
@@ -20,7 +22,7 @@
   USB–UART CH343 (log UART0) và USB native `303A:1001` (packet). Cả hai luôn chạy khi
   cắm cáp ([bring-up](../../hardware/test_reports/v1_bringup_procedure.md) mục 2).
 - MAX30001: chỉ ECG, 512 sps, lead-off DC 10 nA, BioZ tắt (`max30001_v1_regs`).
-- MAX30101: ba khe, 200 sps mỗi khe, độ rộng xung 411 hay 215 µs (còn mở). Mã LED mặc
+- MAX30101: ba khe, 200 sps mỗi khe, độ rộng xung 411 µs (chốt 2026-11-27). Mã LED mặc
   định đỏ = IR = 0x24 (7,2 mA), xanh 0x12 (3,6 mA) ở **cả** LED3 và LED4
   (`max30101_v1_regs`); lệnh từ PC cho tới 0x7F (25,4 mA, `CMD_LED_CODE_MAX`, trần
   tạm).

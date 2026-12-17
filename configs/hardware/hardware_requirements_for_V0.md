@@ -43,7 +43,7 @@ Kiểm tra mức nhiễu và các thành phần nhiễu trong tín hiệu.
 ### 3.2 PPG
 Hệ thống PPG của V1-module sử dụng:
 MAX30101 làm cảm biến PPG.
-> Ghi chú: linh kiện PPG đã chốt ngày 2026-10-22 là MAX30101 trên bo SparkFun SEN-16474 (`custom_board_proposal.md` A.3–A.4). BOM V1 và schematic V1 cũ trên nhánh `dev/ducanh` ghi MAX30102 và không dùng nữa. Chế độ LED và tốc độ PPG: mục 4.1; độ rộng xung còn mở, luật chọn viết trước ở `interface_power_sampling_v0.md` mục 6.
+> Ghi chú: linh kiện PPG đã chốt ngày 2026-10-22 là MAX30101 trên bo SparkFun SEN-16474 (`custom_board_proposal.md` A.3–A.4). BOM V1 và schematic V1 cũ trên nhánh `dev/ducanh` ghi MAX30102 và không dùng nữa. Chế độ LED và tốc độ PPG: mục 4.1; độ rộng xung chốt 411 µs ngày 2026-11-27 theo luật viết trước ở `interface_power_sampling_v0.md` mục 6.
 Bo Waveshare ESP32-S3-DEV-KIT-N8R8-M làm MCU.
 
 Luồng dữ liệu:
@@ -72,7 +72,7 @@ $$
 T_s = \frac{1}{200}\,\text{s} = 5\,\text{ms}
 $$
 
-Độ rộng xung (411 hay 215 µs) còn mở, chọn bằng số đo bring-up theo luật viết trước ([interface_power_sampling_v0.md](interface_power_sampling_v0.md) mục 4 và 6). Các khe của một mẫu không phát LED cùng lúc: khe sau lệch khe trước 1 107 µs (411 µs) hoặc 720 µs (215 µs). Quy ước (chốt 2026-10-29, `Packet_Schema_V0.1.md` mục 7): raw và logger giữ nguyên; phân tích offline cộng (j−1)·Δ cho khe j, gốc là khe 1, với Δ suy từ độ rộng xung trong packet `0xD2` của phiên.
+Độ rộng xung đã chốt 411 µs ngày 2026-11-27 (VLED đạt khi đo bằng oscilloscope; phương án 215 µs là lịch sử, đã bỏ; luật chọn ở [interface_power_sampling_v0.md](interface_power_sampling_v0.md) mục 4 và 6). Các khe của một mẫu không phát LED cùng lúc: khe sau lệch khe trước 1 107 µs (với 411 µs; 720 µs là giá trị lịch sử của 215 µs). Quy ước (chốt 2026-10-29, `Packet_Schema_V0.1.md` mục 7): raw và logger giữ nguyên; phân tích offline cộng (j−1)·Δ cho khe j, gốc là khe 1, với Δ suy từ độ rộng xung trong packet `0xD2` của phiên.
 
 Tần số ghi trong packet là giá trị danh định; tốc độ thực của từng kênh phải đo (mục 4.4). Phát hiện R-peak và chân sóng PPG trên mẫu gốc của từng kênh. Đổi tần số (ví dụ về 125 Hz để so với PulseDB) là một thí nghiệm riêng, ghi trong cấu hình phân tích, không thay dữ liệu gốc.
 ### 4.2 Đồng bộ PPG và ECG

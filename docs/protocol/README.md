@@ -42,11 +42,17 @@ ra, mốc ECG/PPG, PAT, SQI, tiêu chí loại dữ liệu và kế hoạch phâ
 - [SAP v1 cho RQ1](sap_v1.md): estimand, endpoint, đa kiểm định, δ, mô phỏng độ nhạy, dữ liệu
   thiếu, baseline không dùng tín hiệu; đề xuất 2026-11-07, mọi mục chốt 2026-11-12, khóa bằng
   commit trước pilot
+- [SAP bài 1 (Aurora-BP, CAS-BP)](sap_paper1_v0.md): ΔPAT sau một lần hiệu chuẩn trên dữ liệu
+  công khai, hai bộ phân tích riêng; bản khung 2026-12-08, khóa ở Cổng B (27/12/2026) trước khi mở
+  biến huyết áp
 - [Đặc tả SQI v1](sqi_specification_v1.md): cờ chất lượng của một lần đo cuff, vai trò trong
   phân tích; đề xuất 2026-11-07, cấu trúc chốt 2026-11-12, ngưỡng khóa trên bản ghi G2
 - [Pipeline dữ liệu thiết bị](device_session_pipeline.md): ingest bản ghi logger, mốc và PAT ở
   ECG 512 / PPG 200 sps, phân tích RQ1 theo SAP v1 bằng một lệnh; đề xuất 2026-11-13, sửa sau
   khi thảo luận và duyệt 2026-11-14, mới chạy trên SYNTHETIC
+- [Chân sóng PPG cho dữ liệu thiết bị](device_ppg_foot_definition_v1.md) (`device-foot-v1`):
+  hướng tín hiệu PPG chốt 2026-11-25; định nghĩa chân sóng, quy tắc trường hợp khó và cách thẩm
+  định là bản nháp, khóa sau khi thử trên cổ tay
 - [Theo dõi thí nghiệm và kiểm tính tất định nhiều seed](experiment_tracking.md):
   quy ước tên thí nghiệm/artifact, bảng tổng hợp sinh từ `report.json`, B3 nhiều seed
   (2026-11-07)
