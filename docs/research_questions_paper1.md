@@ -122,7 +122,10 @@ Chú thích:
 - **N20** (Liu và cộng sự, *IEEE JBHI* 2024; chỉ abstract, toàn văn đóng): cùng nhóm tác giả với N6,
   dùng cả CAS-BP và Aurora-BP. Abstract không cho biết bài có tách mô hình PPG với PPG + PAT hay chấm
   ở ngày sau, nên chưa loại trừ được. Ngày 2026-12-11 chưa tìm được bản mở qua OpenAlex hay Semantic
-  Scholar; IEEE Xplore yêu cầu đăng nhập để đọc tiếp.
+  Scholar; IEEE Xplore yêu cầu đăng nhập để đọc tiếp. Kho code của tác giả chỉ có định nghĩa mô hình:
+  ví dụ trên CAS-BP nhận ECG, PPG, PPW, BP nền, nhân khẩu học và 47 đặc trưng thủ công, tức là mô hình
+  có hiệu chuẩn bằng BP nền (đọc kho code); không có code chia dữ liệu, hiệu chuẩn hay phép bỏ thành
+  phần.
 - **BP-LLaMA** (Liu và cộng sự, *IEEE Trans Comput Biol Bioinform*, bản sớm online 2026-10-30; chỉ
   abstract, tìm thấy trên IEEE Xplore ngày 2026-12-11): chung tác giả với N6 và N20 (Liu ZD, Miao F,
   Li Y); đặc trưng từ ECG và PPG đưa vào LLaMA3-8B, trên CAS-BP và Aurora-BP, có chế độ hiệu
