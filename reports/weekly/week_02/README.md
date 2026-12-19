@@ -1,49 +1,106 @@
-# Báo cáo Tuần 2 — tiến độ phần việc của Huy
+# Báo cáo tiến độ Tuần 2
 
-> Rà soát 2026-09-26. Đây là **báo cáo tiến độ**, không phải biên bản nghiệm thu Tuần 2. Trạng thái “hoàn thành” dưới đây chỉ áp dụng cho bản thảo/phần chuẩn bị do Huy phụ trách; chưa có xác nhận chung của nhóm hoặc kết quả đo trên thiết bị.
+> **Giai đoạn:** Tuần 2 / 28 tuần (2026-09-24 → 2026-09-30)
+>
+> **Thành viên:** Linh, Trương Đức Anh, Nguyễn Đức Huy
 
-## Sản phẩm và bằng chứng trong repository
+## 1. Tóm tắt công việc của tuần (mục tiêu)
 
-| Sản phẩm | Bằng chứng | Trạng thái |
+Theo [kế hoạch Tuần 2](../../../docs/plans/WEEK_02.md), tuần này làm việc trên dữ
+liệu công khai và thiết kế trên giấy (chưa có phần cứng PPG/ECG):
+
+1. Xây và kiểm thử reader PulseDB; khảo sát ít nhất 1.000 đoạn ECG, PPG, ABP.
+2. Chuẩn bị thiết kế phần cứng v0: BOM, pin map, packet schema, kế hoạch bring-up.
+3. Định nghĩa mẫu, nhãn, cửa sổ; tổng hợp PAT/PTT/PEP/PWA và giới hạn diễn giải PAT.
+4. Thống nhất giao diện dữ liệu logger → pipeline.
+
+## 2. Thành viên phụ trách và phân công công việc
+
+| Thành viên | Công việc Tuần 2 |
+| --- | --- |
+| Linh | Reader PulseDB (metadata, ECG/PPG/ABP, nhãn), validator, notebook EDA, test, provenance |
+| Đức Anh | Cập nhật BOM V0.1 kèm pin map, packet schema V0.1, quy trình bring-up |
+| Huy | Thuật ngữ PAT/PTT/PEP/PWA, đơn vị quan sát và nhãn, cửa sổ, quy tắc chống rò rỉ, schema metadata, phiếu kiểm tra tín hiệu, tổng hợp báo cáo |
+
+## 3. Tóm tắt công việc đã hoàn thành của từng người
+
+### Linh
+
+- Viết `PulseDBReader` đọc file `.mat` PulseDB thành các đoạn có subject, nhân khẩu
+  học, SBP/DBP và waveform ECG/PPG/ABP; thêm tùy chọn `limit` và cắt sớm để đọc nhanh.
+- Thêm validator kiểm tra giới tính và schema kênh; module vẽ tín hiệu.
+- Notebook EDA vẽ tín hiệu và thống kê trên 1.000 đoạn.
+- Test reader (`tests/test_pulsedb.py`), sửa lỗi Ruff.
+- Tài liệu nguồn gốc và quyền dùng PulseDB.
+
+### Đức Anh
+
+- Sửa BOM V0.1, bổ sung pin map vào BOM (`BOM_V0.1_with_PinMap.xlsx`).
+- Viết packet schema V0.1: version, session/channel, `SEQ`, timestamp thời điểm
+  lấy mẫu, `SAMPLE_COUNT`, Fs, `STATUS`; ECG 512 SPS.
+- Viết quy trình bring-up phần cứng.
+
+### Huy
+
+- Tài liệu thuật ngữ: PAT là R peak ECG → PPG foot; PAT = PEP + PTT là cách viết
+  gọn, không đo riêng hai thành phần; PWA và giới hạn diễn giải PAT.
+- Định nghĩa người, phiên, lần cuff, quan sát BP, cửa sổ, nhịp và các khóa
+  `subject_id`, `session_id`, `event_id`, `window_id`.
+- Cửa sổ ứng viên 10/20/30/60 giây trước mốc bơm cuff `t0`.
+- Quy tắc chống rò rỉ: chia theo người, hiệu chuẩn trước đánh giá, không tuning
+  trên test, bootstrap theo người.
+- Bảng schema nhãn/metadata đề xuất; phân biệt nguồn nhãn `public_abp`,
+  `prototype_cuff`, `simulation`.
+- Phiếu kiểm tra tín hiệu: timestamp, R peak, trôi nền, PPG foot, ghép nhịp.
+
+## 4. Danh mục sản phẩm đầu ra và đường dẫn
+
+| STT | Sản phẩm | Người làm | Đường dẫn |
+| --- | --- | --- | --- |
+| 1 | Reader PulseDB | Linh | [reader.py](../../../software/pulsedb/reader.py) |
+| 2 | Validator, visualizer | Linh | [validator.py](../../../software/pulsedb/validator.py), [visualizer.py](../../../software/pulsedb/visualizer.py) |
+| 3 | Test reader | Linh | [test_pulsedb.py](../../../tests/test_pulsedb.py) |
+| 4 | Notebook EDA | Linh | [01_eda_and_visualization.ipynb](../../../notebooks/01_eda_and_visualization.ipynb) |
+| 5 | Provenance PulseDB | Linh | [pulsedb_provenance.md](../../../docs/pulsedb_provenance.md) |
+| 6 | Packet schema V0.1 | Đức Anh | [Packet_Schema_V0.1.md, bản Tuần 2](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/blob/b8e8912a1cefc07a9ce3894760717158b2048e44/configs/hardware/Packet_Schema_V0.1.md) (commit `b8e8912`); bản hiện hành: [Packet_Schema_V0.1.md](../../../configs/hardware/Packet_Schema_V0.1.md) |
+| 7 | BOM V0.1 kèm pin map | Đức Anh | [BOM_V0.1_with_PinMap.xlsx](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/blob/5ff545a2179219f7329ff327e347515e6d1393d3/hardware/bom/BOM_V0.1_with_PinMap.xlsx) (nhánh `dev/ducanh`, commit `5ff545a`); bản hiện hành: [danh sách mua](../../../hardware/bom/purchase_list_v1_module.md), pin map [A.7](../../../configs/hardware/custom_board_proposal.md) |
+| 8 | Quy trình bring-up | Đức Anh | [Quy trinh bring-up.docx](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/blob/e13d6699b165ee7d16bcc91649db3815d30b983b/configs/hardware/Quy%20trinh%20bring-up.docx) (nhánh `dev/ducanh`, commit `e13d669`); bản hiện hành: [v1_bringup_procedure.md](../../../hardware/test_reports/v1_bringup_procedure.md) |
+| 9 | Thuật ngữ, mẫu/nhãn, cửa sổ, schema, phiếu kiểm tra | Huy | [week_02_sample_label_glossary.md](../../../docs/protocol/week_02_sample_label_glossary.md) |
+
+## 5. Tóm tắt các nội dung chuyên môn chính
+
+### 5.1. Dữ liệu PulseDB (Linh)
+
+- Mỗi đoạn PulseDB dài 10 giây, có ECG, PPG, ABP và nhãn SBP/DBP dẫn xuất từ ABP.
+- Reader kiểm tra `subject_id`, kênh, đơn vị, tần số lấy mẫu; validator từ chối
+  giới tính và kênh sai schema.
+- ABP PulseDB là tham chiếu công khai, không phải nhãn cuff của prototype.
+
+### 5.2. Packet schema và timestamp (Đức Anh)
+
+- Timestamp phải là thời điểm lấy mẫu, không phải lúc đọc FIFO hay lúc gửi gói.
+- Thời điểm mẫu thứ i trong gói: t_i = t_0 + i / Fs.
+- `SEQ` phát hiện mất, trùng, đảo thứ tự ở mức gói; mất mẫu cần thêm
+  `SAMPLE_COUNT`, timestamp và Fs.
+
+### 5.3. Đơn vị quan sát và nhãn (Huy)
+
+- Một lần cuff hợp lệ tạo tối đa một cặp nhãn SBP/DBP độc lập; các cửa sổ cùng
+  `event_id` dùng chung nhãn và không thành nhiều quan sát độc lập.
+- Cửa sổ lấy trước `t0`, ghi `window_start`/`window_end`.
+- Chia theo `subject_id`; hiệu chuẩn có trước phần đánh giá theo thời gian.
+
+## 6. Kết quả kiểm tra kỹ thuật
+
+Kiểm tra cục bộ ngày 2026-10-01, workspace `ae67fb9`:
+
+| Kiểm tra | Lệnh | Kết quả |
 | --- | --- | --- |
-| Mục tiêu, phụ thuộc và blocker Tuần 2 | [Kế hoạch Tuần 2](../../../docs/plans/WEEK_02.md) | Kế hoạch đã ghi thiếu phần cứng; chưa phải bằng chứng hoàn thành việc của cả nhóm |
-| Thuật ngữ, đơn vị quan sát, cửa sổ, chống rò rỉ, schema đề xuất và quy trình kiểm tra | [Tài liệu phương pháp của Huy](../../../docs/protocol/week_02_sample_label_glossary.md) | Bản thảo đã có nội dung, chờ Linh và Đức Anh review giao diện |
+| Ruff | `ruff check .` | Đạt, exit 0 |
+| Pytest | `pytest -q` | `3 passed in 0.10s` |
+| Kiểm tra môi trường | `python scripts/check_environment.py` | Đạt (Python 3.13.12) |
+| Khoảng trắng/conflict | `git diff --check` | Đạt |
+| Liên kết tài liệu | Kiểm tra liên kết tương đối, conflict marker, URL file cục bộ | Đạt trên 8 tệp sửa |
 
-## Bảng kiểm tra phần việc Tuần 2 của Huy
-
-| Phần việc của Huy | Trạng thái sau rà soát | Bằng chứng / phần còn lại |
-| --- | --- | --- |
-| Tổng hợp PAT, PTT, PEP, PWA và giới hạn PAT | Hoàn thành và có bằng chứng | Mục 1 tài liệu phương pháp; PAT từ R peak đến PPG foot, công thức PEP + PTT chỉ là cách viết gọn và không đo riêng hai thành phần. Bản thảo chờ review. |
-| Định nghĩa người, phiên, lần cuff, quan sát BP, cửa sổ và nhịp | Hoàn thành và có bằng chứng | Mục 2 tài liệu phương pháp nêu các khóa `subject_id`, `session_id`, `event_id`, `window_id` và beat index/timestamp. |
-| Một lần cuff và nhiều cửa sổ dùng chung SBP/DBP | Hoàn thành và có bằng chứng | Mục 2: một lần cuff hợp lệ tạo tối đa một cặp nhãn độc lập; các cửa sổ cùng `event_id` không thành nhiều quan sát BP độc lập. |
-| Đề xuất cửa sổ 10/20/30/60 giây | Hoàn thành và có bằng chứng | Mục 3: cửa sổ trước `t0`, `window_start`/`window_end`; cửa sổ chính chưa được khóa. |
-| Quy tắc chống rò rỉ và chia tập theo người | Hoàn thành và có bằng chứng | Mục 4: nhóm theo `subject_id`, hiệu chuẩn trước kiểm tra theo thời gian, không tuning trên test và bootstrap theo người. |
-| Đề xuất schema nhãn và metadata | Đang bị chặn bởi Linh, Đức Anh hoặc phần cứng | Mục 5 đã có bảng đề xuất với trường bắt buộc/theo nguồn/chờ xác nhận và đơn vị; schema chính thức, ánh xạ PulseDB, packet và clock phải được Linh, Đức Anh đối chiếu. |
-| Phân biệt PulseDB ABP với nhãn cuff và dữ liệu mô phỏng | Hoàn thành và có bằng chứng | Mục 6 phân biệt `public_abp`, `prototype_cuff`, `simulation`; không gán đoạn ABP thành event cuff. |
-| Chuẩn bị quy trình kiểm tra R peak, trôi nền, PPG foot, timestamp và ghép nhịp | Hoàn thành và có bằng chứng | Mục 7 có trình tự và phiếu chờ bản ghi v0. Chưa có kết quả kiểm tra tín hiệu prototype. |
-| Review trực quan PulseDB từ đầu ra của Linh | Đang bị chặn bởi Linh, Đức Anh hoặc phần cứng | Chờ đầu ra PulseDB của Linh; chưa thấy reader, notebook hoặc bằng chứng 1.000 đoạn trong repo để chạy lại. Phụ thuộc ở đây là Linh. |
-| Cập nhật báo cáo Tuần 2 với bằng chứng và blocker | Hoàn thành và có bằng chứng | Báo cáo này ghi kết quả rà soát, việc chờ bàn giao và điểm cần nhóm quyết định; chưa đóng Tuần 2. |
-
-Trước lần cập nhật này, quy tắc chống rò rỉ, mức bắt buộc/đơn vị của metadata và quy trình kiểm tra mới **đã làm nhưng cần sửa**; báo cáo thuộc nhóm **có thể hoàn thiện ngay**. Các phần đó đã được bổ sung trong tài liệu phương pháp và báo cáo này. Trạng thái “hoàn thành” không đồng nghĩa protocol, schema hay ngưỡng đã được nhóm phê duyệt.
-
-## Công việc đã kiểm tra được và chờ Linh
-
-- Kiểm tra danh sách file đang theo dõi trong `software/data_io/`, `notebooks/`, `scripts/`, `tests/`, `configs/data/` và báo cáo Tuần 2: chưa có reader PulseDB, notebook, manifest/checksum, test chuyên biệt hay output khảo sát ít nhất 1.000 đoạn. Vì vậy **chờ đầu ra PulseDB của Linh**, chưa thể review trực quan hoặc xác nhận ánh xạ ECG, PPG, ABP, `subject_id`, SBP/DBP trên dữ liệu thực.
-- Huy cần Linh bàn giao nguồn/phiên bản và quyền sử dụng phần PulseDB, checksum manifest, hướng dẫn chạy reader/notebook, test file thiếu/metadata trùng/sai kênh, bảng ánh xạ subject/kênh/đơn vị/tần số/nhãn và bằng chứng số đoạn đọc thành công. Sau đó Huy mới chạy lại, ghi mã commit/phiên bản, lỗi và nhận xét review.
-- Nếu dùng PulseDB để minh họa lỗi tín hiệu, mọi hình/bảng phải ghi rõ **dữ liệu công khai, không phải tín hiệu do prototype của nhóm thu**. ABP waveform và nhãn dẫn xuất từ ABP không phải nhãn cuff của thiết kế prototype.
-
-## Chờ Đức Anh, phần cứng và việc chuyển tiếp
-
-- Chờ Đức Anh đối chiếu bảng metadata với packet schema dự kiến: kênh/đơn vị, pin và cấu hình lấy mẫu dự kiến, định dạng timestamp hoặc chỉ số mẫu, clock chung/ánh xạ clock và cách ghi `t0` bắt đầu bơm cuff. Chưa có bằng chứng nhóm đã khóa giao diện logger → pipeline.
-- Chưa có phần cứng PPG/ECG và bản ghi raw v0 hợp lệ. Phiếu kiểm tra ở mục 7 tài liệu phương pháp vẫn để **chờ bản ghi v0**: chưa kiểm tra timestamp ECG/PPG thật, R peak, PPG foot, trôi nền, nhiễu, bão hòa, tiếp xúc điện cực, mất mẫu hoặc ghép một R peak với xung PPG tương ứng.
-- Sau khi nhận phần cứng, hoàn tất bring-up và điều kiện an toàn/phê duyệt cần thiết, mới thực hiện kiểm tra trên bản ghi được phép dùng và ghi manifest, reviewer, lỗi. **Chưa đạt điểm kiểm soát gốc “có tín hiệu v0 đầu tiên”; PulseDB không thay thế bản ghi thiết bị.**
-
-## Quyết định còn cần cả nhóm thống nhất
-
-1. Thuật toán và mốc xác định PPG foot, quy tắc ghép nhịp với R peak.
-2. Cửa sổ phân tích chính trong các ứng viên 10/20/30/60 giây và ngưỡng SQI; khóa trên pilot/validation trước khi xem test set.
-3. Cách ghi mốc `t0` bắt đầu bơm cuff và liên kết một nhãn cuff với một `event_id`.
-4. Schema logger chính thức, các trường/đơn vị bắt buộc và phiên bản packet.
-5. Cách đồng bộ clock ECG–PPG–cuff, kiểm tra timestamp, tràn counter và mất mẫu.
-
-Tuần 2 chưa thể nghiệm thu toàn bộ: chưa có đầu ra PulseDB của Linh được review, chưa có xác nhận giao diện từ Đức Anh/Linh và chưa có tín hiệu v0 thật. Không ghi nhận việc của Linh hoặc Đức Anh là kết quả do Huy hoàn thành.
+Phần reader PulseDB (Linh): test reader trong `tests/test_pulsedb.py` và notebook EDA
+trên 1.000 đoạn, commit `6ad1954`, `d81c1e5`, `4c80e6e`, `e92a0d4`, `100ec92`.

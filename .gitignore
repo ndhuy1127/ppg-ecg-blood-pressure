@@ -50,3 +50,37 @@ temp/
 # Hardware generated files
 hardware/pcb/output/
 hardware/pcb/gerber/
+
+# Data archives and MATLAB files
+*.mat
+*.zip
+pulsedb-reader.zip
+extracted/
+.ipynb_checkpoints/
+# Raw PulseDB data
+data/pulsedb_data/*.mat
+
+# Pipeline outputs
+software/pulsedb/outputs/
+
+# Run outputs written by old pipelines and evidence logs (docs/testing.md)
+outputs/
+evidence/
+data/results/
+
+# KiCad local and generated files (design sources stay tracked)
+*.kicad_prl
+*-backups/
+fp-info-cache
+_autosave-*
+\#auto_saved_files\#
+*.lck
+hardware/kicad/**/.history/
+
+# Firmware build outputs (PlatformIO / ESP-IDF)
+firmware/.pio/
+firmware/sdkconfig
+firmware/sdkconfig.*
+!firmware/sdkconfig.defaults
+firmware/managed_components/
+firmware/dependencies.lock
