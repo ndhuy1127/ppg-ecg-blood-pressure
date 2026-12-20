@@ -9,6 +9,10 @@
 > thật và PPG thật (mục 6), theo [protocol](protocol_outline_v0.2.md) mục 8.1. Đặc trưng chỉ dùng
 > PPG vẫn dùng chân sóng `tangent` của `features-sqi-v2`. Không chọn hay chỉnh định nghĩa theo huyết
 > áp, theo ΔBP hay theo dữ liệu thẩm định.
+>
+> **Bài 1 (chốt 2026-12-20):** trạng thái bản nháp ở trên là cho dữ liệu thiết bị (bài 2). Bài 1
+> duyệt riêng mục 3 và lưới P5 trước Cổng B, ghi kèm ngày trong
+> [SAP bài 1](sap_paper1_v0.md) mục 5; hai trạng thái độc lập với nhau.
 
 ## 1. Vì sao cần
 
