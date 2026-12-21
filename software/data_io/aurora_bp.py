@@ -1,29 +1,31 @@
 """Blinded reader, hierarchical catalog, and SHA-256 inventory for Aurora-BP.
 
-Implements the data-access and blinding rules of ``docs/protocol/sap_paper1_v0.md``
-(sections 2, 3.1 and 3.2) and ``docs/literature/aurora_bp_access_and_variables.md``:
+Implements the data-access, blinding, and unblinding rules of
+``docs/protocol/sap_paper1_v0.md`` (sections 2, 3.1, 3.2, 5; updated 2026-12-20):
 
 - **Default blinded mode (``PRE_GATE_B``):** only allowlisted measurement columns
-  are parsed at parse time (``pid``, ``phase``, ``measurement``, ``date_time``,
-  ``optical_quality``, ``waveforms_generated``, ``waveform_file_path``). BP
-  columns (``sbp``, ``dbp``, observer columns), ``pressure_quality``, waveform
-  ``pressure``, ``features.tsv`` rows, and ``participants.tsv`` rows are never
-  parsed into memory and never appear in errors or logs.
-- **Subject-ID blocking:** waveforms (``t``, ``ekg``, ``optical``, ``accel_x``,
-  ``accel_y``, ``accel_z``) and ``duration`` are readable only for participants
-  in the dev set before Gate B. Non-dev subjects allow only aggregate automated
-  integrity checks (openability, header columns, sample count, timebase /
-  sampling rate) with zero signal values in outputs, logs, or exceptions.
+  are sliced at parse time via tab scanning (forbidden columns are never even
+  allocated as strings in memory and never appear in errors, exception chains,
+  or logs).
+- **Registered dev-set file blocking:** ``AuroraBPReader`` accepts ONLY a dev
+  PID file whose raw-byte SHA-256 is registered in SAP sections 3.1/5 (no
+  caller-supplied lists, no self-matching unverified files). The reader's
+  ``stage`` is immutable once constructed.
 - **Direct ZIP streaming:** waveform TSVs are read directly from
   ``measurements_<protocol>.zip`` via ``zipfile.ZipFile`` without extracting any
   unencrypted file to disk (DUA i.D, i.E).
-- **Three access stages:** ``PRE_GATE_B`` -> ``GATE_B_TO_GATE_C`` (Gate B lock
-  manifest verified; non-dev dry-run on synthetic seed labels returning
-  aggregate counts only) -> ``UNBLINDED_COUNT`` (Gate C lock manifest + exact
-  HEAD + clean repo + env lock verified; valid-cuff counts only) ->
-  ``UNBLINDED_ANALYSIS`` (also requires verified decision-level file SHA-256).
-- **Single-source guard:** binds the current process to ``aurora_bp`` so a
-  second dataset source (e.g. ``cas_bp``) cannot be loaded in the same run.
+- **Non-dev structural integrity check:** verifies openability, header columns,
+  column counts, sample count, and timebase ``t`` without parsing ``ekg``,
+  ``optical``, ``accel_*``, or ``pressure`` values into numbers.
+- **Gate B -> C dry-run:** streams non-dev waveforms with seed-generated
+  synthetic BP labels; accepts ONLY fixed-vocabulary ``status`` and ``flags``
+  values so no signal value can leak through free-form strings.
+- **Unblinding (``UNBLINDED_COUNT`` -> ``UNBLINDED_ANALYSIS``):** both require
+  verified Gate C manifest AND verified ``paper1-release-v1`` (CAS-BP waiting
+  rule). Phase 1 runs the full locked pipeline for both protocols using
+  ``paper1_models.outer_folds`` and outputs ONLY the combined
+  ``paper1-unmask-counts-v1`` file plus the unblinding audit log file (zero
+  cuff-failure or out-of-range summaries).
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from software.data_io.paper1_guard import (
     VerifiedDecisionLevel,
     VerifiedGateB,
     VerifiedGateC,
+    VerifiedReleaseRecord,
     build_unblind_audit_record,
     claim_dataset_source,
     hash_bytes_file,
@@ -58,12 +61,71 @@ from software.data_io.paper1_guard import (
     verify_decision_level,
     verify_gate_b_manifest,
     verify_gate_c_manifest,
+    verify_release_record,
     write_canonical_json,
+    write_unblind_audit_log,
+)
+from software.evaluation.paper1_models import outer_folds as compute_outer_folds
+from software.feature_extraction.paper1_aurora import (
+    PAPER1_CONFIGS,
+    Paper1SignalConfig,
+    compute_delta_features,
+    extract_aurora_window_features,
 )
 
 DATASET_SOURCE = "aurora_bp"
 PROTOCOLS = ("auscultatory", "oscillometric")
 PROTOCOL_PID_PREFIX = {"auscultatory": "a", "oscillometric": "o"}
+
+# SAP paper 1 section 6: locked outer-fold seed.
+SEED_OUTER = 20261209
+
+# Registered dev/tune/holdout PID list SHA-256 digests (SAP sections 3.1 & 5).
+REGISTERED_DEV_LIST_SHA256: dict[str, frozenset[str]] = {
+    "oscillometric": frozenset(
+        {
+            # Full dev set (28 subjects, SAP section 3.1)
+            "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
+            # Tuning half (14 subjects, SAP section 5, 2026-12-17)
+            "50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3",
+            # Holdout half (14 subjects, SAP section 5, 2026-12-17)
+            "3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8",
+        }
+    ),
+    "auscultatory": frozenset(
+        {
+            # Full dev set (34 subjects, SAP section 3.1)
+            "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
+            # Tuning half (17 subjects, SAP section 5, 2026-12-17)
+            "b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c",
+            # Holdout half (17 subjects, SAP section 5, 2026-12-17)
+            "fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc",
+        }
+    ),
+}
+
+# Primary RQ-A baseline & scored measurement labels (SAP paper 1 section 3.2).
+PRIMARY_BASELINE_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "oscillometric": ("Sitting arm lap",),
+    "auscultatory": (
+        "Seated calibration 1",
+        "Seated calibration 2",
+        "Seated calibration 3",
+        "Static seated challenge 1",
+        "Static seated challenge 2",
+        "Static seated challenge 3",
+    ),
+}
+PRIMARY_RETURN_MEASUREMENTS: dict[str, frozenset[str]] = {
+    "oscillometric": frozenset({"Sitting arm lap"}),
+    "auscultatory": frozenset(
+        {
+            "Temporal seated challenge 1",
+            "Temporal seated challenge 2",
+            "Temporal seated challenge 3",
+        }
+    ),
+}
 
 EXPECTED_ZENODO_FILES = (
     "DataUseAgreement_AuroraBPStudyData.pdf",
@@ -92,6 +154,34 @@ UNBLINDED_LABEL_COLUMNS = ("sbp", "dbp")
 # Waveform allowlist NEVER includes ``pressure`` (tonometry wrist pressure tracks BP).
 WAVEFORM_ALLOWED_COLUMNS = ("t", "ekg", "optical", "accel_x", "accel_y", "accel_z")
 
+# Fixed vocabularies for Gate C dry-run (prevents leaking values via free strings).
+ALLOWED_DRY_RUN_STATUSES = frozenset(
+    {
+        "ok",
+        "no_waveform",
+        "bad_timebase",
+        "short_file",
+        "posture_changed",
+        "bad_ppg_polarity",
+        "bad_ecg_polarity",
+        "no_pat",
+        "no_ppg_features",
+        "error",
+    }
+)
+ALLOWED_DRY_RUN_FLAGS = frozenset(
+    {
+        "accel_missing",
+        "ppg_ok",
+        "pat_ok",
+        "pat_jump",
+        "below_n_min",
+        "between_n_min_and_2k",
+        "ambiguous_ecg_polarity",
+        "ambiguous_ppg_polarity",
+    }
+)
+
 # SAP paper 1 section 3.1: reporting-only extreme-BP bounds (never used to drop rows
 # from the primary valid-cuff rule).
 EXTREME_SBP_RANGE = (60.0, 260.0)
@@ -112,7 +202,7 @@ class InventoryError(ValueError):
 
 
 # ---------------------------------------------------------------------------
-# Dev-set selection & loading (SAP paper 1 section 3.1)
+# Dev-set selection & loading (SAP paper 1 sections 3.1 and 5)
 # ---------------------------------------------------------------------------
 
 
@@ -122,12 +212,7 @@ def draw_dev_pids(
     seed: int,
     fraction: float = 0.05,
 ) -> tuple[str, ...]:
-    """Deterministically draw ``ceil(fraction * N)`` dev participants.
-
-    Matches SAP paper 1 section 3.1: sort unique ``pid`` strings in ascending
-    Unicode order, permute with ``numpy.random.Generator(PCG64(seed))``, and
-    take the first ``ceil(fraction * N)`` identifiers.
-    """
+    """Deterministically draw ``ceil(fraction * N)`` dev participants."""
     if not (0.0 < fraction <= 1.0):
         raise ValueError("fraction must be in (0, 1]")
     unique = sorted({str(pid).strip() for pid in pids if str(pid).strip()})
@@ -150,24 +235,47 @@ def format_dev_pid_list(dev_pids: Iterable[str]) -> bytes:
 def load_dev_pid_list(
     path: str | os.PathLike[str],
     *,
+    protocol: str | None = None,
     expected_sha256: str | None = None,
+    require_registered: bool = False,
 ) -> tuple[frozenset[str], str]:
-    """Load dev-set PIDs from a text file and verify its raw-byte SHA-256."""
+    """Load dev-set PIDs from a text file and verify its raw-byte SHA-256.
+
+    When ``require_registered=True`` (always enforced by ``AuroraBPReader``),
+    the file's raw-byte SHA-256 must match one of the registered digests in
+    ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5).
+    """
     target = Path(path)
     if not target.is_file():
         raise InventoryError(f"Dev PID list file not found: {target}")
     actual_sha = sha256_bytes_file(target)
     if expected_sha256 is not None:
         if not is_hex_sha256(expected_sha256):
-            raise InventoryError("expected_sha256 must be a 64-char lowercase hex digest")
+            raise InventoryError(
+                "expected_sha256 must be a 64-char lowercase hex digest"
+            )
         if actual_sha != expected_sha256:
             raise InventoryError(
-                f"Dev PID list SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}"
+                f"Dev PID list SHA-256 mismatch: expected {expected_sha256}, "
+                f"got {actual_sha}"
             )
+    if require_registered:
+        if protocol not in REGISTERED_DEV_LIST_SHA256:
+            raise ValueError(f"Unknown protocol for registered dev list: {protocol!r}")
+        if actual_sha not in REGISTERED_DEV_LIST_SHA256[protocol]:
+            raise BlindingViolationError(
+                f"Dev PID list SHA-256 {actual_sha} is not a registered list for "
+                f"protocol {protocol!r} (SAP paper 1 sections 2, 3.1 and 5)"
+            )
+    utf8_failed = False
+    raw_text = ""
     try:
         raw_text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise AuroraBPFormatError("Could not read dev PID list as UTF-8") from exc
+    except (OSError, UnicodeDecodeError):
+        utf8_failed = True
+    if utf8_failed:
+        raise AuroraBPFormatError("Could not read dev PID list as UTF-8")
+
     pids: list[str] = []
     seen: set[str] = set()
     for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
@@ -177,11 +285,9 @@ def load_dev_pid_list(
         if "\t" in token or " " in token:
             raise AuroraBPFormatError(
                 f"dev_list:{line_no}: invalid participant ID format"
-            ) from None
+            )
         if token in seen:
-            raise AuroraBPFormatError(
-                f"dev_list:{line_no}: duplicate participant ID"
-            ) from None
+            raise AuroraBPFormatError(f"dev_list:{line_no}: duplicate participant ID")
         seen.add(token)
         pids.append(token)
     if not pids:
@@ -190,7 +296,7 @@ def load_dev_pid_list(
 
 
 # ---------------------------------------------------------------------------
-# Sanitized allowlist-only TSV helpers
+# Sanitized allowlist-only TSV helpers (never allocate forbidden columns!)
 # ---------------------------------------------------------------------------
 
 
@@ -214,7 +320,7 @@ def _parse_tsv_header(
     Forbidden columns are never indexed or returned.
     """
     line = _strip_line_ending(raw_line).lstrip("\ufeff")
-    if not line:
+    if not line or not line.strip():
         raise AuroraBPFormatError(f"{context_name}:1: empty TSV header")
     columns = line.split("\t")
     if len(set(columns)) != len(columns):
@@ -237,21 +343,41 @@ def _split_checked_row(
     raw_line: str,
     *,
     expected_cols: int,
+    index_map: Mapping[str, int],
     context_name: str,
     line_no: int,
-) -> list[str]:
-    """Split a TSV line on tabs and verify exact column count before any access.
+) -> dict[str, str]:
+    """Verify exact column count and extract ONLY allowlisted columns by scanning
+    tab boundaries in ``raw_line`` — forbidden column cells are NEVER sliced or
+    allocated as strings in memory (SAP paper 1 section 2, 2026-12-20).
 
-    Never echoes row content on error (SAP paper 1 section 2).
+    Never echoes row content on error.
     """
     line = _strip_line_ending(raw_line)
-    parts = line.split("\t")
-    if len(parts) != expected_cols:
+    actual_cols = line.count("\t") + 1
+    if actual_cols != expected_cols:
         raise AuroraBPFormatError(
             f"{context_name}:{line_no}: expected {expected_cols} columns, "
-            f"got {len(parts)}"
-        ) from None
-    return parts
+            f"got {actual_cols}"
+        )
+    if not index_map:
+        return {}
+    by_idx = {idx: name for name, idx in index_map.items()}
+    max_wanted = max(by_idx)
+    out: dict[str, str] = {}
+    start = 0
+    col = 0
+    while col <= max_wanted:
+        tab_pos = line.find("\t", start)
+        end = len(line) if tab_pos == -1 else tab_pos
+        col_name = by_idx.get(col)
+        if col_name is not None:
+            out[col_name] = line[start:end]
+        if tab_pos == -1:
+            break
+        start = tab_pos + 1
+        col += 1
+    return out
 
 
 def _parse_optional_float(
@@ -330,7 +456,7 @@ def _parse_bool01(
         return False
     raise AuroraBPFormatError(
         f"{context_name}:{line_no}: invalid boolean flag in column {col_name!r}"
-    ) from None
+    )
 
 
 def _parse_optional_datetime(
@@ -361,10 +487,10 @@ def _normalize_zip_member_path(raw_path: str) -> str:
     while normalized.startswith("./"):
         normalized = normalized[2:]
     if not normalized or normalized.startswith("/") or "\x00" in normalized:
-        raise AuroraBPFormatError("Invalid waveform_file_path") from None
+        raise AuroraBPFormatError("Invalid waveform_file_path")
     parts = normalized.split("/")
     if any(part in ("", ".", "..") for part in parts):
-        raise AuroraBPFormatError("Unsafe waveform_file_path") from None
+        raise AuroraBPFormatError("Unsafe waveform_file_path")
     return normalized
 
 
@@ -381,15 +507,14 @@ def _resolve_zip_member(
     if not norm.startswith(prefix) and (prefix + norm) in namelist_set:
         return prefix + norm
     if norm.startswith(prefix):
-        stripped = norm[len(prefix):]
+        stripped = norm[len(prefix) :]
         if stripped in namelist_set:
             return stripped
     return None
 
 
 def _member_matches_pid(member_name: str, pid: str) -> bool:
-    """Check that a waveform zip member path belongs to ``pid`` (prevents a dev
-    PID record from loading a non-dev participant's waveform via mismatched path)."""
+    """Check that a waveform zip member path belongs to ``pid``."""
     parts = member_name.split("/")
     filename = parts[-1]
     if not filename.startswith(f"{pid}."):
@@ -462,7 +587,7 @@ class ProtocolCatalog:
     protocol: str
     participants: Mapping[str, ParticipantRecord]
     dev_pids: frozenset[str]
-    dev_list_sha256: str | None
+    dev_list_sha256: str
     source_tsv_sha256: str
     stage: AccessStage
     total_rows: int
@@ -519,7 +644,7 @@ class WaveformData:
 
 @dataclass(frozen=True)
 class IntegritySummary:
-    """Aggregate-only waveform integrity check summary (SAP paper 1 section 2)."""
+    """Aggregate-only structural waveform integrity summary (SAP section 2)."""
 
     protocol: str
     total_checked: int
@@ -571,13 +696,13 @@ class DryRunSummary:
 class SubjectCountEntry:
     """One non-dev subject entry of ``paper1-unmask-counts-v1`` (SAP section 2).
 
-    Contains ONLY participant ID, outer fold (0..4), and scored row count(s)
-    by follow-up day (Aurora-BP: single return visit, so a 1-tuple). No BP
-    values, baseline flags, features, PAT, timestamps, or loss reasons.
+    Contains ONLY ``pid``, ``outer_fold`` (0..4, required), and
+    ``scored_rows_by_day`` (length 1 for Aurora-BP). Zero BP values, baseline
+    flags, cuff-failure counts, features, PAT, timestamps, or loss reasons.
     """
 
     pid: str
-    outer_fold: int | None
+    outer_fold: int
     scored_rows_by_day: tuple[int, ...]
 
     def to_dict(self) -> dict[str, object]:
@@ -589,61 +714,18 @@ class SubjectCountEntry:
 
 
 @dataclass(frozen=True)
-class UnblindedCountSummary:
-    """Phase-1 unblinding output (SAP paper 1 section 2, finalized 2026-12-17).
+class UnblindedCountOutput:
+    """Phase-1 unblinding output: ONLY counts file + audit log (SAP section 2).
 
-    - ``to_dict()`` returns aggregate counts ONLY (safe for logs/reports, no PIDs).
-    - ``to_unmask_counts_payload()`` builds the record-level
-      ``paper1-unmask-counts-v1`` JSON stored alongside data outside Git/OSF
-      (only its SHA-256 goes to OSF).
+    Contains NO invalid-cuff count, NO out-of-range cuff count, and NO cuff
+    summary.
     """
 
-    protocol: str
-    n_subjects_non_dev: int
-    n_subjects_with_valid_cuff: int
-    rows_per_subject: tuple[int, ...]
-    subject_entries: tuple[SubjectCountEntry, ...]
-    valid_cuff_rows: int
-    invalid_cuff_rows: int
-    out_of_range_cuff_rows: int
-    audit_record: Mapping[str, object]
-
-    def to_dict(self) -> dict:
-        return strict_json(
-            {
-                "protocol": self.protocol,
-                "n_subjects_non_dev": self.n_subjects_non_dev,
-                "n_subjects_with_valid_cuff": self.n_subjects_with_valid_cuff,
-                "rows_per_subject": list(self.rows_per_subject),
-                "valid_cuff_rows": self.valid_cuff_rows,
-                "invalid_cuff_rows": self.invalid_cuff_rows,
-                "out_of_range_cuff_rows": self.out_of_range_cuff_rows,
-                "audit_record": dict(self.audit_record),
-            }
-        )
-
-    def to_unmask_counts_payload(self) -> dict[str, object]:
-        """Build the ``paper1-unmask-counts-v1`` JSON payload (SAP section 2).
-
-        Record-level (contains PIDs): save alongside the encrypted dataset
-        outside Git and OSF; upload only its SHA-256 to OSF.
-        """
-        return strict_json(
-            {
-                "dataset": DATASET_SOURCE,
-                "gate_c_manifest_sha256": self.audit_record["gate_c_manifest_sha256"],
-                "git_commit": self.audit_record["git_commit"],
-                "protocols": {
-                    self.protocol: [entry.to_dict() for entry in self.subject_entries]
-                },
-                "schema_version": UNMASK_COUNTS_SCHEMA,
-            }
-        )
-
-    def write_unmask_counts_file(self, path: str | os.PathLike[str]) -> str:
-        """Write ``paper1-unmask-counts-v1`` as canonical UTF-8/LF/sorted JSON
-        and return its raw-byte SHA-256."""
-        return write_canonical_json(path, self.to_unmask_counts_payload())
+    counts_file_path: str
+    counts_file_sha256: str
+    audit_log_path: str
+    audit_log_sha256: str
+    protocols_counts: Mapping[str, tuple[SubjectCountEntry, ...]]
 
 
 @dataclass(frozen=True)
@@ -697,8 +779,7 @@ class DatasetInventory:
 
 
 def count_participants_file(participants_path: str | os.PathLike[str]) -> int:
-    """Count data rows in ``participants.tsv`` without parsing any field values
-    (SAP paper 1 section 2: ``participants.tsv`` is row-count only before lock)."""
+    """Count data rows in ``participants.tsv`` without parsing any field values."""
     target = Path(participants_path)
     if not target.is_file():
         raise InventoryError(f"participants.tsv not found: {target}")
@@ -713,17 +794,24 @@ def count_participants_file(participants_path: str | os.PathLike[str]) -> int:
     return count
 
 
-def inspect_features_header_file(features_path: str | os.PathLike[str]) -> tuple[str, ...]:
-    """Read ONLY the header line of ``features.tsv`` (SAP paper 1 section 2)."""
+def inspect_features_header_file(
+    features_path: str | os.PathLike[str],
+) -> tuple[str, ...]:
+    """Read ONLY the header line of ``features.tsv`` (SAP paper 1 section 2).
+
+    Refuses empty, missing, duplicate, or blank column names.
+    """
     target = Path(features_path)
     if not target.is_file():
         raise InventoryError(f"features.tsv not found: {target}")
     with target.open("r", encoding="utf-8", errors="strict") as handle:
         first_line = handle.readline()
     cleaned = _strip_line_ending(first_line).lstrip("\ufeff")
-    if not cleaned:
+    if not cleaned or not cleaned.strip():
         raise AuroraBPFormatError("features.tsv:1: empty header")
     cols = tuple(cleaned.split("\t"))
+    if any(not c.strip() for c in cols):
+        raise AuroraBPFormatError("features.tsv:1: blank column name in header")
     if len(set(cols)) != len(cols):
         raise AuroraBPFormatError("features.tsv:1: duplicate column names")
     return cols
@@ -747,26 +835,25 @@ def _blinded_measurement_summary(tsv_path: Path) -> dict[str, object]:
             required_columns=MEASUREMENT_ALLOWED_COLUMNS,
             context_name=context,
         )
-        pid_idx = idx_map["pid"]
-        phase_idx = idx_map["phase"]
-        wf_gen_idx = idx_map["waveforms_generated"]
+        summary_map = {k: idx_map[k] for k in ("pid", "phase", "waveforms_generated")}
         for line_no, raw_line in enumerate(handle, start=2):
             if not raw_line.strip():
                 continue
-            parts = _split_checked_row(
+            row = _split_checked_row(
                 raw_line,
                 expected_cols=expected_cols,
+                index_map=summary_map,
                 context_name=context,
                 line_no=line_no,
             )
-            pid = parts[pid_idx].strip()
+            pid = row["pid"].strip()
             if not pid:
                 raise AuroraBPFormatError(
                     f"{context}:{line_no}: empty value in column 'pid'"
-                ) from None
-            phase = parts[phase_idx].strip()
+                )
+            phase = row["phase"].strip()
             wf_gen = _parse_bool01(
-                parts[wf_gen_idx],
+                row["waveforms_generated"],
                 context_name=context,
                 line_no=line_no,
                 col_name="waveforms_generated",
@@ -791,9 +878,13 @@ def _zip_structure_summary(zip_path: Path) -> dict[str, object]:
         with zipfile.ZipFile(zip_path, "r") as zf:
             infos = zf.infolist()
     except (OSError, zipfile.BadZipFile) as exc:
-        raise AuroraBPFormatError(f"Could not open zip archive {zip_path.name}") from exc
+        raise AuroraBPFormatError(
+            f"Could not open zip archive {zip_path.name}"
+        ) from exc
     file_entries = [info for info in infos if not info.is_dir()]
-    tsv_entries = [info for info in file_entries if info.filename.lower().endswith(".tsv")]
+    tsv_entries = [
+        info for info in file_entries if info.filename.lower().endswith(".tsv")
+    ]
     return {
         "member_count": len(file_entries),
         "tsv_member_count": len(tsv_entries),
@@ -806,12 +897,7 @@ def inventory_aurora_bp(
     expected_sha256: Mapping[str, str] | None = None,
     require_all_zenodo_files: bool = False,
 ) -> DatasetInventory:
-    """Compute a blinded SHA-256 + MD5 inventory of an Aurora-BP directory.
-
-    Claims ``aurora_bp`` via the process-level single-source guard. Never reads
-    BP columns, ``pressure_quality``, ``duration``, waveform values,
-    ``features.tsv`` data rows, or ``participants.tsv`` data values.
-    """
+    """Compute a blinded SHA-256 + MD5 inventory of an Aurora-BP directory."""
     claim_dataset_source(DATASET_SOURCE)
     root = Path(dataset_dir)
     if not root.is_dir():
@@ -868,7 +954,9 @@ def inventory_aurora_bp(
                     f"{rel_name}: expected {expected_hash}, got {entry.sha256}"
                 )
         if mismatches:
-            raise InventoryError("Aurora-BP inventory SHA-256 mismatch: " + "; ".join(mismatches))
+            raise InventoryError(
+                "Aurora-BP inventory SHA-256 mismatch: " + "; ".join(mismatches)
+            )
 
     return DatasetInventory(
         dataset_source=DATASET_SOURCE,
@@ -879,15 +967,16 @@ def inventory_aurora_bp(
 
 
 # ---------------------------------------------------------------------------
-# Valid-cuff rule (SAP paper 1 section 3.1)
+# Valid-cuff rule (SAP paper 1 section 3.1, 2026-12-20)
 # ---------------------------------------------------------------------------
 
 
 def is_valid_cuff(sbp: float | None, dbp: float | None) -> bool:
-    """SAP paper 1 section 3.1: both SBP and DBP present, finite, positive, and SBP > DBP."""
+    """SAP paper 1 section 3.1 (2026-12-20): both SBP and DBP present, finite,
+    and SBP > DBP. No extra restriction (including DBP > 0)."""
     if sbp is None or dbp is None:
         return False
-    return math.isfinite(sbp) and math.isfinite(dbp) and sbp > dbp > 0.0
+    return math.isfinite(sbp) and math.isfinite(dbp) and sbp > dbp
 
 
 def is_extreme_cuff(sbp: float, dbp: float) -> bool:
@@ -901,15 +990,73 @@ def is_extreme_cuff(sbp: float, dbp: float) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Main Aurora-BP Blinded Reader
+# Shared primary-set eligibility helper (Phase 1 count & Phase 2 analysis)
+# ---------------------------------------------------------------------------
+
+
+def _select_primary_candidates(
+    participant: ParticipantRecord,
+) -> tuple[list[MeasurementRecord], list[MeasurementRecord]]:
+    """Apply SAP paper 1 section 3.2 row selection & time ordering (no cuff or
+    waveform values read here). Returns ``(baseline_candidates, return_candidates)``."""
+    protocol = participant.protocol
+    init_visit = participant.get_visit("initial")
+    ret_visit = participant.get_visit("return")
+    if init_visit is None or ret_visit is None:
+        return [], []
+
+    def _usable_meta(rec: MeasurementRecord) -> bool:
+        return (
+            rec.waveforms_generated
+            and bool(rec.waveform_file_path)
+            and rec.date_time is not None
+        )
+
+    # Auscultatory time-order rule (1): seated measurements must be strictly
+    # after all supine ("start") measurements of the same visit.
+    def _after_supine(visit: VisitRecord, rec: MeasurementRecord) -> bool:
+        if protocol != "auscultatory":
+            return True
+        if rec.date_time is None:
+            return False
+        supine_times = [
+            m.date_time
+            for m in visit.measurements
+            if "start" in m.measurement.lower() and m.date_time is not None
+        ]
+        return all(rec.date_time > st for st in supine_times)
+
+    base_order = PRIMARY_BASELINE_CANDIDATES[protocol]
+    baseline_candidates: list[MeasurementRecord] = []
+    for meas_name in base_order:
+        for rec in init_visit.by_name(meas_name):
+            if _usable_meta(rec) and _after_supine(init_visit, rec):
+                baseline_candidates.append(rec)
+
+    ret_allowed = PRIMARY_RETURN_MEASUREMENTS[protocol]
+    return_candidates = [
+        rec
+        for rec in ret_visit.measurements
+        if rec.measurement in ret_allowed
+        and _usable_meta(rec)
+        and _after_supine(ret_visit, rec)
+    ]
+    return baseline_candidates, return_candidates
+
+
+# ---------------------------------------------------------------------------
+# Main Aurora-BP Blinded Reader (immutable governance fields after __init__)
 # ---------------------------------------------------------------------------
 
 
 class AuroraBPReader:
     """Blinded reader for one Aurora-BP protocol (``auscultatory`` or ``oscillometric``).
 
-    Defaults to ``AccessStage.PRE_GATE_B``. Every instance claims ``aurora_bp``
-    on the process-level single-source guard.
+    - Defaults to ``AccessStage.PRE_GATE_B``.
+    - ``stage`` and governance attributes are immutable once constructed.
+    - Dev-set list is accepted ONLY from a file whose raw-byte SHA-256 matches
+      ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5).
+    - Every instance claims ``aurora_bp`` on the process-level single-source guard.
     """
 
     def __init__(
@@ -917,108 +1064,138 @@ class AuroraBPReader:
         dataset_dir: str | os.PathLike[str],
         protocol: str,
         *,
-        dev_pids: Iterable[str] | None = None,
-        dev_list_path: str | os.PathLike[str] | None = None,
+        dev_list_path: str | os.PathLike[str],
         expected_dev_list_sha256: str | None = None,
         stage: AccessStage = AccessStage.PRE_GATE_B,
         gate_b_manifest_path: str | os.PathLike[str] | None = None,
+        expected_gate_b_manifest_sha256: str | None = None,
         gate_c_manifest_path: str | os.PathLike[str] | None = None,
         expected_gate_c_manifest_sha256: str | None = None,
+        release_record_path: str | os.PathLike[str] | None = None,
+        expected_release_sha256: str | None = None,
         counts_file_path: str | os.PathLike[str] | None = None,
         decision_level_path: str | os.PathLike[str] | None = None,
         expected_decision_level_sha256: str | None = None,
-        repo_root: str | os.PathLike[str] | None = None,
         check_git: bool = True,
         enforce_pid_prefix: bool = True,
-        python_version: str | None = None,
-        package_version_getter=None,
     ) -> None:
+        object.__setattr__(self, "_frozen", False)
         claim_dataset_source(DATASET_SOURCE)
         if protocol not in PROTOCOLS:
             raise ValueError(f"protocol must be one of {PROTOCOLS}, got {protocol!r}")
         if not isinstance(stage, AccessStage):
             raise ValueError(f"stage must be an AccessStage, got {stage!r}")
 
-        self.dataset_dir = Path(dataset_dir)
-        if not self.dataset_dir.is_dir():
-            raise InventoryError(f"Aurora-BP directory not found: {self.dataset_dir}")
-        self.protocol = protocol
-        self.stage = stage
-        self.enforce_pid_prefix = enforce_pid_prefix
-        self.measurements_path = self.dataset_dir / f"measurements_{protocol}.tsv"
-        self.zip_path = self.dataset_dir / f"measurements_{protocol}.zip"
-        if not self.measurements_path.is_file():
-            raise InventoryError(
-                f"Measurements file not found: {self.measurements_path}"
-            )
+        root_dir = Path(dataset_dir)
+        if not root_dir.is_dir():
+            raise InventoryError(f"Aurora-BP directory not found: {root_dir}")
+        meas_path = root_dir / f"measurements_{protocol}.tsv"
+        zip_path = root_dir / f"measurements_{protocol}.zip"
+        if not meas_path.is_file():
+            raise InventoryError(f"Measurements file not found: {meas_path}")
 
-        # Resolve dev-set IDs (required before unblinding; never empty).
-        if dev_list_path is not None and dev_pids is not None:
-            raise ValueError("Provide either dev_list_path or dev_pids, not both")
-        if dev_list_path is not None:
-            self.dev_pids, self.dev_list_sha256 = load_dev_pid_list(
-                dev_list_path,
-                expected_sha256=expected_dev_list_sha256,
-            )
-        elif dev_pids is not None:
-            cleaned = frozenset(str(pid).strip() for pid in dev_pids if str(pid).strip())
-            if not cleaned:
-                raise ValueError("dev_pids must contain at least one participant ID")
-            self.dev_pids = cleaned
-            self.dev_list_sha256 = None
-        else:
-            raise BlindingViolationError(
-                "dev_list_path or dev_pids is required to enforce subject-ID blocking "
-                "(SAP paper 1 section 2)"
-            )
+        # Dev-set PIDs MUST come from a registered file (SAP sections 2, 3.1, 5).
+        dev_pids, dev_list_sha = load_dev_pid_list(
+            dev_list_path,
+            protocol=protocol,
+            expected_sha256=expected_dev_list_sha256,
+            require_registered=True,
+        )
 
         # Verify stage lock manifests upfront before any data access.
-        self.gate_b: VerifiedGateB | None = None
-        self.gate_c: VerifiedGateC | None = None
-        self.decision_level: VerifiedDecisionLevel | None = None
+        gate_b: VerifiedGateB | None = None
+        gate_c: VerifiedGateC | None = None
+        release_rec: VerifiedReleaseRecord | None = None
+        decision_level: VerifiedDecisionLevel | None = None
 
         if stage == AccessStage.GATE_B_TO_GATE_C:
-            if gate_b_manifest_path is None or repo_root is None:
+            if gate_b_manifest_path is None or expected_gate_b_manifest_sha256 is None:
                 raise LockManifestError(
-                    "GATE_B_TO_GATE_C requires gate_b_manifest_path and repo_root"
+                    "GATE_B_TO_GATE_C requires gate_b_manifest_path and "
+                    "expected_gate_b_manifest_sha256"
                 )
-            self.gate_b = verify_gate_b_manifest(
+            gate_b = verify_gate_b_manifest(
                 gate_b_manifest_path,
-                repo_root=repo_root,
+                expected_manifest_sha256=expected_gate_b_manifest_sha256,
                 check_git=check_git,
             )
         elif stage in (AccessStage.UNBLINDED_COUNT, AccessStage.UNBLINDED_ANALYSIS):
-            if gate_c_manifest_path is None or repo_root is None:
+            if gate_c_manifest_path is None or expected_gate_c_manifest_sha256 is None:
                 raise LockManifestError(
-                    f"{stage.value} requires gate_c_manifest_path and repo_root"
+                    f"{stage.value} requires gate_c_manifest_path and "
+                    "expected_gate_c_manifest_sha256"
                 )
-            kwargs = {
-                "repo_root": repo_root,
-                "expected_manifest_sha256": expected_gate_c_manifest_sha256,
-                "python_version": python_version,
-            }
-            if package_version_getter is not None:
-                kwargs["package_version_getter"] = package_version_getter
-            self.gate_c = verify_gate_c_manifest(gate_c_manifest_path, **kwargs)
-            self.gate_b = self.gate_c.gate_b
+            gate_c = verify_gate_c_manifest(
+                gate_c_manifest_path,
+                expected_manifest_sha256=expected_gate_c_manifest_sha256,
+            )
+            gate_b = gate_c.gate_b
+
+            # SAP section 2 (2026-12-20): paper1-release-v1 is required before
+            # BOTH Phase 1 (count) and Phase 2 (analysis) on Aurora-BP.
+            if release_record_path is None or expected_release_sha256 is None:
+                raise LockManifestError(
+                    f"{stage.value} requires release_record_path and "
+                    "expected_release_sha256 (paper1-release-v1, SAP section 2)"
+                )
+            release_rec = verify_release_record(
+                release_record_path,
+                expected_release_sha256=expected_release_sha256,
+                expected_aurora_gate_c_sha256=gate_c.manifest_sha256,
+            )
 
             if stage == AccessStage.UNBLINDED_ANALYSIS:
                 if (
-                    decision_level_path is None
+                    counts_file_path is None
+                    or decision_level_path is None
                     or expected_decision_level_sha256 is None
                 ):
                     raise LockManifestError(
-                        "UNBLINDED_ANALYSIS requires decision_level_path and "
-                        "expected_decision_level_sha256 registered after Phase 1 count "
+                        "UNBLINDED_ANALYSIS requires counts_file_path, "
+                        "decision_level_path, and expected_decision_level_sha256 "
                         "(SAP paper 1 section 2)"
                     )
-                self.decision_level = verify_decision_level(
+                decision_level = verify_decision_level(
                     decision_level_path,
-                    expected_decision_level_sha256,
+                    expected_sha256=expected_decision_level_sha256,
                     expected_dataset=DATASET_SOURCE,
-                    expected_gate_c_sha256=self.gate_c.manifest_sha256,
+                    expected_protocol="oscillometric",
+                    expected_gate_c_sha256=gate_c.manifest_sha256,
+                    expected_git_commit=gate_c.code_commit,
                     counts_file_path=counts_file_path,
                 )
+
+        object.__setattr__(self, "dataset_dir", root_dir)
+        object.__setattr__(self, "protocol", protocol)
+        object.__setattr__(self, "_stage", stage)
+        object.__setattr__(self, "enforce_pid_prefix", enforce_pid_prefix)
+        object.__setattr__(self, "measurements_path", meas_path)
+        object.__setattr__(self, "zip_path", zip_path)
+        object.__setattr__(self, "dev_pids", dev_pids)
+        object.__setattr__(self, "dev_list_sha256", dev_list_sha)
+        object.__setattr__(self, "gate_b", gate_b)
+        object.__setattr__(self, "gate_c", gate_c)
+        object.__setattr__(self, "release_record", release_rec)
+        object.__setattr__(self, "decision_level", decision_level)
+        object.__setattr__(self, "_frozen", True)
+
+    @property
+    def stage(self) -> AccessStage:
+        return self._stage
+
+    def __setattr__(self, name: str, value: object) -> None:
+        if getattr(self, "_frozen", False):
+            raise AttributeError(
+                f"AuroraBPReader attribute {name!r} is immutable after initialization "
+                "(SAP paper 1 section 2)"
+            )
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(
+            f"AuroraBPReader attribute {name!r} cannot be deleted "
+            "(SAP paper 1 section 2)"
+        )
 
     def inspect_features_header(self) -> tuple[str, ...]:
         """Return ONLY the column names of ``features.tsv`` (never data rows)."""
@@ -1028,17 +1205,12 @@ class AuroraBPReader:
         """Return ONLY the data-row count of ``participants.tsv`` (never values)."""
         return count_participants_file(self.dataset_dir / "participants.tsv")
 
-    def load_catalog(self, *, include_dev_duration: bool = False) -> ProtocolCatalog:
-        """Build the ``participant -> visit (phase) -> measurement`` catalog.
-
-        - In ``PRE_GATE_B``, ``GATE_B_TO_GATE_C``, and ``UNBLINDED_COUNT``: BP
-          columns are NEVER parsed; ``sbp`` and ``dbp`` are always ``None``.
-        - ``duration`` is ONLY parsed when ``include_dev_duration=True`` AND the
-          row belongs to ``dev_pids``; for non-dev rows it is never accessed.
-        - In ``UNBLINDED_ANALYSIS``: ``sbp`` and ``dbp`` are parsed (still never
-          ``pressure_quality`` or observer columns).
-        """
-        read_labels = self.stage == AccessStage.UNBLINDED_ANALYSIS
+    def _load_catalog_internal(
+        self,
+        *,
+        include_dev_duration: bool = False,
+        read_labels: bool = False,
+    ) -> ProtocolCatalog:
         source_sha = sha256_bytes_file(self.measurements_path)
         context = self.measurements_path.name
         prefix = PROTOCOL_PID_PREFIX[self.protocol]
@@ -1053,7 +1225,9 @@ class AuroraBPReader:
         by_pid_phase: dict[str, dict[str, list[MeasurementRecord]]] = {}
         total_rows = 0
 
-        with self.measurements_path.open("r", encoding="utf-8", errors="strict") as handle:
+        with self.measurements_path.open(
+            "r", encoding="utf-8", errors="strict"
+        ) as handle:
             header_line = handle.readline()
             if not header_line:
                 raise AuroraBPFormatError(f"{context}:1: empty measurements TSV")
@@ -1068,62 +1242,70 @@ class AuroraBPReader:
                     f"{context}:1: requested include_dev_duration but column 'duration' "
                     "is absent"
                 )
-            pid_i = idx_map["pid"]
-            phase_i = idx_map["phase"]
-            meas_i = idx_map["measurement"]
-            dt_i = idx_map["date_time"]
-            oq_i = idx_map["optical_quality"]
-            wfg_i = idx_map["waveforms_generated"]
-            wfp_i = idx_map["waveform_file_path"]
-            dur_i = idx_map.get("duration") if include_dev_duration else None
-            sbp_i = idx_map.get("sbp") if read_labels else None
-            dbp_i = idx_map.get("dbp") if read_labels else None
+            base_map = {k: idx_map[k] for k in MEASUREMENT_ALLOWED_COLUMNS}
+            if read_labels:
+                base_map["sbp"] = idx_map["sbp"]
+                base_map["dbp"] = idx_map["dbp"]
+            dev_map = dict(base_map)
+            if include_dev_duration:
+                dev_map["duration"] = idx_map["duration"]
+            pid_only_map = {"pid": idx_map["pid"]}
 
             for line_no, raw_line in enumerate(handle, start=2):
                 if not raw_line.strip():
                     continue
-                parts = _split_checked_row(
+                # Extract pid first so non-dev rows NEVER slice 'duration'.
+                pid_probe = _split_checked_row(
                     raw_line,
                     expected_cols=expected_cols,
+                    index_map=pid_only_map,
                     context_name=context,
                     line_no=line_no,
                 )
-                pid = parts[pid_i].strip()
+                pid = pid_probe["pid"].strip()
                 if not pid:
                     raise AuroraBPFormatError(
                         f"{context}:{line_no}: empty value in column 'pid'"
-                    ) from None
+                    )
                 if self.enforce_pid_prefix and not pid.startswith(prefix):
                     raise AuroraBPFormatError(
                         f"{context}:{line_no}: pid prefix does not match protocol "
                         f"{self.protocol!r}"
-                    ) from None
-                phase = parts[phase_i].strip()
-                measurement = parts[meas_i].strip()
-                dt_raw = parts[dt_i].strip()
+                    )
+                is_dev = pid in self.dev_pids
+                row_map = dev_map if (include_dev_duration and is_dev) else base_map
+                row = _split_checked_row(
+                    raw_line,
+                    expected_cols=expected_cols,
+                    index_map=row_map,
+                    context_name=context,
+                    line_no=line_no,
+                )
+
+                phase = row["phase"].strip()
+                measurement = row["measurement"].strip()
+                dt_raw = row["date_time"].strip()
                 dt_val = _parse_optional_datetime(
                     dt_raw, context_name=context, line_no=line_no, col_name="date_time"
                 )
                 oq_val = _parse_optional_float(
-                    parts[oq_i],
+                    row["optical_quality"],
                     context_name=context,
                     line_no=line_no,
                     col_name="optical_quality",
                 )
                 wfg_val = _parse_bool01(
-                    parts[wfg_i],
+                    row["waveforms_generated"],
                     context_name=context,
                     line_no=line_no,
                     col_name="waveforms_generated",
                 )
-                wfp_val = parts[wfp_i].strip()
-                is_dev = pid in self.dev_pids
+                wfp_val = row["waveform_file_path"].strip()
 
-                # Subject-ID blocking on ``duration``: never even index for non-dev.
                 dur_val = None
-                if dur_i is not None and is_dev:
+                if include_dev_duration and is_dev:
                     dur_val = _parse_optional_float(
-                        parts[dur_i],
+                        row["duration"],
                         context_name=context,
                         line_no=line_no,
                         col_name="duration",
@@ -1131,15 +1313,15 @@ class AuroraBPReader:
 
                 sbp_val = None
                 dbp_val = None
-                if read_labels and sbp_i is not None and dbp_i is not None:
+                if read_labels:
                     sbp_val = _parse_optional_float(
-                        parts[sbp_i],
+                        row["sbp"],
                         context_name=context,
                         line_no=line_no,
                         col_name="sbp",
                     )
                     dbp_val = _parse_optional_float(
-                        parts[dbp_i],
+                        row["dbp"],
                         context_name=context,
                         line_no=line_no,
                         col_name="dbp",
@@ -1164,7 +1346,6 @@ class AuroraBPReader:
                 by_pid_phase.setdefault(pid, {}).setdefault(phase, []).append(record)
                 total_rows += 1
 
-        # Sort participants by Unicode code-point order (SAP paper 1 section 6).
         participants: dict[str, ParticipantRecord] = {}
         for pid in sorted(by_pid_phase):
             visits = {
@@ -1192,10 +1373,20 @@ class AuroraBPReader:
             total_rows=total_rows,
         )
 
+    def load_catalog(self, *, include_dev_duration: bool = False) -> ProtocolCatalog:
+        """Build the ``participant -> visit (phase) -> measurement`` catalog.
+
+        BP columns are parsed ONLY in ``AccessStage.UNBLINDED_ANALYSIS``;
+        ``duration`` is parsed ONLY for dev participants when requested.
+        """
+        return self._load_catalog_internal(
+            include_dev_duration=include_dev_duration,
+            read_labels=(self.stage == AccessStage.UNBLINDED_ANALYSIS),
+        )
+
     def read_dev_duration(self, pid: str) -> tuple[tuple[str, str, float | None], ...]:
         """Read ``duration`` values for one dev participant; always refused for
-        non-dev IDs (SAP paper 1 section 2: ``duration`` is dev-set window-overlap
-        checking only, never a feature/filter on scored subjects)."""
+        non-dev IDs (SAP paper 1 section 2)."""
         if pid not in self.dev_pids:
             raise BlindingViolationError(
                 f"Cannot read 'duration' for non-dev participant in stage "
@@ -1226,9 +1417,8 @@ class AuroraBPReader:
         elif self.stage == AccessStage.UNBLINDED_COUNT:
             raise BlindingViolationError(
                 "Direct waveform access is blocked in UNBLINDED_COUNT phase; "
-                "use run_unblinded_count (SAP paper 1 section 2)"
+                "use run_aurora_unblinded_count (SAP paper 1 section 2)"
             )
-        # UNBLINDED_ANALYSIS permits waveform access.
 
     def _read_waveform_from_zip(
         self,
@@ -1275,26 +1465,20 @@ class AuroraBPReader:
                     required_columns=WAVEFORM_ALLOWED_COLUMNS,
                     context_name=context,
                 )
-                t_i = idx_map["t"]
-                ekg_i = idx_map["ekg"]
-                opt_i = idx_map["optical"]
-                ax_i = idx_map["accel_x"]
-                ay_i = idx_map["accel_y"]
-                az_i = idx_map["accel_z"]
-
                 for line_no, raw_line in enumerate(text_stream, start=2):
                     if not raw_line.strip():
                         continue
-                    parts = _split_checked_row(
+                    row = _split_checked_row(
                         raw_line,
                         expected_cols=expected_cols,
+                        index_map=idx_map,
                         context_name=context,
                         line_no=line_no,
                     )
-                    # ``pressure`` column is never indexed or parsed.
+                    # ``pressure`` column is never sliced or parsed.
                     t_vals.append(
                         _parse_waveform_float(
-                            parts[t_i],
+                            row["t"],
                             context_name=context,
                             line_no=line_no,
                             col_name="t",
@@ -1303,7 +1487,7 @@ class AuroraBPReader:
                     )
                     ekg_vals.append(
                         _parse_waveform_float(
-                            parts[ekg_i],
+                            row["ekg"],
                             context_name=context,
                             line_no=line_no,
                             col_name="ekg",
@@ -1311,7 +1495,7 @@ class AuroraBPReader:
                     )
                     opt_vals.append(
                         _parse_waveform_float(
-                            parts[opt_i],
+                            row["optical"],
                             context_name=context,
                             line_no=line_no,
                             col_name="optical",
@@ -1319,7 +1503,7 @@ class AuroraBPReader:
                     )
                     ax_vals.append(
                         _parse_waveform_float(
-                            parts[ax_i],
+                            row["accel_x"],
                             context_name=context,
                             line_no=line_no,
                             col_name="accel_x",
@@ -1327,7 +1511,7 @@ class AuroraBPReader:
                     )
                     ay_vals.append(
                         _parse_waveform_float(
-                            parts[ay_i],
+                            row["accel_y"],
                             context_name=context,
                             line_no=line_no,
                             col_name="accel_y",
@@ -1335,7 +1519,7 @@ class AuroraBPReader:
                     )
                     az_vals.append(
                         _parse_waveform_float(
-                            parts[az_i],
+                            row["accel_z"],
                             context_name=context,
                             line_no=line_no,
                             col_name="accel_z",
@@ -1379,10 +1563,7 @@ class AuroraBPReader:
         )
 
     def read_waveform(self, record: MeasurementRecord) -> WaveformData:
-        """Read one waveform directly from ``measurements_<protocol>.zip``.
-
-        Enforces subject-ID blocking by access stage and never reads ``pressure``.
-        """
+        """Read one waveform directly from ``measurements_<protocol>.zip``."""
         if record.protocol != self.protocol:
             raise ValueError(
                 f"MeasurementRecord protocol {record.protocol!r} does not match "
@@ -1403,13 +1584,13 @@ class AuroraBPReader:
         fs_rtol: float = 0.1,
         step_bounds_s: tuple[float, float] | None = None,
     ) -> IntegritySummary:
-        """Automated waveform integrity check returning aggregate counts ONLY.
+        """Automated structural waveform integrity check returning aggregate counts ONLY.
 
         Allowed for non-dev participants before Gate B (SAP paper 1 section 2):
-        verifies openability, required column names, consistent columns, sample
-        count > 0, valid timebase and sampling rate (plus optional per-step
-        bounds such as P12 ``(0.00198, 0.00202)`` s). Never exposes per-subject
-        IDs or signal values in outputs, logs, or exceptions.
+        verifies openability, required header column names, exact column count per
+        row, sample count > 0, and timebase ``t`` / sampling rate — WITHOUT ever
+        converting ``ekg``, ``optical``, ``accel_*``, or ``pressure`` values to
+        numbers (WEEK_14 review requirement).
         """
         if not self.zip_path.is_file():
             raise InventoryError(f"Waveform zip archive not found: {self.zip_path}")
@@ -1486,42 +1667,35 @@ class AuroraBPReader:
                     required_columns=WAVEFORM_ALLOWED_COLUMNS,
                     context_name="waveform",
                 )
-                t_i = idx_map["t"]
-                other_indices = tuple(
-                    idx_map[col] for col in WAVEFORM_ALLOWED_COLUMNS if col != "t"
-                )
+                # Structural check only: extract ONLY column ``t``, NEVER parse
+                # ekg/optical/accel/pressure values into numbers!
+                t_only_map = {"t": idx_map["t"]}
                 n_samples = 0
                 prev_t: float | None = None
                 dts: list[float] = []
                 for line_no, raw_line in enumerate(text_stream, start=2):
                     if not raw_line.strip():
                         continue
-                    parts = _split_checked_row(
+                    row = _split_checked_row(
                         raw_line,
                         expected_cols=expected_cols,
+                        index_map=t_only_map,
                         context_name="waveform",
                         line_no=line_no,
                     )
                     t_val = _parse_waveform_float(
-                        parts[t_i],
+                        row["t"],
                         context_name="waveform",
                         line_no=line_no,
                         col_name="t",
                         require_finite=True,
                     )
-                    for idx in other_indices:
-                        _parse_waveform_float(
-                            parts[idx],
-                            context_name="waveform",
-                            line_no=line_no,
-                            col_name="signal",
-                        )
                     if prev_t is not None:
                         dt = t_val - prev_t
                         if not (math.isfinite(dt) and dt > 0):
                             return "non_monotonic_timebase"
                         if step_bounds_s is not None and not (
-                            step_bounds_s[0] <= dt <= step_bounds_s[1]
+                            step_bounds_s[0] - 1e-9 <= dt <= step_bounds_s[1] + 1e-9
                         ):
                             return "step_out_of_bounds"
                         dts.append(dt)
@@ -1548,7 +1722,10 @@ class AuroraBPReader:
 
     def run_gate_c_dry_run(
         self,
-        processor: Callable[[MeasurementRecord, WaveformData, tuple[float, float]], Mapping[str, object]],
+        processor: Callable[
+            [MeasurementRecord, WaveformData, tuple[float, float]],
+            Mapping[str, object],
+        ],
         *,
         seed: int,
         records: Iterable[MeasurementRecord] | None = None,
@@ -1556,11 +1733,10 @@ class AuroraBPReader:
         """Automated Gate C dry-run over non-dev participants using synthetic BP
         labels generated from ``seed`` (SAP paper 1 section 2).
 
-        - Requires ``AccessStage.GATE_B_TO_GATE_C`` (Gate B manifest verified).
-        - Real BP columns are NEVER read or permuted.
-        - ``processor`` must return a mapping with ONLY ``status`` (str) and
-          optional ``flags`` (iterable of str).
-        - Returns ONLY aggregate counts and elapsed runtime.
+        - Requires ``AccessStage.GATE_B_TO_GATE_C``.
+        - ``processor`` must return ``status`` in ``ALLOWED_DRY_RUN_STATUSES``
+          and optional ``flags`` each in ``ALLOWED_DRY_RUN_FLAGS`` (fixed
+          vocabularies prevent smuggling values via free-form strings).
         """
         if self.stage != AccessStage.GATE_B_TO_GATE_C:
             raise BlindingViolationError(
@@ -1574,7 +1750,9 @@ class AuroraBPReader:
             catalog = self.load_catalog()
             target_records = [
                 m
-                for m in catalog.iter_measurements(include_dev=False, include_non_dev=True)
+                for m in catalog.iter_measurements(
+                    include_dev=False, include_non_dev=True
+                )
                 if m.waveforms_generated
             ]
         else:
@@ -1593,7 +1771,6 @@ class AuroraBPReader:
             namelist_set = frozenset(zf.namelist())
             for record in target_records:
                 subjects_seen.add(record.pid)
-                # Synthetic BP label generated solely from seed (never real BP).
                 synth_sbp = float(np.clip(rng.normal(120.0, 12.0), 90.0, 180.0))
                 synth_pp = float(np.clip(rng.normal(45.0, 8.0), 15.0, 80.0))
                 synth_dbp = synth_sbp - synth_pp
@@ -1616,18 +1793,30 @@ class AuroraBPReader:
                         f"{sorted(extra_keys)}; per-subject values are forbidden before Gate C"
                     )
                 status = outcome.get("status")
-                if not isinstance(status, str) or not status:
+                if (
+                    not isinstance(status, str)
+                    or status not in ALLOWED_DRY_RUN_STATUSES
+                ):
                     raise BlindingViolationError(
-                        "Gate C dry-run processor must return a non-empty string 'status'"
+                        "Gate C dry-run processor returned a status outside the fixed "
+                        "ALLOWED_DRY_RUN_STATUSES vocabulary"
                     )
                 status_counts[status] += 1
                 flags = outcome.get("flags", ())
                 if flags is not None:
                     if isinstance(flags, (str, bytes)):
-                        raise BlindingViolationError("'flags' must be an iterable of strings")
+                        raise BlindingViolationError(
+                            "'flags' must be an iterable of fixed flag tokens"
+                        )
                     for flag in flags:
-                        if not isinstance(flag, str):
-                            raise BlindingViolationError("Each flag must be a string")
+                        if (
+                            not isinstance(flag, str)
+                            or flag not in ALLOWED_DRY_RUN_FLAGS
+                        ):
+                            raise BlindingViolationError(
+                                "Gate C dry-run processor returned a flag outside the "
+                                "fixed ALLOWED_DRY_RUN_FLAGS vocabulary"
+                            )
                         flag_counts[flag] += 1
 
         elapsed = time.monotonic() - t0
@@ -1645,192 +1834,237 @@ class AuroraBPReader:
     def build_audit_record(self, *, unblind_phase: str | None = None) -> dict:
         """Build an audit log entry for unblinded runs (SAP paper 1 section 2)."""
         if self.gate_c is None:
-            raise LockManifestError(
-                "Audit record requires a verified Gate C manifest"
-            )
+            raise LockManifestError("Audit record requires a verified Gate C manifest")
         inputs = {
             self.measurements_path.name: sha256_bytes_file(self.measurements_path),
+            f"dev_list_{self.protocol}": self.dev_list_sha256,
         }
         if self.zip_path.is_file():
             inputs[self.zip_path.name] = sha256_bytes_file(self.zip_path)
-        if self.dev_list_sha256 is not None:
-            inputs["dev_list"] = self.dev_list_sha256
         return build_unblind_audit_record(
             source=DATASET_SOURCE,
             protocol=self.protocol,
             unblind_phase=unblind_phase or self.stage.value,
             gate_c=self.gate_c,
             input_sha256=inputs,
+            release_record=self.release_record,
             decision_level=self.decision_level,
         )
 
-    def run_unblinded_count(
+    def _compute_protocol_unmask_counts(
         self,
         *,
-        row_predicate: Callable[[MeasurementRecord], bool] | None = None,
-        outer_folds: Mapping[str, int] | None = None,
-        seed_outer: int | None = None,
-        folds: int = 5,
-    ) -> UnblindedCountSummary:
-        """Phase-1 unblinding: apply the valid-cuff rule and output counts ONLY.
+        signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
+        fixed_ppg_polarity: int | None = None,
+        seed_outer: int = SEED_OUTER,
+    ) -> tuple[SubjectCountEntry, ...]:
+        """Run the full locked Phase-1 pipeline for this protocol and return ONLY
+        ``SubjectCountEntry`` records (no cuff counts, no labels, no loss table).
 
-        SAP paper 1 section 2 (finalized 2026-12-17): produces both the
-        PID-free aggregate summary (``to_dict()``) and the record-level
-        ``paper1-unmask-counts-v1`` payload (``to_unmask_counts_payload()`` /
-        ``write_unmask_counts_file()``) listing every non-dev subject, its
-        outer fold, and its scored row count(s) — with NO BP labels, NO
-        baseline flags, NO features, NO PAT, NO timestamps, and NO loss table.
+        Shared logic for both Phase 1 (count) and Phase 2 verification.
         """
         if self.stage not in (
             AccessStage.UNBLINDED_COUNT,
             AccessStage.UNBLINDED_ANALYSIS,
         ):
             raise BlindingViolationError(
-                "run_unblinded_count requires AccessStage.UNBLINDED_COUNT or "
-                "UNBLINDED_ANALYSIS with a verified Gate C manifest "
-                "(SAP paper 1 section 2)"
+                "Unblinded count requires AccessStage.UNBLINDED_COUNT or "
+                "UNBLINDED_ANALYSIS with verified Gate C and release record"
             )
-        if outer_folds is not None and seed_outer is not None:
-            raise ValueError("Provide either outer_folds or seed_outer, not both")
+        if not self.zip_path.is_file():
+            raise InventoryError(f"Waveform zip archive not found: {self.zip_path}")
 
-        context = self.measurements_path.name
-        prefix = PROTOCOL_PID_PREFIX[self.protocol]
-        required = [*MEASUREMENT_ALLOWED_COLUMNS, *UNBLINDED_LABEL_COLUMNS]
+        catalog = self._load_catalog_internal(
+            include_dev_duration=False, read_labels=True
+        )
+        non_dev_pids = sorted(
+            pid for pid, p in catalog.participants.items() if not p.is_dev
+        )
+        folds = compute_outer_folds(non_dev_pids, seed_outer=seed_outer)
 
-        non_dev_subjects: set[str] = set()
-        valid_rows_by_pid: Counter[str] = Counter()
-        valid_cuff_rows = 0
-        invalid_cuff_rows = 0
-        out_of_range_cuff_rows = 0
-        row_index = 0
+        entries: list[SubjectCountEntry] = []
+        with zipfile.ZipFile(self.zip_path, "r") as zf:
+            namelist_set = frozenset(zf.namelist())
+            for pid in non_dev_pids:
+                participant = catalog.participants[pid]
+                base_cands, ret_cands = _select_primary_candidates(participant)
 
-        with self.measurements_path.open("r", encoding="utf-8", errors="strict") as handle:
-            header_line = handle.readline()
-            if not header_line:
-                raise AuroraBPFormatError(f"{context}:1: empty measurements TSV")
-            expected_cols, idx_map = _parse_tsv_header(
-                header_line,
-                required_columns=required,
-                context_name=context,
-            )
-            pid_i = idx_map["pid"]
-            phase_i = idx_map["phase"]
-            meas_i = idx_map["measurement"]
-            dt_i = idx_map["date_time"]
-            oq_i = idx_map["optical_quality"]
-            wfg_i = idx_map["waveforms_generated"]
-            wfp_i = idx_map["waveform_file_path"]
-            sbp_i = idx_map["sbp"]
-            dbp_i = idx_map["dbp"]
+                # Step 1: find the first eligible baseline candidate (cuff + signal).
+                chosen_baseline_rec: MeasurementRecord | None = None
+                chosen_baseline_feat = None
+                for cand in base_cands:
+                    if not is_valid_cuff(cand.sbp, cand.dbp):
+                        continue
+                    try:
+                        wf = self._read_waveform_from_zip(zf, namelist_set, cand)
+                    except (
+                        AuroraBPFormatError,
+                        FileNotFoundError,
+                        BlindingViolationError,
+                    ):
+                        continue
+                    feat = extract_aurora_window_features(
+                        wf.t,
+                        wf.ekg,
+                        wf.optical,
+                        wf.accel_x,
+                        wf.accel_y,
+                        wf.accel_z,
+                        config=signal_config,
+                        fixed_ppg_polarity=fixed_ppg_polarity,
+                    )
+                    if (
+                        feat.window_status == "ok"
+                        and feat.ppg is not None
+                        and feat.ppg.has_core_four
+                        and feat.pat is not None
+                        and feat.pat.pat_median_ms is not None
+                    ):
+                        chosen_baseline_rec = cand
+                        chosen_baseline_feat = feat
+                        break
 
-            for line_no, raw_line in enumerate(handle, start=2):
-                if not raw_line.strip():
-                    continue
-                parts = _split_checked_row(
-                    raw_line,
-                    expected_cols=expected_cols,
-                    context_name=context,
-                    line_no=line_no,
-                )
-                pid = parts[pid_i].strip()
-                if not pid:
-                    raise AuroraBPFormatError(
-                        f"{context}:{line_no}: empty value in column 'pid'"
-                    ) from None
-                if self.enforce_pid_prefix and not pid.startswith(prefix):
-                    raise AuroraBPFormatError(
-                        f"{context}:{line_no}: pid prefix does not match protocol "
-                        f"{self.protocol!r}"
-                    ) from None
-                is_dev = pid in self.dev_pids
-                if is_dev:
-                    row_index += 1
-                    continue
-
-                non_dev_subjects.add(pid)
-                dt_raw = parts[dt_i].strip()
-                blinded_record = MeasurementRecord(
-                    pid=pid,
-                    protocol=self.protocol,
-                    phase=parts[phase_i].strip(),
-                    measurement=parts[meas_i].strip(),
-                    date_time=_parse_optional_datetime(
-                        dt_raw, context_name=context, line_no=line_no, col_name="date_time"
-                    ),
-                    date_time_raw=dt_raw,
-                    optical_quality=_parse_optional_float(
-                        parts[oq_i],
-                        context_name=context,
-                        line_no=line_no,
-                        col_name="optical_quality",
-                    ),
-                    waveforms_generated=_parse_bool01(
-                        parts[wfg_i],
-                        context_name=context,
-                        line_no=line_no,
-                        col_name="waveforms_generated",
-                    ),
-                    waveform_file_path=parts[wfp_i].strip(),
-                    row_index=row_index,
-                    is_dev=False,
-                )
-                row_index += 1
-
-                if row_predicate is not None and not row_predicate(blinded_record):
+                if chosen_baseline_rec is None or chosen_baseline_feat is None:
+                    entries.append(
+                        SubjectCountEntry(
+                            pid=pid,
+                            outer_fold=int(folds[pid]),
+                            scored_rows_by_day=(0,),
+                        )
+                    )
                     continue
 
-                sbp_val = _parse_optional_float(
-                    parts[sbp_i],
-                    context_name=context,
-                    line_no=line_no,
-                    col_name="sbp",
-                )
-                dbp_val = _parse_optional_float(
-                    parts[dbp_i],
-                    context_name=context,
-                    line_no=line_no,
-                    col_name="dbp",
-                )
-                if is_valid_cuff(sbp_val, dbp_val):
-                    valid_cuff_rows += 1
-                    valid_rows_by_pid[pid] += 1
-                    assert sbp_val is not None and dbp_val is not None
-                    if is_extreme_cuff(sbp_val, dbp_val):
-                        out_of_range_cuff_rows += 1
-                else:
-                    invalid_cuff_rows += 1
+                # Step 2: count return rows strictly after baseline with valid cuff
+                # AND usable delta features (including matching ECG polarity).
+                n_scored = 0
+                assert chosen_baseline_rec.date_time is not None
+                for cand in ret_cands:
+                    if (
+                        cand.date_time is None
+                        or cand.date_time <= chosen_baseline_rec.date_time
+                    ):
+                        continue
+                    if not is_valid_cuff(cand.sbp, cand.dbp):
+                        continue
+                    try:
+                        wf = self._read_waveform_from_zip(zf, namelist_set, cand)
+                    except (
+                        AuroraBPFormatError,
+                        FileNotFoundError,
+                        BlindingViolationError,
+                    ):
+                        continue
+                    feat = extract_aurora_window_features(
+                        wf.t,
+                        wf.ekg,
+                        wf.optical,
+                        wf.accel_x,
+                        wf.accel_y,
+                        wf.accel_z,
+                        config=signal_config,
+                        fixed_ppg_polarity=fixed_ppg_polarity,
+                    )
+                    if feat.window_status != "ok":
+                        continue
+                    delta = compute_delta_features(chosen_baseline_feat, feat)
+                    if delta.has_primary_features:
+                        n_scored += 1
 
-        # Compute outer folds before any filtering if seed_outer was given (SAP section 6).
-        ordered_pids = sorted(non_dev_subjects)
-        fold_map: Mapping[str, int] | None = outer_folds
-        if seed_outer is not None:
-            rng = np.random.Generator(np.random.PCG64(int(seed_outer)))
-            perm = rng.permutation(len(ordered_pids))
-            fold_map = {
-                ordered_pids[int(idx)]: pos % folds
-                for pos, idx in enumerate(perm)
-            }
+                entries.append(
+                    SubjectCountEntry(
+                        pid=pid,
+                        outer_fold=int(folds[pid]),
+                        scored_rows_by_day=(n_scored,),
+                    )
+                )
 
-        subject_entries = tuple(
-            SubjectCountEntry(
-                pid=pid,
-                outer_fold=int(fold_map[pid]) if (fold_map is not None and pid in fold_map) else None,
-                scored_rows_by_day=(int(valid_rows_by_pid.get(pid, 0)),),
-            )
-            for pid in ordered_pids
+        return tuple(entries)
+
+
+def run_aurora_unblinded_count(
+    dataset_dir: str | os.PathLike[str],
+    *,
+    dev_list_auscultatory: str | os.PathLike[str],
+    dev_list_oscillometric: str | os.PathLike[str],
+    gate_c_manifest_path: str | os.PathLike[str],
+    expected_gate_c_manifest_sha256: str,
+    release_record_path: str | os.PathLike[str],
+    expected_release_sha256: str,
+    counts_output_path: str | os.PathLike[str],
+    audit_log_output_path: str | os.PathLike[str],
+    signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
+    fixed_ppg_polarity: int | None = None,
+    seed_outer: int = SEED_OUTER,
+) -> UnblindedCountOutput:
+    """Phase-1 unblinding for Aurora-BP across BOTH protocols (SAP section 2, 2026-12-20).
+
+    - Runs the full locked pipeline for both ``auscultatory`` and ``oscillometric``.
+    - Uses ``paper1_models.outer_folds`` (mandatory ``outer_fold``).
+    - Writes ONE combined ``paper1-unmask-counts-v1`` JSON file (UTF-8, LF,
+      sorted keys, outside Git/OSF) plus ONE unblinding audit log file.
+    - Outputs NO invalid-cuff count, NO out-of-range cuff count, and NO cuff summary.
+    """
+    dev_lists = {
+        "auscultatory": dev_list_auscultatory,
+        "oscillometric": dev_list_oscillometric,
+    }
+    protocols_counts: dict[str, tuple[SubjectCountEntry, ...]] = {}
+    inputs_sha: dict[str, str] = {}
+    gate_c_verified: VerifiedGateC | None = None
+    release_verified: VerifiedReleaseRecord | None = None
+
+    for proto in PROTOCOLS:
+        reader = AuroraBPReader(
+            dataset_dir,
+            proto,
+            dev_list_path=dev_lists[proto],
+            stage=AccessStage.UNBLINDED_COUNT,
+            gate_c_manifest_path=gate_c_manifest_path,
+            expected_gate_c_manifest_sha256=expected_gate_c_manifest_sha256,
+            release_record_path=release_record_path,
+            expected_release_sha256=expected_release_sha256,
+        )
+        gate_c_verified = reader.gate_c
+        release_verified = reader.release_record
+        inputs_sha[reader.measurements_path.name] = sha256_bytes_file(
+            reader.measurements_path
+        )
+        inputs_sha[reader.zip_path.name] = sha256_bytes_file(reader.zip_path)
+        inputs_sha[f"dev_list_{proto}"] = reader.dev_list_sha256
+        protocols_counts[proto] = reader._compute_protocol_unmask_counts(
+            signal_config=signal_config,
+            fixed_ppg_polarity=fixed_ppg_polarity,
+            seed_outer=seed_outer,
         )
 
-        # Anonymized per-subject counts sorted ascending (no PIDs exposed in to_dict()).
-        rows_per_subject = tuple(sorted(valid_rows_by_pid.values()))
-        audit = self.build_audit_record(unblind_phase=AccessStage.UNBLINDED_COUNT.value)
-        return UnblindedCountSummary(
-            protocol=self.protocol,
-            n_subjects_non_dev=len(non_dev_subjects),
-            n_subjects_with_valid_cuff=len(valid_rows_by_pid),
-            rows_per_subject=rows_per_subject,
-            subject_entries=subject_entries,
-            valid_cuff_rows=valid_cuff_rows,
-            invalid_cuff_rows=invalid_cuff_rows,
-            out_of_range_cuff_rows=out_of_range_cuff_rows,
-            audit_record=audit,
-        )
+    assert gate_c_verified is not None and release_verified is not None
+    counts_payload: dict[str, object] = {
+        "dataset": DATASET_SOURCE,
+        "gate_c_manifest_sha256": gate_c_verified.manifest_sha256,
+        "git_commit": gate_c_verified.code_commit,
+        "protocols": {
+            proto: [entry.to_dict() for entry in protocols_counts[proto]]
+            for proto in PROTOCOLS
+        },
+        "schema_version": UNMASK_COUNTS_SCHEMA,
+    }
+    counts_sha = write_canonical_json(counts_output_path, counts_payload)
+
+    audit_record = build_unblind_audit_record(
+        source=DATASET_SOURCE,
+        protocol="both",
+        unblind_phase=AccessStage.UNBLINDED_COUNT.value,
+        gate_c=gate_c_verified,
+        input_sha256=inputs_sha,
+        release_record=release_verified,
+    )
+    audit_record["counts_file_sha256"] = counts_sha
+    audit_sha = write_unblind_audit_log(audit_log_output_path, audit_record)
+
+    return UnblindedCountOutput(
+        counts_file_path=str(counts_output_path),
+        counts_file_sha256=counts_sha,
+        audit_log_path=str(audit_log_output_path),
+        audit_log_sha256=audit_sha,
+        protocols_counts=protocols_counts,
+    )
