@@ -807,6 +807,24 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
         alone["main"]["targets"]["SBP"]["contrasts"]
 
 
+def test_description_of_the_people_leaves_pilots_out_and_keeps_those_without_a_cuff():
+    rows = table(2, n=8)
+    for r in rows:
+        r["pilot"] = int(r["subject_id"] == "SYN_03")
+    person = {"age_years": 21, "sex": "female", "handedness": "left", "cuff_size": "M",
+              "arm_circumference_cm": 26.0, "interarm_diff": False, "pilot": False}
+    people = {s: dict(person) for s in {r["subject_id"] for r in rows}}
+    people["SYN_03"].update(age_years=35, interarm_diff=True)       # pilot by its cuffs
+    people["SYN_90"] = {**person, "age_years": 30, "interarm_diff": True}   # no cuff
+    people["SYN_91"] = {**person, "age_years": 34, "pilot": True, "interarm_diff": True}
+    report = ra.analyze(rows, FAST, people)
+    everyone, eligible = (report["participants"][k] for k in ("all", "eligible"))
+    assert (everyone["n"], everyone["age_years"]["max"], everyone["interarm_diff"]) == (8, 30, 1)
+    assert (eligible["n"], eligible["age_years"]["max"], eligible["interarm_diff"]) == (7, 21, 0)
+    sixteen = report["secondary"]["16_without_interarm_diff"]
+    assert (sixteen["subjects_left_out"], sixteen["eligible_left_out"]) == (1, 0)
+
+
 def test_commit_text_sha256_reads_the_committed_file():
     import subprocess
 

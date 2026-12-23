@@ -236,8 +236,9 @@ def build_session_index(log_event_ids, log_sha256, ingests, identity=None,
 
 def participants(indexes):
     """{subject_id: what session 1 says of the person}: the participant fields of the
-    app, ``interarm_diff`` (True, False, or None when one arm has no reading) and why
-    the left arm was not measured. Read by the RQ1 analysis (SAP v1 sections 2, 3)."""
+    app, ``pilot``, ``interarm_diff`` (True, False, or None when one arm has no reading)
+    and why the left arm was not measured. Read by the RQ1 analysis (SAP v1 sections 2,
+    3)."""
     out = {}
     for index in indexes:
         if index.get("participant") is None:
@@ -246,7 +247,7 @@ def participants(indexes):
             raise SessionIndexError(f"{index['subject_id']}: participant fields in two "
                                     "session indexes")
         out[index["subject_id"]] = {
-            **index["participant"],
+            **index["participant"], "pilot": bool(index.get("pilot")),
             "interarm_diff": (index.get("interarm") or {}).get("interarm_diff"),
             "left_arm_skipped": index.get("left_arm_skipped")}
     return out

@@ -735,7 +735,7 @@ def analyze(rows, config, people=None, planned=None):
               "main": main, "secondary": {}}
     report["secondary"] = _secondary(rows, prep, config, main, people)
     report["participants"] = None if people is None else {
-        "all": _participants(people, prep["subjects"]),
+        "all": _participants(people, _not_pilots(prep, people)),
         "eligible": _participants(people, prep["eligible"])}
     return report
 
@@ -1161,6 +1161,12 @@ def _filtered(prep, config, drop, main_cuffs, left_out=()):
     return {**info, "main_cuffs": kept, "main_cuffs_change": kept - main_cuffs, **out}
 
 
+def _not_pilots(prep, people):
+    """Everyone who is not a pilot, also a person whose visits hold no cuff."""
+    pilots = prep["pilots"] | {s for s, p in people.items() if p.get("pilot")}
+    return sorted((set(prep["subjects"]) | set(people)) - pilots)
+
+
 def _participants(people, subjects):
     """Who the subjects are (SAP section 2, what is reported; decided 2026-12-23):
     ranges and counts from the session-1 indexes, no value of a single person."""
@@ -1286,7 +1292,7 @@ def _secondary(rows, prep, config, main, people=None):
     else:
         flagged = {s for s, p in people.items() if p["interarm_diff"] is True}
         out["16_without_interarm_diff"] = {
-            "subjects_left_out": len(flagged & set(prep["subjects"])),
+            "subjects_left_out": len(flagged & set(_not_pilots(prep, people))),
             "eligible_left_out": len(flagged & set(prep["eligible"])),
             "eligible_not_known": sum(people.get(s, {}).get("interarm_diff") is None
                                       for s in prep["eligible"]),

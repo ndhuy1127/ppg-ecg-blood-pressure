@@ -1,8 +1,8 @@
 # Kế hoạch phân tích thống kê (SAP) v1 cho RQ1
 
 > **Trạng thái: đề xuất ngày 2026-11-07; mọi mục chốt ngày 2026-11-12; chưa khóa.**
-> Các giá trị ghi "chốt sau pilot" và ngưỡng SQI (khóa trên bản ghi G2) vẫn để trống theo quy
-> tắc ở đây.
+> Các giá trị ghi "chốt sau pilot" và ngưỡng SQI (khóa trên bản ghi G2 của thành viên nhóm, trước
+> buổi pilot đầu tiên) vẫn để trống theo quy tắc ở đây.
 >
 > - **Nguồn đã chốt hay đề xuất trước đó:** [RQ v0.4](../research_questions_v0.1.md) mục 4,
 >   [protocol v0.3](protocol_outline_v0.2.md) mục 4.1, 6.4–6.5, 7.3, 9, 10;
@@ -52,6 +52,10 @@
 >   mục 7 tách thành bảy nhóm đọc theo δ; mục 8 thêm cách làm khi pilot không ước lượng được δ;
 >   mục 9 ghi rõ các tỷ lệ "tương đương" của lần chạy cũ là tỷ lệ CI nằm trong ±δ; mục 11 tách ME
 >   theo người khỏi ME và SD gộp cuff; mục 13 cập nhật.
+> - **Sửa 2026-12-23 (chốt):** mục 2 ghi rõ cách xét ngưỡng bỏ M1, M2, nhãn của bản ghi bị ngắt, một
+>   bộ mã LED cho cả hai buổi và phần mô tả người tham gia; mục 3 thêm endpoint 16 (chênh huyết áp
+>   hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15 đã có trong code; mục 10
+>   thêm sổ lịch đo dự kiến; mục 13 cập nhật.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -87,7 +91,16 @@
     ngưỡng ≥ 2 lần cuff của phiên đạt, tập học, tập đánh giá) chỉ dùng nhãn được chọn. Lượt không
     được chọn vẫn giữ trong raw và trong bảng đặc trưng.
   - *An toàn:* mọi số đo, kể cả lượt đo lại và lượt sàng lọc, đều được xét theo ngưỡng an toàn
-    ngay khi có; một số đo sau không gỡ được lệnh dừng hay lệnh bỏ nghiệm pháp.
+    ngay khi có; một số đo sau không gỡ được lệnh dừng hay lệnh bỏ nghiệm pháp. Cách xét ngưỡng bỏ
+    M1, M2 (chốt 2026-12-23): sau **mỗi** số đo M0, lấy trung bình các số đo M0 đã có của buổi; đạt
+    SBP ≥ 140 hoặc DBP ≥ 90 mmHg một lần là bỏ M1 và M2 của cả buổi (protocol 6.4). Vị trí bị bỏ thì
+    thiếu nhãn. Nếu pilot cho thấy nhiều người mất M1, M2 vì quy tắc này thì sửa SAP trước khi thu
+    chính, theo mục 12.
+  - *Bản ghi bị ngắt (chốt 2026-12-23):* chương trình ghi bị tắt đột ngột hay máy tính mất điện thì
+    bản ghi không có manifest, và tín hiệu của nó không được dùng. Các nhãn cuff của bản ghi đó **vẫn
+    giữ vị trí trong lịch**, vì nhãn được chọn trước khi xét tín hiệu. Dòng của chúng mang cờ
+    `recording:interrupted` và `ppg:led_not_locked`, không có đặc trưng và không có PAT, nên không vào
+    hiệu chuẩn, tập học hay tập đánh giá. Mất tín hiệu không cho phép chọn lượt khác thay nhãn.
   - Phân tích độ nhạy: endpoint phụ 12, 13 (mục 3).
 - **Người đạt chuẩn** (định nghĩa của [kịch bản bài báo](../paper_scenarios_v0.1.md), chép lại
   để khóa):
@@ -134,8 +147,15 @@
     nền M0 chưa khóa làm lệch mọi Δ về sau, điều endpoint 5 (giữ hiệu chuẩn của phân tích
     chính) không sửa được.
   - Phương án đã cân nhắc và không chọn: chỉ dùng cờ cho endpoint 5 như các cờ SQI khác.
+- **Một bộ mã LED cho cả hai buổi (chốt 2026-12-23).** Cờ trên chỉ so bản ghi với mã khóa của chính
+  nó, nên lần chạy RQ1 kiểm thêm giữa hai buổi: buổi 1 phải có đúng một bộ mã; buổi 2 phải dùng cùng bộ
+  mã đó, trừ khi cả buổi mang cờ `led_readjusted`. Không thỏa thì lần chạy dừng và nêu mã người, không
+  tự loại ai. Chỉnh sai do ghi chép thì sửa trong nhật ký buổi có lưu vết rồi ingest lại.
 - **Báo kèm:** số người tuyển, sàng lọc, đạt chuẩn, bỏ cuộc và lý do; số lần cuff theo người,
-  phiên, nghiệm pháp; tỷ lệ lần đo mất ECG theo người.
+  phiên, nghiệm pháp; tỷ lệ lần đo mất ECG theo người. Thêm 2026-12-23: tuổi, giới, tay thuận, chu vi
+  bắp tay phải, cỡ vòng bít, số người chênh huyết áp hai tay và số người chưa biết chênh lệch, cho mọi
+  người (trừ pilot) và cho người đạt chuẩn; chỉ báo khoảng giá trị và số đếm, không báo giá trị của
+  từng người. Số lần cuff mang từng cờ và số lần cuff không có PAT báo theo phiên, pha và người.
 
 ## 3. Estimand và endpoint
 
@@ -162,7 +182,8 @@
   2. theo từng nghiệm pháp;
   3. PPG-only trên mọi lần cuff có PPG, kể cả lần mất ECG;
   4. PAT-only và ablation PPG + PAT + HR/HRV từ ECG;
-  5. tập đã lọc SQI ([SQI v1](sqi_specification_v1.md) mục 5);
+  5. tập đã lọc SQI ([SQI v1](sqi_specification_v1.md) mục 5). Báo hai lần (thêm 2026-12-23): theo tập
+     loại đã định, rồi bỏ thêm các lần cuff không đánh giá được cử động (`motion:not_evaluable`);
   6. có cả các phiên `led_readjusted` và các lần cuff có cờ `ppg:led_not_locked` (thêm
      2026-11-15), chạy lại cả hiệu chuẩn và tư cách đạt chuẩn;
   7. bỏ các lần cuff mang cờ dừng an toàn (protocol 10);
@@ -192,8 +213,8 @@
       Buổi đo có thể dài tới 120 phút và luôn bắt đầu bằng cắm USB.
       - Cờ xét trên **toàn bộ** cửa sổ đặc trưng danh định [t0 − L, t0) (các mẫu cho mốc và đặc
         trưng), cả cửa sổ M0 phiên 1 (đặc trưng nền) lẫn cửa sổ chấm, kể cả phần trước phút 10:
-        cửa sổ có phần nằm ngoài miền đã kiểm thì mang cờ. Đệm lọc 5 s của `device-features-v5`
-        không tính, vì chỉ làm ổn định bộ lọc của từng kênh và không cho mốc nào, còn độ lệch thời
+        cửa sổ có phần nằm ngoài miền đã kiểm thì mang cờ. Đệm lọc 5 s của code đặc trưng (từ
+        `device-features-v5`) không tính, vì chỉ làm ổn định bộ lọc của từng kênh và không cho mốc nào, còn độ lệch thời
         gian giữa hai kênh chỉ ảnh hưởng tới việc ghép R với chân sóng. Ví dụ: cửa sổ
         [602,04; 632,04) s không mang cờ dù đệm bắt đầu ở 597,04 s; cửa sổ [602,00; 632,00) s mang
         cờ (thêm 2026-12-10).
@@ -208,6 +229,15 @@
         ≥ 2 lần cuff mỗi phiên; người không còn lần cuff đánh giá thì không có d_s (thêm
         2026-12-10). Báo số người bị bỏ, số người không còn lần cuff đánh giá và số lần cuff mất,
         riêng ΔSBP và ΔDBP.
+      - Đã cài 2026-12-23: ingest (`device-features-v6`) gắn cờ `time:outside_checked_span` cho cửa sổ
+        của bản ghi thiết bị không nằm trọn trong miền trên; cờ này không dừng phép tính nào ngoài
+        endpoint 15. Để cửa sổ M0 đầu tiên không mang cờ, USB được cắm ít nhất 1 phút trước khi bắt
+        đầu tính 10 phút nghỉ (protocol 6.1).
+  16. **Bỏ người chênh huyết áp hai tay** (chốt 2026-12-23): bỏ người có hiệu SBP giữa hai tay
+      ≥ 10 mmHg ở lần sàng lọc của buổi 1 (cờ `interarm_diff`, protocol mục 4 "Đo hai tay"), rồi chạy
+      lại toàn bộ. Người chưa biết chênh lệch (không đo được tay trái) thì giữ lại và báo số người. Lý
+      do: cuff ở tay phải còn PPG ở tay trái, nên chênh lệch hai tay có thể làm nhãn không khớp với
+      tín hiệu. Ngưỡng 10 mmHg là quy ước của nhóm, chưa có nguồn.
 - **Cách tính endpoint 5 và 7 (đề xuất và duyệt 2026-11-14).** BP₀, đặc trưng nền và tư cách
   đạt chuẩn giữ nguyên như phân tích chính. Bộ lọc của endpoint (cờ SQI thuộc tập loại; cờ dừng
   an toàn) chỉ bỏ lần cuff khỏi tập học và tập đánh giá, rồi học lại theo mục 4; không xét lại
@@ -217,7 +247,7 @@
   nhắc và không chọn: lọc cả lần cuff hiệu chuẩn (đổi BP₀ nên đổi nhãn ΔBP của mọi lần cuff,
   trộn hai hiệu ứng và có thể loại người); giữ BP₀ nhưng tính lại đặc trưng nền từ lần cuff qua
   lọc (BP₀ và đặc trưng nền lệch mốc với nhau). Endpoint 6 vẫn chạy lại toàn bộ vì nó đổi chính
-  tập phân tích. Endpoint 12, 13, 14 cũng chạy lại toàn bộ (hiệu chuẩn, tư cách đạt chuẩn, học,
+  tập phân tích. Endpoint 12, 13, 14, 16 cũng chạy lại toàn bộ (hiệu chuẩn, tư cách đạt chuẩn, học,
   đánh giá), vì chúng đổi nhãn hay tập người; báo số người và số vị trí thay đổi so với phân tích
   chính, riêng ΔSBP và ΔDBP, kèm số lượt đo lại theo lý do và số vị trí thiếu nhãn theo pha.
 
@@ -761,6 +791,10 @@ Theo protocol mục 10, khóa lại ở đây:
 - **Mất PPG:** ra khỏi mọi mô hình có PPG.
 - **Lượt bị dừng vì an toàn:** đã có nhãn đầy đủ thì giữ; endpoint phụ 7 bỏ các lượt này.
 - **Người chỉ có phiên 1:** không đạt chuẩn, không vào RQ1; báo số người và lý do.
+- **Buổi hay lần cuff không diễn ra (thêm 2026-12-23):** bảng đặc trưng chỉ có các lần cuff đã bấm,
+  nên phần này đếm từ sổ lịch đo dự kiến ([quy ước dữ liệu](../data_convention.md) mục 4.7). Báo theo
+  phiên và pha: số vị trí dự kiến, số vị trí mất vì cả buổi không diễn ra, số vị trí đã bấm cuff, số vị
+  trí có nhãn; kèm danh sách buổi không diễn ra và lý do. Người làm pilot không tính.
 - **Không điền dữ liệu thiếu bằng mô hình.** Phân tích chính dùng mọi lần cuff có sẵn của người
   đạt chuẩn (complete case ở mức lần cuff).
 - Nếu tỷ lệ mất ECG khác nhau rõ giữa nghiệm pháp, nêu là rủi ro thiên lệch, không sửa bằng
@@ -778,7 +812,7 @@ Theo protocol mục 10, khóa lại ở đây:
   đủ để nói mô hình theo được BP.
 - Luôn báo SD của ΔBP tham chiếu và tỷ lệ |ΔBP| > 5 mmHg, gộp và theo nghiệm pháp.
 - **Hình:** d_s theo người; phân bố ΔBP theo nghiệm pháp; Bland–Altman cho dữ liệu đo lặp.
-- **Bland–Altman cho đo lặp (chọn 2026-11-15, trước khi có dữ liệu; đề xuất):** chỉ để
+- **Bland–Altman cho đo lặp (chọn 2026-11-15, trước khi có dữ liệu; chốt 2026-12-10):** chỉ để
   mô tả, không xác nhận.
   - Trên tập phân tích chính, riêng SBP và DBP, riêng PPG + PAT và PPG-only: mỗi lần cuff cho một
     hiệu e = ΔBP dự đoán − ΔBP tham chiếu.
@@ -822,9 +856,9 @@ tương ứng):
    bootstrap-t và Student t (mục 5); không chọn Student t riêng.
 5. P2: ΔSBP có dấu của M2, ngưỡng báo động 10 mmHg; R3 chỉ để mô tả (mục 9).
 6. Quy tắc chọn số người sau pilot (mục 9); số phiên cố định là 2 (chốt 2026-11-19).
-7. Các endpoint phụ 1–11 (mục 3).
+7. Các endpoint phụ 1–11 (mục 3); thêm sau: 12–14 (điểm 17), 15 (2026-12-10), 16 (2026-12-23).
 8. SQI v1 ([sqi_specification_v1.md](sqi_specification_v1.md)): cấu trúc cờ và cách dùng; ngưỡng
-   khóa trên bản ghi G2.
+   khóa trên bản ghi G2 của thành viên nhóm.
 9. Thang trọng số của Ridge (mục 4).
 10. Hai baseline không dùng tín hiệu, endpoint phụ bắt buộc dᴾ (không phải điều kiện của kết luận
     chính) và cách dùng khi viết bài (mục 3, 4, 7; mục 9, kết quả 9).
@@ -902,39 +936,56 @@ tương ứng):
       của R2 (kết quả 11.2). Đây là ước lượng theo kịch bản. Với M0–M2, khả năng cao là không vượt
       được zero-change. Chọn (b) là chấp nhận rủi ro này để hồ sơ không trễ.
 
-Còn lại trước khi khóa (cập nhật 2026-11-12):
+Đã chốt 2026-12-23 (chi tiết ở mục 2, 3, 10):
 
-- ngưỡng SQI v1, khóa trên bản ghi G2;
+20. **Ngưỡng bỏ M1, M2 xét sau mỗi số đo M0**, đạt một lần là bỏ. Phương án đã cân nhắc: chỉ xét
+    trung bình của đủ hai số M0 (bỏ, vì trái với "một số đo sau không gỡ được lệnh bỏ nghiệm pháp" và
+    kém an toàn hơn khi số đầu cao).
+21. **Nhãn của bản ghi bị ngắt giữ vị trí, tín hiệu không dùng.** Phương án đã cân nhắc: giải mã lại
+    `raw.bin` còn trên đĩa (chưa làm, vì mất phần kiểm toàn vẹn của manifest; `raw.bin` vẫn được giữ);
+    bỏ cả nhãn (bỏ, vì làm đổi vị trí trong lịch theo việc có tín hiệu hay không).
+22. **Endpoint 16** và phần mô tả người tham gia.
+23. **Sổ lịch đo dự kiến là đầu vào bắt buộc** khi chạy trên dữ liệu thật.
+
+Còn lại trước khi khóa (cập nhật 2026-12-23):
+
+- ngưỡng SQI v1, khóa trên bản ghi G2 của thành viên nhóm ([SQI v1](sqi_specification_v1.md) mục 6);
 - commit khóa SAP có ngày, trước buổi pilot đầu tiên, ghi seed bootstrap;
-- sổ lịch đo dự kiến (người, phiên, pha, số lần cuff định đo), trước pilot, để đếm lần đo và
+- ~~sổ lịch đo dự kiến (người, phiên, pha, số lần cuff định đo), trước pilot, để đếm lần đo và
   phiên bị bỏ (mục 4, "Thiếu pha"; mục 10); bảng đặc trưng chỉ có các lần cuff đã bấm (thêm
-  2026-11-14);
+  2026-11-14)~~ **xong 2026-12-23**: định dạng ở [quy ước dữ liệu](../data_convention.md) mục 4.7, code
+  đọc và đếm bằng `--planned-visits`. Còn phải mở sổ và ghi người đầu tiên trước buổi pilot đầu tiên;
 - sau pilot, trước thu chính: δ (có trần, mục 8), số người, theo quy tắc ở mục 8
   và 9;
 - nếu M6 có trong hồ sơ: tỷ trọng các pha trong MAE, trước pilot (mục 13 điểm 12);
 - ~~thêm 2026-12-03: cách tính δ khi pilot có ít hơn hai cặp M0 đủ (không tính được σ_rep), trước
   pilot (mục 13 điểm 18)~~ **chốt 2026-12-10** ở mục 8;
-- thêm 2026-12-10: duyệt biên độ dạng log và config `rq1-analysis-v2` (mục 4); bảy nhóm đọc theo δ
-  (mục 7); ba cột ME/SD (mục 11);
+- ~~thêm 2026-12-10: duyệt biên độ dạng log và config `rq1-analysis-v2` (mục 4); bảy nhóm đọc theo δ
+  (mục 7); ba cột ME/SD (mục 11)~~ **chốt 2026-12-10**;
 - thêm 2026-12-10: code endpoint 8 (RQ2b, mô tả), trước lần chạy bài 2 (mục 3);
-- thêm 2026-12-10: endpoint 15, trước pilot: cờ miền thời gian đã kiểm trong code đặc trưng và
-  phân tích; thứ tự buổi đo để các cửa sổ M0 nằm sau phút 10 (ví dụ cắm USB lúc bắt đầu chuẩn
-  bị); kiểm trên pin cho đủ thời lượng buổi đo nếu làm được, khi đó mở rộng miền đã kiểm (mục 3);
+- thêm 2026-12-10: endpoint 15, trước pilot: ~~cờ miền thời gian đã kiểm trong code đặc trưng và
+  phân tích; thứ tự buổi đo để các cửa sổ M0 nằm sau phút 10~~ **xong 2026-12-23** (mục 3; protocol
+  6.1). Còn lại: kiểm trên pin cho đủ thời lượng buổi đo nếu làm được, khi đó mở rộng miền đã kiểm;
 - thêm 2026-11-15: code Bland–Altman cho đo lặp (mục 11) có test đáp án biết trước, trước lần
   chạy xác nhận;
-- thêm 2026-11-15: kiểm mã LED khóa giống nhau giữa các phiên của cùng một người; hiện mỗi bản
-  ghi chỉ được so với mã trong metadata của chính nó (mục 2), cần xong trước pilot;
-- thêm 2026-11-15: đánh giá bộ lọc (mép cửa sổ, độ lệch chân sóng sau lọc) trên bản ghi G2,
-  rồi khóa trên pilot (mục 4).
+- ~~thêm 2026-11-15: kiểm mã LED khóa giống nhau giữa các phiên của cùng một người; hiện mỗi bản
+  ghi chỉ được so với mã trong metadata của chính nó (mục 2), cần xong trước pilot~~ **xong
+  2026-12-23** (mục 2, "Một bộ mã LED cho cả hai buổi");
+- thêm 2026-11-15: đánh giá bộ lọc (mép cửa sổ, độ lệch chân sóng sau lọc) trên bản ghi G2 của thành
+  viên nhóm, rồi khóa trên pilot (mục 4).
+- thêm 2026-12-23: điền độ trễ L của ECG và PPG xanh cùng mã bo đã đo vào mẫu metadata và config
+  ingest ([Packet Schema V0.2](../../configs/hardware/Packet_Schema_V0.2.md) mục 7), trước buổi pilot
+  đầu tiên. Thiếu L thì không tính được PAT, và ứng dụng không cho mở buổi đo người tham gia.
 - ~~thêm 2026-11-27: code cho mục 13 điểm 15–17~~ **xong 2026-11-27**: ingest đọc `cuff-log-v2`,
   phân tích chọn một nhãn cho mỗi vị trí, nhận bảng xét duyệt phiên, kiểm 7–28 ngày, endpoint 12–14,
-  có test đáp án biết trước ([pipeline](device_session_pipeline.md) mục 1, 4.1). Còn lại: phía ứng
-  dụng buổi đo, kiểm "cử động ghi trước `t0`" trên nhật ký buổi; trước khi chạy RQ1, đối chiếu
-  các bảng đặc trưng với nhật ký cuff đã khóa để không thiếu bản ghi hay phiên MCU nào (thiếu bảng
-  của lượt đo lại thì endpoint 12, 13 đổi mà không báo). Cách làm chốt 2026-11-27: `session_index.json`
-  mỗi buổi và `--session-indexes`; hash của bảng xét duyệt khóa trong
+  có test đáp án biết trước ([pipeline](device_session_pipeline.md) mục 1, 4.1). Kiểm "cử động ghi
+  trước `t0`" nằm ở ứng dụng buổi đo. Để không thiếu bản ghi hay phiên MCU nào (thiếu bảng của lượt đo
+  lại thì endpoint 12, 13 đổi mà không báo), mỗi buổi có `session_index.json` và lần chạy đòi
+  `--session-indexes`; hash của bảng xét duyệt khóa trong
   `configs/data/session_adjudication_lock.json` được commit ([đặc tả ứng dụng buổi đo](
-  session_app_spec_v0.md) mục 10.1). Đã cài 2026-11-27.
+  session_app_spec_v0.md) mục 10.1). Đã cài 2026-11-27. Sửa 2026-12-23: khóa của bảng xét duyệt gồm
+  người, buổi gốc và bản ghi, vì hai buổi của một người dùng chung tên bản ghi; chỉ mục buổi có số lần
+  sửa, và chỉ bản mới nhất được dùng.
 
 Chốt 2026-12-10: cờ `ppg:led_not_locked` loại theo từng lần cuff (mục 2, 3, 4);
 phương pháp LoA cho đo lặp (mục 11).
