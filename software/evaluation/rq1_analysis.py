@@ -25,6 +25,7 @@ import numpy as np
 from scipy import stats
 
 from software.evaluation.mean_intervals import interval
+from software.evaluation.repeated_agreement import agreement
 from software.evaluation.rq1_holm_loso import holm
 from software.evaluation.rq1_sensitivity import WITHIN_DELTA, draw_counts
 from software.evaluation.rq1_sensitivity import reading as sap_reading
@@ -35,6 +36,7 @@ VERSION = "rq1-analysis-v2"
 TARGETS = ("SBP", "DBP")
 LABELS = {"SBP": "sbp_mmhg", "DBP": "dbp_mmhg"}
 PHASES = ("M0", "M1", "M2")
+MANEUVERS = ("M1", "M2")
 SENSITIVITY_METHODS = ("percentile", "bca", "bootstrap_t", "student_t")
 # SAP section 8 (decided 2026-12-10): where delta comes from, per outcome (None:
 # not set yet); "cap_convention" also reports the reading at delta_floor_mmhg.
@@ -717,7 +719,9 @@ def analyze(rows, config, people=None, planned=None):
     """Full SAP v1 analysis; returns a JSON-ready report. ``people``: what session 1
     says of each subject (``session_index.participants``), for endpoint 16 and the
     description of the subjects. ``planned``: the planned-visit log
-    (``session_index.read_planned_visits``), to count what was not measured."""
+    (``session_index.read_planned_visits``), to count what was not measured.
+    ``cuff_predictions`` holds one row per cuff and outcome, for the figures of SAP
+    section 11 and the CSV of the run."""
     check_delta_settings(config)
     prep = prepare(rows, config)
     main = _core(prep, config)
@@ -734,6 +738,14 @@ def analyze(rows, config, people=None, planned=None):
                          "planned": None if planned is None else _planned(prep, planned)},
               "main": main, "secondary": {}}
     report["secondary"] = _secondary(rows, prep, config, main, people)
+    preds, _, _ = _fold_predictions(prep, config)
+    rq2b, session1 = _same_vs_other_session(prep, config)
+    report["secondary"]["8_rq2b"] = rq2b
+    report["bland_altman"] = _bland_altman(prep, preds, config)
+    report["cuff_predictions"] = (
+        _cuff_predictions(prep, preds, "main", lambda c: c["in_main"])
+        + _cuff_predictions(prep, session1, "session1_maneuver",
+                            lambda c: c["rq2b_eval"] and c["session"] == 1))
     report["participants"] = None if people is None else {
         "all": _participants(people, _not_pilots(prep, people)),
         "eligible": _participants(people, prep["eligible"])}
@@ -1298,8 +1310,117 @@ def _secondary(rows, prep, config, main, people=None):
                                       for s in prep["eligible"]),
             **_rerun(rows, config, lambda r: r["subject_id"] not in flagged, main_cuffs,
                      prep)}
-    out["8_rq2b"] = {"not_computed": "RQ2b same- vs other-session is not part of v1"}
     return out
+
+
+def _same_vs_other_session(prep, config):
+    """Endpoint 8 (RQ2b; docs/research_questions_v0.1.md section 5.B; coded 2026-12-23):
+    the error on the maneuver cuffs (M1, M2) of the calibration session against that of
+    the later sessions, every delta from the same BP0. The folds are those of the main
+    analysis: the session-1 cuffs of the held-out person are only predicted.
+
+    Per person and set, the MAE of each maneuver, then their equal-weight mean over the
+    maneuvers the person has in both sets, so e_s = MAE_s(other) - MAE_s(same) does not
+    grow because the harder maneuver is more frequent later. ``pooled_cuffs`` takes the
+    cuffs as they are, so it also holds that change of mix; ``both_maneuvers`` keeps the
+    people with M1 and M2 in both sets. Returns (report entry, predictions)."""
+    models = ("zero_change", config["comparison"]["base"], config["comparison"]["full"])
+    for c in prep["cuffs"]:
+        c["rq2b_eval"] = (c["eligible"] and c.get("main_ok", False)
+                          and not c["led_session"] and c["phase"] in MANEUVERS)
+    preds, _, _ = _fold_predictions(
+        prep, {**config, "models": {m: config["models"][m] for m in models[1:]}},
+        "rq2b_eval")
+    cuffs = {s: {k: {p: [] for p in MANEUVERS} for k in ("same", "other")}
+             for s in prep["eligible"]}
+    for c in prep["cuffs"]:
+        if c["rq2b_eval"]:
+            cuffs[c["subject"]]["same" if c["session"] == 1 else "other"][
+                c["phase"]].append(c)
+    shared = {s: [p for p in MANEUVERS if sets["same"][p] and sets["other"][p]]
+              for s, sets in cuffs.items()}
+    groups = {"by_maneuver": {s: ps for s, ps in shared.items() if ps},
+              "both_maneuvers": {s: ps for s, ps in shared.items()
+                                 if len(ps) == len(MANEUVERS)},
+              **{f"phase_{p}": {s: [p] for s, ps in shared.items() if p in ps}
+                 for p in MANEUVERS}}
+    out = {"confirmatory": False,
+           "cuffs": {k: {p: sum(len(sets[k][p]) for sets in cuffs.values())
+                         for p in MANEUVERS} for k in ("same", "other")},
+           "cuffs_of_shared_maneuvers": {
+               k: {p: sum(len(cuffs[s][k][p]) for s, ps in shared.items() if p in ps)
+                   for p in MANEUVERS} for k in ("same", "other")},
+           "subjects_without_shared_maneuver": [s for s, ps in shared.items() if not ps]}
+    for ti, target in enumerate(TARGETS):
+        out[target] = {}
+        for model in models:
+            errors = {s: {k: {p: [abs(preds[(target, model)][id(c)] - c["delta_bp"][ti])
+                                  for c in sets[k][p]] for p in MANEUVERS}
+                          for k in ("same", "other")} for s, sets in cuffs.items()}
+            entry = {}
+            for name, members in groups.items():
+                maes = {s: [float(np.mean([np.mean(errors[s][k][p]) for p in ps]))
+                            for k in ("same", "other")] for s, ps in members.items()}
+                entry[name] = _session_difference(maes, config)
+            entry["pooled_cuffs"] = _session_difference(
+                {s: [float(np.mean(e["M1"] + e["M2"])) for e in (sets["same"], sets["other"])]
+                 for s, sets in errors.items()
+                 if all(e["M1"] + e["M2"] for e in sets.values())}, config)
+            out[target][model] = entry
+    return out, preds
+
+
+def _session_difference(maes, config):
+    """Summary of e_s = other - same over ``maes`` {subject: [MAE same, MAE other]}, with
+    the CI of SAP section 5 at 95 % (None below three people)."""
+    if not maes:
+        return {"n_subjects": 0}
+    same, other = np.array(list(maes.values())).T
+    e = other - same
+    counts = draw_counts(config["bootstrap"]["draws"], len(e),
+                         np.random.default_rng(config["bootstrap"]["seed"]))
+    return {"n_subjects": len(e), "mae_same_session": float(same.mean()),
+            "mae_other_session": float(other.mean()), "mean_e": float(e.mean()),
+            "ci_95": _ci(e, counts, 0.95, config["ci_method"]) if len(e) >= 3 else None,
+            "per_subject": dict(zip(maes, e.tolist()))}
+
+
+def _bland_altman(prep, preds, config):
+    """SAP section 11, descriptive: limits of agreement for repeated measurements of the
+    two models of the main comparison on the main set, with the subject draws of
+    section 5."""
+    boot = config["bootstrap"]
+    counts = draw_counts(boot["draws"], len(prep["eligible"]),
+                         np.random.default_rng(boot["seed"]))
+    out = {}
+    for ti, target in enumerate(TARGETS):
+        out[target] = {}
+        for model in (config["comparison"]["base"], config["comparison"]["full"]):
+            errors = {s: [] for s in prep["eligible"]}
+            for c in prep["cuffs"]:
+                if c["in_main"]:
+                    errors[c["subject"]].append(
+                        preds[(target, model)][id(c)] - c["delta_bp"][ti])
+            out[target][model] = agreement(list(errors.values()), counts)
+    return out
+
+
+def _cuff_predictions(prep, preds, cuff_set, select):
+    """One row per selected cuff and outcome: the reference delta BP and what each model
+    predicted (None without a prediction)."""
+    rows = []
+    for ti, target in enumerate(TARGETS):
+        models = [m for t, m in preds if t == target]
+        for c in prep["cuffs"]:
+            if select(c):
+                values = {m: preds[(target, m)].get(id(c), np.nan) for m in models}
+                rows.append({"subject_id": c["subject"], "session_id": f"S{c['session']:03d}",
+                             "event_id": c["event_id"], "phase": c["phase"],
+                             "cuff_set": cuff_set, "target": target,
+                             "delta_bp_mmhg": float(c["delta_bp"][ti]),
+                             **{m: float(v) if np.isfinite(v) else None
+                                for m, v in values.items()}})
+    return rows
 
 
 def _endpoint_10(prep, preds, target, models, config, failures, main_set):

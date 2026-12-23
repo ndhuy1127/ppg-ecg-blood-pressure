@@ -2,8 +2,10 @@
 
 Input: one or more ``cuff_features.csv`` (scripts/device_session.py,
 docs/data_convention.md 4.6); ``led_readjusted`` and ``pilot`` are required on every
-non-SYNTHETIC row. Output, to a NEW directory: ``report.json`` (every number) and
-``summary.md`` (main table), plus the provenance inside ``report.json``.
+non-SYNTHETIC row. Output, to a NEW directory: ``report.json`` (every number, with the
+provenance), ``summary.md`` (main tables), ``cuff_predictions.csv`` (one row per cuff and
+outcome; it holds subject codes, so the directory stays outside Git) and the figures of
+SAP section 11 as PNG and PDF.
 
 For any non-SYNTHETIC row the run is refused unless the config status is
 ``LOCKED`` and docs/protocol/sap_v1.md, the config and every file of ``LOCKED`` are
@@ -42,12 +44,15 @@ from software.evaluation.rq1_analysis import (  # noqa: E402
     analyze,
     apply_adjudication,
 )
+from software.evaluation.rq1_figures import write_figures  # noqa: E402
 from scripts.device_session import CODE as FEATURE_CODE  # noqa: E402
 from scripts.device_session import CONFIG as FEATURE_CONFIG  # noqa: E402
 
 ANALYSIS_CODE = ("software/__init__.py", "software/evaluation/__init__.py",
                  "software/evaluation/rq1_analysis.py",
                  "software/evaluation/mean_intervals.py",
+                 "software/evaluation/repeated_agreement.py",
+                 "software/evaluation/rq1_figures.py",
                  "software/evaluation/rq1_holm_loso.py",
                  "software/evaluation/rq1_sensitivity.py", "software/_provenance.py",
                  "software/device/session_index.py",
@@ -211,6 +216,73 @@ def fmt(value):
     return "-" if value is None else f"{value:.2f}"
 
 
+def rq2b_md(rq2b):
+    """Endpoint 8 in the summary: the version by maneuver; the rest is in the report."""
+    lines = ["## Same session against the other session (RQ2b, endpoint 8, descriptive)", "",
+             "MAE on the maneuver cuffs (M1, M2) of session 1 and of the later sessions: "
+             "each maneuver first, then the equal-weight mean over the maneuvers a person "
+             "has in both sets. e = MAE other session - MAE same session.", "",
+             "| Outcome | Model | Subjects | MAE same session | MAE other session "
+             "| Mean e | CI 95 % |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for target in TARGETS:
+        for model, versions in rq2b[target].items():
+            row = versions["by_maneuver"]
+            low, high = row.get("ci_95") or (None, None)
+            lines.append(f"| {target} | {model} | {row['n_subjects']} | "
+                         f"{fmt(row.get('mae_same_session'))} | "
+                         f"{fmt(row.get('mae_other_session'))} | {fmt(row.get('mean_e'))} | "
+                         f"[{fmt(low)}; {fmt(high)}] |")
+    cuffs = "; ".join(f"{name} " + ", ".join(f"{p} {n}" for p, n in rq2b["cuffs"][k].items())
+                      for k, name in (("same", "session 1"), ("other", "later sessions")))
+    return lines + ["", f"Cuffs: {cuffs}. Subjects without a maneuver in both sets: "
+                    f"{len(rq2b['subjects_without_shared_maneuver'])}.",
+                    "The difference is not only the drift of the calibration: wearing the "
+                    "device again, the BP level of the day, PEP and getting used to the "
+                    "maneuvers are in it too. Each maneuver, the people with both and the "
+                    "cuffs pooled as they are: report.json.", ""]
+
+
+def bland_altman_md(agreement):
+    lines = ["## Bland-Altman for repeated measurements (SAP 11, descriptive)", "",
+             "e = predicted - reference delta BP. Limits of agreement = bias +/- 1.96 x "
+             "sqrt(between-person + within-person variance), one-way ANOVA by person "
+             "(Bland and Altman 2007). Bias: equal-weight mean of the persons' means; the "
+             "paper pools the cuffs, last column.", "",
+             "| Outcome | Model | Bias [CI 95 %] | Lower limit [CI 95 %] "
+             "| Upper limit [CI 95 %] | SD between | SD within | Bias of pooled cuffs |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    zou = []
+    for target in TARGETS:
+        for model, a in agreement[target].items():
+            cells = [f"{fmt(a[k])} [{fmt(a['ci_95'][k][0])}; {fmt(a['ci_95'][k][1])}]"
+                     for k in ("bias", "loa_low", "loa_high")]
+            lines.append(f"| {target} | {model} | " + " | ".join(cells)
+                         + f" | {fmt(a['between_variance'] ** 0.5)}"
+                         f"{' (negative, set to 0)' if a['between_set_to_zero'] else ''}"
+                         f" | {fmt(a['within_variance'] ** 0.5)} | "
+                         f"{fmt(a['bias_pooled_cuffs'])} |")
+            z = a["zou"]
+            zou.append(f"- {target}, {model}: " + "; ".join(
+                f"{name} {fmt(z[k])} [{fmt(z['ci_95'][k][0])}; {fmt(z['ci_95'][k][1])}]"
+                for k, name in (("loa_low", "lower"), ("loa_high", "upper"))))
+    return lines + ["", "Limits with the method of Zou (2013), as the sensitivity. With 15 "
+                    "to 35 people its CIs hold about 95 % in simulation, the bootstrap CIs "
+                    "above only 85 to 93 %:", "", *zou,
+                    "", "Assumed: the same within-person variance for everyone; independent "
+                    "errors within a person (session and phase ignored); a number of cuffs "
+                    "that does not depend on the values. The bootstrap keeps the LOSO "
+                    "predictions fixed (SAP 5). Figures: d_by_subject, delta_bp_by_phase, "
+                    "bland_altman (PNG, PDF).", ""]
+
+
+def write_predictions(rows, path):
+    """``cuff_predictions`` of the report as CSV; empty where a model has none."""
+    with open(path, "x", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def summary_md(report):
     lines = [f"# RQ1 ({report['version']})", "",
              f"Subjects: {report['subjects']['eligible']} eligible of "
@@ -243,6 +315,8 @@ def summary_md(report):
     lines += [("Main conclusion changes with the CI method: " + ", ".join(changed)
                + " (SAP 5: not robust)") if changed
               else "Main conclusion is the same with every sensitivity CI (SAP 5).", ""]
+    lines += rq2b_md(report["secondary"]["8_rq2b"])
+    lines += bland_altman_md(report["bland_altman"])
     lines += [f"WARNING: {w}" for w in report["warnings"]]
     if report["warnings"]:
         lines.append("")
@@ -339,6 +413,7 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         check_planned_visits(planned, {(r["subject_id"], r["session_id"]) for r in rows},
                              indexes)
     report = analyze(rows, config, people, planned)
+    predictions = report.pop("cuff_predictions")
     report["session_adjudication"] = adjudicated
     report["session_indexes"] = indexed
     report["source_types"] = sources
@@ -354,6 +429,9 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         "git_dirty": bool(_git("status", "--porcelain")),
         "python": platform.python_version()}
     output.mkdir(parents=True)
+    write_predictions(predictions, output / "cuff_predictions.csv")
+    report["provenance"]["cuff_predictions_sha256"] = sha256_file(
+        output / "cuff_predictions.csv")
     with open(output / "report.json", "x", encoding="utf-8") as handle:
         # An undefined CI (NaN) is written as null: strict JSON (2026-12-10).
         json.dump(strict_json(report), handle, indent=2, sort_keys=True,
@@ -361,6 +439,10 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         handle.write("\n")
     with open(output / "summary.md", "x", encoding="utf-8") as handle:
         handle.write(summary_md(report))
+    # Last, so that a drawing problem cannot lose the numbers of the single run.
+    comparison = config["comparison"]
+    write_figures(report, predictions, (comparison["base"], comparison["full"]), output,
+                  synthetic=not real)
     return report
 
 

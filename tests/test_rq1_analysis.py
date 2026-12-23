@@ -274,6 +274,35 @@ def test_script_writes_report(tmp_path):
     assert report["source_types"] == ["SYNTHETIC"]
     with pytest.raises(ValueError, match="exists"):
         run_rq1_analysis.run([path], config_path, tmp_path / "out")
+    # Endpoint 8 and the limits of agreement (SAP section 11) are in the summary too.
+    e = report["secondary"]["8_rq2b"]["SBP"]["ppg_pat"]["by_maneuver"]
+    assert (f"| SBP | ppg_pat | 8 | {e['mae_same_session']:.2f} | "
+            f"{e['mae_other_session']:.2f} | {e['mean_e']:.2f} | "
+            f"[{e['ci_95'][0]:.2f}; {e['ci_95'][1]:.2f}] |") in summary
+    assert "Cuffs: session 1 M1 8, M2 8; later sessions M1 8, M2 8." in summary
+    a = report["bland_altman"]["DBP"]["ppg"]
+    low, high = a["ci_95"]["loa_low"]
+    assert f"| {a['loa_low']:.2f} [{low:.2f}; {high:.2f}] |" in summary
+    assert f"- DBP, ppg: lower {a['zou']['loa_low']:.2f} [" in summary
+    # One row per cuff and outcome in the CSV: 32 main-set cuffs and 16 maneuver cuffs of
+    # session 1; the MAE of the report comes back from it.
+    csv_path = tmp_path / "out" / "cuff_predictions.csv"
+    with open(csv_path, newline="", encoding="utf-8") as handle:
+        written = list(csv.DictReader(handle))
+    assert [sum(r["cuff_set"] == s for r in written) for s in (
+        "main", "session1_maneuver")] == [2 * 32, 2 * 16]
+    per = {}
+    for r in written:
+        if r["target"] == "SBP" and r["cuff_set"] == "main":
+            per.setdefault(r["subject_id"], []).append(
+                abs(float(r["ppg_pat"]) - float(r["delta_bp_mmhg"])))
+    assert np.mean([np.mean(v) for v in per.values()]) == pytest.approx(row["mae"])
+    assert "cuff_predictions" not in report
+    assert report["provenance"]["cuff_predictions_sha256"] == run_rq1_analysis.sha256_file(
+        csv_path)
+    for name in ("d_by_subject", "delta_bp_by_phase", "bland_altman"):
+        assert (tmp_path / "out" / f"{name}.png").read_bytes()[:4] == b"\x89PNG"
+        assert (tmp_path / "out" / f"{name}.pdf").read_bytes()[:4] == b"%PDF"
 
 
 def test_device_feature_table_has_every_model_column():
@@ -897,6 +926,180 @@ def test_endpoint_5_a_second_time_without_the_cuffs_of_unknown_motion():
             == ("SYN_01", "S001", "M0")]
     change = abs(cuff["sbp_mmhg"] - np.mean([r["sbp_mmhg"] for r in base]))
     assert first["abs_delta_bp"]["left"]["SBP"]["quartiles"] == pytest.approx([change] * 3)
+
+
+def _change(rows, subject, phase):
+    """|delta BP| of one subject straight from the table, no model: {session: (SBP, DBP)}
+    for one maneuver cuff per session."""
+    mine = [r for r in rows if r["subject_id"] == subject]
+    columns = ("sbp_mmhg", "dbp_mmhg")
+    base = [np.mean([r[c] for r in mine if (r["session_id"], r["phase"]) == ("S001", "M0")])
+            for c in columns]
+    return {r["session_id"]: [abs(r[c] - b) for c, b in zip(columns, base)]
+            for r in mine if r["phase"] == phase}
+
+
+def test_endpoint_8_compares_the_sessions_maneuver_by_maneuver():
+    rows = table(31, n=6, sbp_pat=1.0)
+    report = ra.analyze(rows, FAST)
+    prep = ra.prepare(rows, FAST)
+    main, _, _ = ra._fold_predictions(prep, FAST)
+    # The main analysis is what it is without the endpoint.
+    assert report["main"] == ra._core(ra.prepare(rows, FAST), FAST)
+    entry = report["secondary"]["8_rq2b"]
+    assert entry["confirmatory"] is False
+    assert entry["cuffs"] == entry["cuffs_of_shared_maneuvers"] == {
+        k: {"M1": 6, "M2": 6} for k in ("same", "other")}
+    for ti, target in enumerate(ra.TARGETS):
+        # Zero change by hand: the error is |delta BP|.
+        by_hand = {s: np.mean([np.subtract(*(_change(rows, s, p)[k][ti]
+                                             for k in ("S002", "S001")))
+                               for p in ("M1", "M2")]) for s in prep["eligible"]}
+        got = entry[target]["zero_change"]["by_maneuver"]
+        assert got["per_subject"] == pytest.approx(by_hand)
+        assert got["mean_e"] == pytest.approx(np.mean(list(by_hand.values())))
+        assert got["ci_95"] == pytest.approx(list(np.ravel(interval(
+            np.array([list(got["per_subject"].values())]), draw_counts(
+                2000, 6, np.random.default_rng(FAST["bootstrap"]["seed"])), 0.95,
+            "t_envelope"))))
+        for model in ("ppg", "ppg_pat"):
+            features = FAST["models"][model]["features"]
+            for held in prep["eligible"]:
+                # The fold of the main analysis, applied to the session-1 maneuvers too.
+                train = [c for c in prep["cuffs"] if c["subject"] != held]
+                mine = [c for c in prep["cuffs"] if c["subject"] == held
+                        and c["phase"] != "M0"]
+                first = [c for c in mine if c["session"] == 1]
+                guess = ra.loso_ridge(train, first, features, 1.0, ti)
+                same = np.mean([abs(g - c["delta_bp"][ti]) for g, c in zip(guess, first)])
+                other = np.mean([abs(main[(target, model)][id(c)] - c["delta_bp"][ti])
+                                 for c in mine if c["session"] == 2])
+                assert entry[target][model]["by_maneuver"]["per_subject"][
+                    held] == pytest.approx(other - same)
+            # The other session is the main set: its MAE by maneuver is the known one.
+            assert entry[target][model]["phase_M2"]["mae_other_session"] == pytest.approx(
+                np.mean(list(ra.subject_mae(prep, main, target, model, lambda c: (
+                    c["in_main"] and c["phase"] == "M2")).values())))
+
+
+def test_endpoint_8_counts_only_maneuvers_done_in_both_sessions():
+    rows = table(32, n=6)
+    gone = {("SYN_00", "S002", "M2"), ("SYN_01", "S001", "M2"), ("SYN_01", "S002", "M1")}
+    rows = [r for r in rows
+            if (r["subject_id"], r["session_id"], r["phase"]) not in gone]
+    report = ra.analyze(rows, FAST)
+    assert report["subjects"]["eligible"] == 6
+    entry = report["secondary"]["8_rq2b"]
+    assert entry["subjects_without_shared_maneuver"] == ["SYN_01"]
+    assert entry["cuffs"] == {"same": {"M1": 6, "M2": 5}, "other": {"M1": 5, "M2": 5}}
+    assert entry["cuffs_of_shared_maneuvers"] == {
+        "same": {"M1": 5, "M2": 4}, "other": {"M1": 5, "M2": 4}}
+    zero = entry["SBP"]["zero_change"]
+    assert {k: v["n_subjects"] for k, v in zero.items()} == {
+        "by_maneuver": 5, "both_maneuvers": 4, "phase_M1": 5, "phase_M2": 4,
+        "pooled_cuffs": 6}
+    # SYN_00 is judged on M1 alone; pooling its cuffs takes M2 of session 1 in.
+    m1, m2 = (_change(rows, "SYN_00", p) for p in ("M1", "M2"))
+    assert zero["by_maneuver"]["per_subject"]["SYN_00"] == pytest.approx(
+        m1["S002"][0] - m1["S001"][0])
+    assert zero["pooled_cuffs"]["per_subject"]["SYN_00"] == pytest.approx(
+        m1["S002"][0] - (m1["S001"][0] + m2["S001"][0]) / 2)
+
+
+def test_endpoint_8_without_any_maneuver():
+    rows = [r for r in table(33, n=6) if r["phase"] == "M0"]
+    entry = ra.analyze(rows, FAST)["secondary"]["8_rq2b"]
+    assert len(entry["subjects_without_shared_maneuver"]) == 6
+    assert entry["SBP"]["ppg_pat"] == {k: {"n_subjects": 0} for k in (
+        "by_maneuver", "both_maneuvers", "phase_M1", "phase_M2", "pooled_cuffs")}
+
+
+def test_bland_altman_describes_the_errors_of_the_main_table():
+    from software.evaluation.repeated_agreement import agreement
+
+    rows = [r for r in table(34, n=8, sbp_pat=1.0)
+            if (r["subject_id"], r["session_id"], r["event_id"]) != ("SYN_02", "S002", "E02")]
+    report = ra.analyze(rows, FAST)
+    counts = draw_counts(2000, 8, np.random.default_rng(FAST["bootstrap"]["seed"]))
+    for target in ra.TARGETS:
+        assert set(report["bland_altman"][target]) == {"ppg", "ppg_pat"}
+        for model, got in report["bland_altman"][target].items():
+            known = report["main"]["targets"][target]["models"][model]["all"]
+            assert got["n_cuffs"] == known["n"] == 8 * 4 - 1
+            assert got["bias"] == pytest.approx(known["me_subject_balanced"])
+            assert got["bias_pooled_cuffs"] == pytest.approx(known["me"])
+            errors = {}
+            for r in report["cuff_predictions"]:
+                if (r["target"], r["cuff_set"]) == (target, "main"):
+                    errors.setdefault(r["subject_id"], []).append(
+                        r[model] - r["delta_bp_mmhg"])
+            assert got == agreement([errors[s] for s in sorted(errors)], counts)
+
+
+def test_figures_show_every_cuff_and_the_reported_numbers():
+    from software.evaluation import rq1_figures as rf
+
+    config = {**FAST, "delta_mmhg": {"SBP": 2.0, "DBP": 1.5},
+              "delta_source": {"SBP": "pilot", "DBP": "pilot"}}
+    report = ra.analyze(table(35, n=7, sbp_pat=2.0), config)
+    cuffs = report["cuff_predictions"]
+    known = report["main"]["targets"]
+
+    def marks(ax):
+        return np.vstack([c.get_offsets() for c in ax.collections if len(c.get_offsets())
+                          and c.get_sizes().size])
+
+    def lines(ax):
+        return [np.asarray(line.get_xydata(), float) for line in ax.lines]
+
+    figure = rf.d_by_subject(report)
+    rows = [text.get_text() for text in figure.axes[0].get_yticklabels()]
+    for ax, target in zip(figure.axes, ra.TARGETS):
+        d = known[target]["contrasts"]["d"]
+        # The rows are the same people in both panels, then the mean.
+        assert marks(ax)[:, 0].tolist() == pytest.approx(
+            [d["per_subject"][s] for s in rows[1:]] + [d["mean"]])
+        level = "ci_975" if known[target]["main_conclusion"]["level_used"] == 0.975 else "ci_95"
+        assert lines(ax)[-1][:, 0].tolist() == pytest.approx(d[level])
+        assert f"δ = {config['delta_mmhg'][target]:g} mmHg" in ax.get_xlabel()
+
+    main = [c for c in cuffs if c["cuff_set"] == "main"]
+    figure = rf.delta_by_phase(cuffs)
+    for ax, target in zip(figure.axes, ra.TARGETS):
+        values = [c["delta_bp_mmhg"] for c in main if c["target"] == target]
+        assert sorted(marks(ax)[:, 1]) == pytest.approx(sorted(values))
+        assert [t.get_text().split("\n")[-1] for t in ax.get_xticklabels()] == [
+            "14 cuffs", "7 cuffs", "7 cuffs"]
+
+    figure = rf.bland_altman(cuffs, report["bland_altman"], ("ppg", "ppg_pat"), True)
+    panels = [(t, m) for t in ra.TARGETS for m in ("ppg", "ppg_pat")]
+    for ax, (target, model) in zip(figure.axes, panels):
+        points = [((c[model] + c["delta_bp_mmhg"]) / 2, c[model] - c["delta_bp_mmhg"])
+                  for c in main if c["target"] == target]
+        np.testing.assert_allclose(sorted(marks(ax).tolist()), sorted(points))
+        drawn = [xy[0, 1] for xy in lines(ax)[-3:]]
+        limits = report["bland_altman"][target][model]
+        assert drawn == pytest.approx([limits[k] for k in ("loa_low", "bias", "loa_high")])
+    assert "SYNTHETIC" in figure.get_supxlabel()
+    assert rf.bland_altman(cuffs, report["bland_altman"],
+                           ("ppg", "ppg_pat")).get_supxlabel() == ""
+
+
+def test_marks_of_the_phase_figure_stay_apart():
+    from software.evaluation.rq1_figures import _swarm
+
+    values = [0.0, 0.1, 0.2, 5.0, 0.15]
+    offsets = _swarm(values, near=1.0)
+    assert offsets[0] == offsets[3] == 0
+    assert len(set(offsets[[0, 1, 2, 4]])) == 4
+    assert np.abs(_swarm(np.zeros(30), near=1.0)).max() <= 0.4
+    # Nine places, all taken: the tenth mark goes where the nearest value is farthest.
+    values = np.arange(10) / 100
+    offsets = _swarm(values, near=1.0)
+    assert len(set(offsets[:9])) == 9 and offsets[9] == offsets[0]
+    values[[0, 4]] = 0.045, 0.0
+    offsets = _swarm(values, near=1.0)
+    assert offsets[9] == offsets[4]
 
 
 def test_endpoint_15_keeps_only_the_checked_time_span():
