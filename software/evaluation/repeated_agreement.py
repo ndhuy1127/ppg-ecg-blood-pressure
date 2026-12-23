@@ -126,8 +126,9 @@ def agreement(errors, counts):
         "sd": float(np.sqrt(between + point["within"])),
         "loa_low": point["loa_low"],
         "loa_high": point["loa_high"],
+        # The bias exists in every draw, the limits only in the defined ones.
         "ci_95": {
-            k: [float(q) for q in np.quantile(drawn[k][defined], (0.025, 0.975))]
+            k: [float(q) for q in np.nanquantile(drawn[k], (0.025, 0.975))]
             for k in ("bias", "loa_low", "loa_high")
         },
         "draws": len(defined),

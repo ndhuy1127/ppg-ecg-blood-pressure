@@ -9,13 +9,17 @@ from software.device.session_index import (
     PLANNED_COLUMNS,
     SessionIndexError,
     build_session_index,
+    check_led_codes,
     check_planned_visits,
     check_session_indexes,
     check_visit_folder,
     current_index,
     led_locks,
+    measured_visits,
+    participants,
     read_journal,
     read_planned_visits,
+    slots_pressed,
 )
 
 LOG_SHA = "a" * 64
@@ -150,29 +154,104 @@ def test_a_subject_is_a_pilot_in_both_sessions_or_in_none():
     assert check_session_indexes(rows, visits(True, True)) == 2
     with pytest.raises(SessionIndexError, match="one session only: \\['SUB001'\\]"):
         check_session_indexes(rows, visits(True, False))
-
-
-def _two_sessions(first, second, readjusted="0"):
-    rows = _rows("SUB001", "S001", ["E01"]) + [
-        {**r, "led_readjusted": readjusted} for r in _rows("SUB001", "S002", ["E01"])]
-    return rows, [{**INDEX, "session_id": s, "event_ids": ["E01"], "led_locks": locks}
-                  for s, locks in (("S001", first), ("S002", second))]
+    # The rows say the same as the index: the analysis reads the pilots from them.
+    for pilot in ("1", "0"):
+        given = [{**r, "pilot": pilot} for r in rows]
+        assert check_session_indexes(given, visits(*[pilot == "1"] * 2)) == 2
+        with pytest.raises(SessionIndexError, match="pilot of the feature table .*S001"):
+            check_session_indexes(given, visits(*[pilot == "0"] * 2))
 
 
 def test_both_sessions_are_measured_with_one_set_of_led_codes():
-    """SAP v1 section 13 (2026-11-15): the ingest only compares a recording with the
-    lock in its own metadata, so a session 2 locked to other codes passed unseen."""
+    """SAP v1 section 2: the ingest only compares a recording with the lock in its own
+    metadata, so a session 2 locked to other codes passed unseen."""
     other = [[0x16, 0x24, 0x24]]
-    assert check_session_indexes(*_two_sessions(LED, LED)) == 2
-    assert check_session_indexes(*_two_sessions(LED, [])) == 2      # stopped before meas1
+    rows = _rows("SUB001", "S001", ["E01"]) + _rows("SUB001", "S002", ["E01"])
+
+    def visits(first, second):
+        return {("SUB001", "S001"): {"led_locks": first},
+                ("SUB001", "S002"): {"led_locks": second}}
+    check_led_codes(rows, visits(LED, LED))
+    check_led_codes(rows, visits(LED, []))                 # stopped before meas1
+    check_led_codes(rows, visits([], LED))                 # then there is no BP0 either
+    # ``[None]``: a recording whose lock is not known, even when both sessions say it.
     for first, second in ((LED, other), (LED, LED + other), (LED + other, LED),
-                          ([None], LED), ([], LED)):
+                          ([None], LED), ([None], [None]), (LED, [None])):
         with pytest.raises(SessionIndexError, match="SUB001: LED codes"):
-            check_session_indexes(*_two_sessions(first, second))
+            check_led_codes(rows, visits(first, second))
+        # A visit the two reviewers quarantined has no row left and is not compared.
+        if first == LED:
+            check_led_codes(rows[:1], visits(first, second))
     # Readjusted in session 2 (protocol 6.1): the whole session is out of the main set.
-    assert check_session_indexes(*_two_sessions(LED, LED + other, "1")) == 2
+    again = [{**r, "led_readjusted": int(r["session_id"] == "S002")} for r in rows]
+    check_led_codes(again, visits(LED, LED + other))
     with pytest.raises(SessionIndexError, match="SUB001: LED codes"):
-        check_session_indexes(*_two_sessions(LED + other, LED, "1"))
+        check_led_codes(again, visits(LED + other, LED))
+
+
+def test_visits_carry_the_session_of_the_adjudication():
+    def index(session, **more):
+        return {"subject_id": "SUB001", "session_id": session, **more}
+
+    def said(raw, disposition, adjudicated="", recording="meas1"):
+        return {"subject_id": "SUB001", "raw_session_id": raw, "recording": recording,
+                "disposition": disposition, "adjudicated_session_id": adjudicated}
+    first, second, third = index("S001"), index("S002"), index("S003")
+    assert measured_visits([first, second]) == {("SUB001", "S001"): first,
+                                                ("SUB001", "S002"): second}
+    # Session 2 recorded under the number S003.
+    table = [said("S001", "keep", "S001"), said("S003", "remap", "S002"),
+             said("S003", "quarantine", recording="meas2")]
+    assert measured_visits([first, third], table) == {("SUB001", "S001"): first,
+                                                      ("SUB001", "S002"): third}
+    # A quarantined visit took place; a third visit is none of the planned ones.
+    table = [said("S001", "keep", "S001"), said("S002", "quarantine"),
+             said("S003", "extra_visit"), said("S003", "quarantine", recording="meas2")]
+    assert set(measured_visits([first, second, third], table)) == {
+        ("SUB001", "S001"), ("SUB001", "S002")}
+    assert set(measured_visits([first, third], [said("S003", "quarantine")])) == {
+        ("SUB001", "S001")}
+    with pytest.raises(SessionIndexError, match="Two visits are .*S002"):
+        measured_visits([second, third], [said("S002", "keep", "S002"),
+                                          said("S003", "remap", "S002")])
+    with pytest.raises(SessionIndexError, match="adjudicated to two"):
+        measured_visits([second], [said("S002", "keep", "S002"),
+                                   said("S002", "remap", "S001", "meas2")])
+
+
+def test_a_screening_counts_even_without_the_participant_fields():
+    arms = {"interarm_diff": True}
+    person = {"age_years": 21, "sex": "female"}
+    visits = [{"subject_id": "SUB001", "session_id": "S001", "participant": person},
+              {"subject_id": "SUB002", "session_id": "S001", "interarm": arms},
+              {"subject_id": "SUB003", "session_id": "S001", "left_arm_skipped": "declined"},
+              {"subject_id": "SUB003", "session_id": "S002"}]
+    people = participants(visits)
+    assert people["SUB001"] == {**person, "pilot": False, "interarm_diff": None,
+                                "left_arm_skipped": None}
+    assert people["SUB002"]["interarm_diff"] is True and "sex" not in people["SUB002"]
+    assert people["SUB003"]["left_arm_skipped"] == "declined"
+    with pytest.raises(SessionIndexError, match="SUB002: .* two session indexes"):
+        participants([*visits, {**visits[1], "session_id": "S002"}])
+
+
+def test_scheduled_cuffs_are_counted_from_the_journal(tmp_path):
+    def opened(key, phase, repeat_of=None):
+        return {"type": "attempt_opened", "key": key, "phase": phase, "repeat_of": repeat_of}
+    entries = [{"type": "visit_started"}, opened("SC1", "SCREEN"),
+               {"type": "labelled", "key": "SC1"}, opened("E01", "M0"),
+               {"type": "attempt_aborted", "key": "E01", "inflated": False},
+               opened("E02", "M0"), {"type": "labelled", "key": "E02"},
+               opened("E03", "M0"), {"type": "labelled", "key": "E03"},
+               opened("E04", "M0", "E03"), {"type": "labelled", "key": "E04"},
+               # Stopped while the cuff was inflating: no row in the cuff log.
+               opened("E05", "M1"), {"type": "attempt_aborted", "key": "E05",
+                                     "inflated": True}, opened("E06", "M2")]
+    journal = tmp_path / "session_journal.jsonl"
+    journal.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    assert slots_pressed(tmp_path) == {"M0": 2, "M1": 1, "M2": 0}
+    journal.write_text(json.dumps(entries[0]) + "\n", encoding="utf-8")
+    assert slots_pressed(tmp_path) is None
 
 
 def test_led_locks_of_a_visit_come_from_its_measurement_recordings(tmp_path):
@@ -187,7 +266,8 @@ def test_led_locks_of_a_visit_come_from_its_measurement_recordings(tmp_path):
 
 PLAN = ("SUB001,S001,0,2027-03-01,2,1,1,done,",
         "SUB001,S002,0,2027-03-15,2,1,1,missed,hủy hẹn",
-        "SUB002,S001,1,2027-02-20,2,0,0,done,", "SUB002,S002,1,2027-03-02,2,0,0,done,")
+        "SUB002,S001,1,2027-02-20,2,0,0,done,chỉ đo lúc nghỉ",
+        "SUB002,S002,1,2027-03-02,2,0,0,done,chỉ đo lúc nghỉ")
 
 
 def _plan(tmp_path, lines=PLAN, header=",".join(PLANNED_COLUMNS), encoding="utf-8"):
@@ -204,12 +284,21 @@ def test_planned_visits_are_read_with_their_numbers(tmp_path):
         "subject_id": "SUB001", "session_id": "S002", "pilot": 0,
         "planned_date": "2027-03-15", "m0": 2, "m1": 1, "m2": 1, "outcome": "missed",
         "reason": "hủy hẹn"}
+    # During the collection a visit may still be open.
+    path = _plan(tmp_path, [*PLAN[:3], "SUB002,S002,1,2027-03-02,2,0,0,,chỉ đo lúc nghỉ"])
+    assert read_planned_visits(path, open_visits=True)["SUB002", "S002"]["outcome"] == ""
+    with pytest.raises(SessionIndexError, match="line 5 needs"):
+        read_planned_visits(path)
 
 
 @pytest.mark.parametrize("line, new, message", [
     (0, "SUB001,S001,0,01/03/2027,2,1,1,done,", "line 2 needs"),
     (0, "SUB001,S001,0,2027-03-01,2,1,,done,", "line 2 needs"),
     (0, "SUB001,S001,0,2027-03-01,2,-1,1,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,1,1,1,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,2,1,11,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,2,1,0,done,", "line 2 needs .* a reason"),
+    (0, "SUB001,S001,-1,2027-03-01,2,1,1,done,", "line 2 needs"),
     (0, "SUB001,S001,2,2027-03-01,2,1,1,done,", "line 2 needs"),
     (0, "SUB001,S003,0,2027-03-01,2,1,1,done,", "line 2 needs"),
     (0, "SUB001,S001,0,2027-03-01,2,1,1,,", "line 2 needs"),             # still open
@@ -230,24 +319,42 @@ def test_planned_visits_with_an_error_are_refused(tmp_path, line, new, message):
 
 def test_the_plan_and_the_measured_visits_agree(tmp_path):
     plan = read_planned_visits(_plan(tmp_path))
-    held = {("SUB001", "S001"), ("SUB002", "S001"), ("SUB002", "S002")}
-    indexes = [{"subject_id": s, "session_id": n, "event_ids": ["E01"], "pilot": s == "SUB002"}
-               for s, n in sorted(held)]
-    check_planned_visits(plan, held, indexes)
-    # Dropped by the session adjudication, or stopped before a cuff: it was measured.
-    check_planned_visits(plan, held - {("SUB002", "S002")}, indexes)
-    empty = [{**i, "event_ids": []} if i["session_id"] == "S002" else i for i in indexes]
-    check_planned_visits(plan, held - {("SUB002", "S002")}, empty)
+    measured = {(s, n): {"subject_id": s, "session_id": n, "pilot": s == "SUB002"}
+                for s, n in (("SUB001", "S001"), ("SUB002", "S001"), ("SUB002", "S002"))}
+    check_planned_visits(plan, measured)
     with pytest.raises(SessionIndexError, match="not measured \\[\\('SUB002', 'S002'\\)\\]"):
-        check_planned_visits(plan, held - {("SUB002", "S002")}, indexes[:-1])
+        check_planned_visits(plan, dict(list(measured.items())[:-1]))
     for more in ("SUB001", "SUB003"):                      # written as missed, not written
         with pytest.raises(SessionIndexError, match=f"not planned as done .*{more}.*S002"):
-            check_planned_visits(plan, held | {(more, "S002")}, indexes)
-        with pytest.raises(SessionIndexError, match=f"not planned as done .*{more}.*S002"):
-            check_planned_visits(plan, held, [*indexes, {
-                "subject_id": more, "session_id": "S002", "event_ids": [], "pilot": False}])
+            check_planned_visits(plan, {**measured, (more, "S002"): {"pilot": False}})
     with pytest.raises(SessionIndexError, match="pilot differs from the visits of \\['SUB001'"):
-        check_planned_visits(plan, held, [{**i, "pilot": True} for i in indexes])
+        check_planned_visits(plan, {k: {**i, "pilot": True} for k, i in measured.items()})
+    # SYNTHETIC rows without an index: the visits are those of the rows.
+    check_planned_visits(plan, dict.fromkeys(measured))
+
+
+def test_pressed_cuffs_never_exceed_the_plan(tmp_path):
+    plan = read_planned_visits(_plan(tmp_path))
+    key = ("SUB001", "S001")
+    measured = {k: {"pilot": k[0] == "SUB002"} for k, row in plan.items()
+                if row["outcome"] == "done"}
+
+    def cuffs(*phases, **more):
+        return [{"subject_id": key[0], "session_id": key[1], "phase": p, **more}
+                for p in phases]
+    rows = cuffs("M0", "M0", "M1") + cuffs("M0", repeat_of_event_id="E02")
+    got = check_planned_visits(plan, measured, rows)
+    assert got[key] == {**plan[key], "pressed": {"M0": 2, "M1": 1, "M2": 0}}
+    assert got["SUB001", "S002"]["pressed"] == {"M0": 0, "M1": 0, "M2": 0}
+    # M2 was stopped while the cuff was inflating: only the journal knows.
+    counted = {**measured, key: {"pilot": False, "slots_pressed": {"M0": 2, "M1": 1, "M2": 1}}}
+    assert check_planned_visits(plan, counted, rows)[key]["pressed"]["M2"] == 1
+    with pytest.raises(SessionIndexError, match="than planned: .*'SUB001', 'S001', 'M0'"):
+        check_planned_visits(plan, measured, [*rows, *cuffs("M0")])
+    # SUB002 was planned without maneuvers.
+    counted["SUB002", "S001"] = {"pilot": True, "slots_pressed": {"M0": 2, "M1": 1, "M2": 0}}
+    with pytest.raises(SessionIndexError, match="than planned: .*'SUB002', 'S001', 'M1'"):
+        check_planned_visits(plan, counted, rows)
 
 
 def _visit_folder(tmp_path, log="E01,120\n"):

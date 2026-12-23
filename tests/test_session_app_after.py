@@ -383,6 +383,7 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
     assert first["revision"] == 1 and first["replaces"] is None
     assert first["pilot"] is False and first["participant"] == PERSON
     assert first["led_locks"] == after.led_locks(folder) != []
+    assert first["slots_pressed"] == {"M0": 2, "M1": 0, "M2": 0}      # not the screening
     assert first["interarm"]["sbp_difference_mmhg"] == 12 and first["interarm"]["interarm_diff"]
     dest = tmp_path / "usb"
     dest.mkdir()
@@ -436,6 +437,33 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
         check_visit_folder(folder / "session_index_2.json")
     report = (after.report(folder, base / "interim", []) / "form_A4.html").read_text("utf-8")
     assert "27.5" in report and "<td>pilot</td>" in report
+
+
+def test_a_visit_stopped_at_the_screening_is_indexed_too(tmp_path):
+    """It took place, so its row of the planned-visit log says done and the analysis asks
+    for its index (docs/data_convention.md section 4.7), although it has no recording."""
+    folder = prep.allocate(tmp_path / "raw", "SUB001", "S001",
+                           {"pilot": False, "participant": PERSON})
+    v = Visit("SUB001", "S001", CONFIG, pilot=False)
+    v.start(0.0)
+    v.open("SCREEN", 1.0)
+    v.label("valid", 41.0, sbp=118, dbp=76)
+    v.stop_visit(60.0, "mệt")
+    (folder / "session_journal.jsonl").write_text("".join(
+        json.dumps(e) + "\n" for e in v.journal), encoding="utf-8")
+    after.rebuild(folder, CONFIG)
+    outs, index = finish(tmp_path, folder)
+    assert outs == index["event_ids"] == index["ingests"] == index["led_locks"] == []
+    assert (index["subject_id"], index["session_id"]) == ("SUB001", "S001")
+    assert index["participant"] == PERSON and index["interarm"] is None
+    assert index["slots_pressed"] == {"M0": 0, "M1": 0, "M2": 0}
+    assert check_visit_folder(folder / "session_index.json") == index
+    report = after.report(folder, tmp_path / "interim", outs)
+    assert "SUB001 S001" in (report / "report.html").read_text(encoding="utf-8")
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    after.backup(folder, tmp_path / "interim", usb)
+    assert after.status(folder)["closed"]
 
 
 def test_session_2_sees_a_corrected_pilot_answer(tmp_path):

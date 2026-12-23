@@ -23,6 +23,7 @@ import json
 import platform
 import sys
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -31,9 +32,11 @@ if str(REPO) not in sys.path:
 
 from software._provenance import strict_json, text_file_sha256  # noqa: E402
 from software.device.session_index import (  # noqa: E402
+    check_led_codes,
     check_planned_visits,
     check_session_indexes,
     check_visit_folder,
+    measured_visits,
     participants,
     read_planned_visits,
 )
@@ -222,16 +225,19 @@ def rq2b_md(rq2b):
              "MAE on the maneuver cuffs (M1, M2) of session 1 and of the later sessions: "
              "each maneuver first, then the equal-weight mean over the maneuvers a person "
              "has in both sets. e = MAE other session - MAE same session.", "",
-             "| Outcome | Model | Subjects | MAE same session | MAE other session "
-             "| Mean e | CI 95 % |", "| --- | --- | --- | --- | --- | --- | --- |"]
+             "| Outcome | Model | Subjects | MAE same session [CI 95 %] "
+             "| MAE other session [CI 95 %] | Mean e [CI 95 %] |",
+             "| --- | --- | --- | --- | --- | --- |"]
     for target in TARGETS:
         for model, versions in rq2b[target].items():
-            row = versions["by_maneuver"]
-            low, high = row.get("ci_95") or (None, None)
+            row, cells = versions["by_maneuver"], []
+            for value, ci in (("mae_same_session", "ci_95_same_session"),
+                              ("mae_other_session", "ci_95_other_session"),
+                              ("mean_e", "ci_95")):
+                low, high = row.get(ci) or (None, None)
+                cells.append(f"{fmt(row.get(value))} [{fmt(low)}; {fmt(high)}]")
             lines.append(f"| {target} | {model} | {row['n_subjects']} | "
-                         f"{fmt(row.get('mae_same_session'))} | "
-                         f"{fmt(row.get('mae_other_session'))} | {fmt(row.get('mean_e'))} | "
-                         f"[{fmt(low)}; {fmt(high)}] |")
+                         + " | ".join(cells) + " |")
     cuffs = "; ".join(f"{name} " + ", ".join(f"{p} {n}" for p, n in rq2b["cuffs"][k].items())
                       for k, name in (("same", "session 1"), ("other", "later sessions")))
     return lines + ["", f"Cuffs: {cuffs}. Subjects without a maneuver in both sets: "
@@ -337,9 +343,14 @@ def read_adjudication(path):
         return list(reader)
 
 
-def read_lock(path, real):
+def read_index(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def read_lock(path, real, adjudication, digest):
     """The adjudication lock: version, ``sha256``, ``locked_date``. For real data it
-    must be tracked by Git and equal HEAD, like the config."""
+    must be tracked by Git and equal HEAD, like the config. ``digest``, the SHA-256 of
+    the table ``adjudication``, must be the locked one."""
     lock = json.loads(Path(path).read_text(encoding="utf-8"))
     if lock.get("version") != ADJUDICATION_LOCK_VERSION:
         raise ValueError(f"{path}: version must be {ADJUDICATION_LOCK_VERSION}")
@@ -349,16 +360,35 @@ def read_lock(path, real):
         if not committed_unchanged(REPO, Path(path)):
             raise ValueError(f"{path}: the adjudication lock must be committed and "
                              "unchanged (session app spec 10.1, point 13)")
+    if str(lock.get("sha256", "")).lower() != digest:
+        raise ValueError(f"{adjudication}: SHA-256 {digest} differs from the locked "
+                         f"value in {path}")
     return lock
 
 
-def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
-        session_indexes=None, planned_visits=None):
-    output = Path(output)
-    if output.exists():
-        raise ValueError(f"Output {output} exists; choose a new directory")
+def _must(_name, step):
+    """A check of the real run: what it raises stops the run."""
+    return step()
+
+
+def _given(value, what):
+    if not value:
+        raise ValueError(f"Real data need {what}")
+
+
+def load_inputs(tables, config_path, adjudication=None, adjudication_lock=None,
+                session_indexes=None, planned_visits=None, check=_must, relabel=None,
+                open_visits=False):
+    """What ``analyze`` needs, after every check of a real run, in order.
+
+    The label-blind trial run (scripts/rq1_trial_run.py) takes the same steps: its
+    ``check`` notes what a step raised and goes on with None, its ``relabel`` replaces
+    the readings as soon as the tables are read, and ``open_visits`` lets planned visits
+    still to come through."""
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     by_table = {str(p): read_tables([p], allow_empty=True) for p in tables}
+    if relabel is not None:
+        by_table = relabel(by_table)
     rows = [r for p in tables for r in by_table[str(p)]]
     if not rows:
         raise ValueError("No cuff rows in the feature tables")
@@ -367,67 +397,98 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
     # the window check unseen (review 2026-11-27): one kind per run.
     if "SYNTHETIC" in sources and len(sources) > 1:
         raise ValueError(f"Real and SYNTHETIC tables cannot be analysed together: {sources}")
-    committed = None
-    if sources != ["SYNTHETIC"]:
-        committed = check_committed(config, config_path)
-    feature_provenance = check_feature_provenance(tables, by_table)
-    real = sources != ["SYNTHETIC"]
-    if real and not session_indexes:
-        raise ValueError("Real data need the session index of every session "
-                         "(--session-indexes; session app spec 10.1, point 12)")
-    if real and adjudication is None:
-        raise ValueError("Real data need the session adjudication table "
-                         "(--adjudication; SAP section 2)")
-    if real and planned_visits is None:
-        raise ValueError("Real data need the planned-visit log (--planned-visits; SAP "
-                         "section 13, docs/data_convention.md section 4.7)")
-    indexed = people = planned = None
-    indexes = []
+    real, committed, feature_provenance = sources != ["SYNTHETIC"], None, {}
+    if real:
+        committed = check("locked config, SAP and code",
+                          lambda: check_committed(config, config_path))
+    for path in tables:
+        feature_provenance.update(check(
+            "provenance of a feature table",
+            partial(check_feature_provenance, [path], by_table)) or {})
+    if real:
+        check("session indexes given", lambda: _given(
+            session_indexes, "the session index of every session (--session-indexes; "
+            "session app spec 10.1, point 12)"))
+        check("session adjudication given", lambda: _given(
+            adjudication, "the session adjudication table (--adjudication; SAP section 2)"))
+        check("planned-visit log given", lambda: _given(
+            planned_visits, "the planned-visit log (--planned-visits; SAP section 13, "
+            "docs/data_convention.md section 4.7)"))
+    indexed = people = planned = adjudicated = None
+    indexes, table = [], ()
     if session_indexes:
         # On the raw session_id, before the adjudication: a missing or repeated
         # table of one session stops the run, and so does an index older than the
         # last correction of its cuff log.
-        indexes = [check_visit_folder(p) if real else
-                   json.loads(Path(p).read_text(encoding="utf-8")) for p in session_indexes]
-        indexed = {"n": check_session_indexes(rows, indexes,
-                                              table_runs(tables, by_table) if real else None),
-                   "sha256": {str(p): sha256_file(p) for p in session_indexes}}
-        people = participants(indexes)
-    adjudicated = None
+        read = check_visit_folder if real else read_index
+        found = [check("session index of a visit", partial(read, p)) for p in session_indexes]
+        indexes = [i for i in found if i is not None]
+        n = check("feature tables against the session indexes",
+                  lambda: check_session_indexes(rows, indexes, table_runs(tables, by_table)
+                                                if real else None))
+        indexed = {"n": n, "sha256": {str(p): sha256_file(p) for p in session_indexes}}
+        people = check("participant fields", lambda: participants(indexes))
     if adjudication is not None:
         # The table is reviewed and frozen before results are released (SAP section
         # 2): its SHA-256 sits in a committed lock file and must match the file read.
-        lock_path = adjudication_lock or ADJUDICATION_LOCK
-        lock = read_lock(lock_path, real)
-        digest = sha256_file(adjudication)
-        if str(lock.get("sha256", "")).lower() != digest:
-            raise ValueError(f"{adjudication}: SHA-256 {digest} differs from the locked "
-                             f"value in {lock_path}")
-        rows, adjudicated = apply_adjudication(rows, read_adjudication(adjudication),
-                                               config["site_utc_offset"])
-        adjudicated.update(sha256=digest, lock=str(lock_path),
-                           locked_date=lock.get("locked_date"))
+        lock_path, digest = adjudication_lock or ADJUDICATION_LOCK, sha256_file(adjudication)
+        lock = check("lock of the session adjudication",
+                     lambda: read_lock(lock_path, real, adjudication, digest))
+        done = check("session adjudication", lambda: apply_adjudication(
+            rows, read_adjudication(adjudication), config["site_utc_offset"]))
+        if done is not None:
+            table, (rows, adjudicated) = read_adjudication(adjudication), done
+            adjudicated.update(sha256=digest, lock=str(lock_path),
+                               locked_date=(lock or {}).get("locked_date"))
+    # From here on every visit has the session the adjudication gives it.
+    held = {(r["subject_id"], r["session_id"]) for r in rows}
+    visits = dict.fromkeys(held)
+    if indexes:
+        visits = check("one visit per person and session",
+                       lambda: measured_visits(indexes, table))
+    if indexes and visits is not None:
+        check("LED codes of both sessions", lambda: check_led_codes(rows, visits))
     if planned_visits is not None:
-        # After the adjudication, which corrects a mistyped session number.
-        planned = read_planned_visits(planned_visits)
-        check_planned_visits(planned, {(r["subject_id"], r["session_id"]) for r in rows},
-                             indexes)
-    report = analyze(rows, config, people, planned)
+        planned = check("planned-visit log",
+                        lambda: read_planned_visits(planned_visits, open_visits))
+    if planned is not None and visits is not None:
+        planned = check("planned visits against the measured ones",
+                        lambda: check_planned_visits(planned, visits, rows))
+    return {"config": config, "rows": rows, "people": people, "planned": planned,
+            "sources": sources, "synthetic": not real, "committed": committed,
+            "feature_provenance": feature_provenance, "session_indexes": indexed,
+            "session_adjudication": adjudicated}
+
+
+def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
+        session_indexes=None, planned_visits=None):
+    output = Path(output)
+    if output.exists():
+        raise ValueError(f"Output {output} exists; choose a new directory")
+    got = load_inputs(tables, config_path, adjudication, adjudication_lock, session_indexes,
+                      planned_visits)
+    report = analyze(got["rows"], got["config"], got["people"], got["planned"])
     predictions = report.pop("cuff_predictions")
-    report["session_adjudication"] = adjudicated
-    report["session_indexes"] = indexed
-    report["source_types"] = sources
+    report["session_adjudication"] = got["session_adjudication"]
+    report["session_indexes"] = got["session_indexes"]
+    report["source_types"] = got["sources"]
     report["provenance"] = {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "tables_sha256": {str(p): sha256_file(p) for p in tables},
         "config_sha256": text_file_sha256(config_path),
         "code_sha256": {p: text_file_sha256(REPO / p) for p in LOCKED},
         "git_commit": _git("rev-parse", "HEAD"),
-        "approval_committed": committed,
+        "approval_committed": got["committed"],
         "planned_visits_sha256": planned_visits and sha256_file(planned_visits),
-        "feature_provenance": feature_provenance,
+        "feature_provenance": got["feature_provenance"],
         "git_dirty": bool(_git("status", "--porcelain")),
         "python": platform.python_version()}
+    write_results(report, predictions, got["config"], output, got["synthetic"])
+    return report
+
+
+def write_results(report, predictions, config, output, synthetic):
+    """The files of one run, in the new directory ``output``."""
     output.mkdir(parents=True)
     write_predictions(predictions, output / "cuff_predictions.csv")
     report["provenance"]["cuff_predictions_sha256"] = sha256_file(
@@ -442,12 +503,12 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
     # Last, so that a drawing problem cannot lose the numbers of the single run.
     comparison = config["comparison"]
     write_figures(report, predictions, (comparison["base"], comparison["full"]), output,
-                  synthetic=not real)
-    return report
+                  synthetic=synthetic)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
+def arguments(description):
+    """The command line of this script and of the trial run."""
+    parser = argparse.ArgumentParser(description=description,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--features", required=True, nargs="+", type=Path)
     parser.add_argument("--config", type=Path,
@@ -463,7 +524,11 @@ def main():
     parser.add_argument("--planned-visits", type=Path,
                         help="The planned-visit log, docs/data_convention.md section 4.7 "
                              "(required for real data)")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = arguments(__doc__).parse_args()
     report = run(args.features, args.config, args.output, args.adjudication,
                  args.adjudication_lock, args.session_indexes, args.planned_visits)
     print(json.dumps({t: report["main"]["targets"][t]["main_conclusion"]

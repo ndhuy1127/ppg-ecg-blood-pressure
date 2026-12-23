@@ -15,8 +15,10 @@ app names the recordings of every visit ``cal1``, ``meas1``, ...
 
 The readers of the visit folder that both the app and the analysis need are here
 too: ``read_journal``, ``locked_sha``, ``corrections``, ``without_manifest``,
-``led_locks``, ``current_index`` and ``check_visit_folder``; and so is the planned-visit
-log (``read_planned_visits``), the only trace of a visit that never took place.
+``led_locks``, ``slots_pressed``, ``current_index`` and ``check_visit_folder``; and so is
+the planned-visit log (``read_planned_visits``), the only trace of a visit that never took
+place. What compares visits with each other or with the plan (``check_led_codes``,
+``check_planned_visits``) runs after the session adjudication, on ``measured_visits``.
 """
 
 import csv
@@ -35,6 +37,9 @@ RECORDING = re.compile(r"(cal|meas)([0-9]+)")      # a recording folder of a vis
 # session, both written before session 1; m0, m1, m2 are the planned cuffs of a phase.
 PLANNED_COLUMNS = ("subject_id", "session_id", "pilot", "planned_date", "m0", "m1", "m2",
                    "outcome", "reason")
+# What the plan may say (protocol 6.4): two M0, one M1 and one M2, or 0 for a maneuver the
+# participant turned down beforehand.
+PLANNED_CUFFS = {"m0": (2,), "m1": (0, 1), "m2": (0, 1)}
 
 
 class SessionIndexError(ValueError):
@@ -133,6 +138,20 @@ def led_locks(visit):
             if codes not in out:
                 out.append(codes)
     return out
+
+
+def slots_pressed(visit):
+    """Scheduled cuffs of each phase that were pressed, repeats left out, from the journal:
+    an inflation stopped before a result has no row in the cuff log. None for a journal
+    that holds no attempt."""
+    entries = read_journal(visit)
+    opened = {e["key"]: e for e in entries if e.get("type") == "attempt_opened"}
+    inflated = {e["key"] for e in entries if e.get("type") == "labelled"
+                or (e.get("type") == "attempt_aborted" and e["inflated"])}
+    if not opened:
+        return None
+    return {p: sum(e["phase"] == p and e["repeat_of"] is None and k in inflated
+                   for k, e in opened.items()) for p in ("M0", "M1", "M2")}
 
 
 def _file_sha256(path):
@@ -238,16 +257,16 @@ def participants(indexes):
     """{subject_id: what session 1 says of the person}: the participant fields of the
     app, ``pilot``, ``interarm_diff`` (True, False, or None when one arm has no reading)
     and why the left arm was not measured. Read by the RQ1 analysis (SAP v1 sections 2,
-    3)."""
+    3). A screening result counts even where the participant fields are missing."""
     out = {}
     for index in indexes:
-        if index.get("participant") is None:
+        if all(index.get(k) is None for k in ("participant", "interarm", "left_arm_skipped")):
             continue
         if index["subject_id"] in out:
-            raise SessionIndexError(f"{index['subject_id']}: participant fields in two "
-                                    "session indexes")
+            raise SessionIndexError(f"{index['subject_id']}: participant fields or a "
+                                    "screening in two session indexes")
         out[index["subject_id"]] = {
-            **index["participant"], "pilot": bool(index.get("pilot")),
+            **(index.get("participant") or {}), "pilot": bool(index.get("pilot")),
             "interarm_diff": (index.get("interarm") or {}).get("interarm_diff"),
             "left_arm_skipped": index.get("left_arm_skipped")}
     return out
@@ -262,10 +281,8 @@ def check_session_indexes(rows, indexes, tables=None):
     table_sha256); the tables of a visit must be exactly those its index lists,
     empty ones included. Recordings of different visits share their names and all
     empty tables one hash, so whose table it is counts (changed 2026-12-23). A
-    subject is a pilot in both sessions or in none (SAP v1 section 2), and is measured
-    with one set of LED codes in both unless ``led_readjusted`` is 1 in session 2 (SAP v1
-    section 13): the ingest compares each recording with its own metadata only.
-    Returns the number of indexes used."""
+    subject is a pilot in both sessions or in none (SAP v1 section 2), and the rows say
+    the same. Returns the number of indexes used."""
     by_key = {}
     for index in indexes:
         if index.get("version") != VERSION:
@@ -291,21 +308,18 @@ def check_session_indexes(rows, indexes, tables=None):
         if repeated or missing or extra:
             raise SessionIndexError(f"Session {key}: feature tables do not match its index "
                                     f"(missing {missing}, extra {extra}, twice {repeated})")
+    odd = {key for row in rows if "pilot" in row
+           and (key := (row.get("subject_id"), row.get("session_id"))) in by_key
+           and str(row["pilot"]) != str(int(bool(by_key[key].get("pilot"))))}
+    if odd:
+        raise SessionIndexError(f"pilot of the feature table and of the index differ: "
+                                f"{sorted(odd)}")
     pilots = {}
     for (subject, session), index in by_key.items():
         pilots.setdefault(subject, {})[session] = index.get("pilot")
     mixed = sorted(s for s, visits in pilots.items() if len(set(visits.values())) > 1)
     if mixed:
         raise SessionIndexError(f"Subjects that are a pilot in one session only: {mixed}")
-    readjusted = {row.get("subject_id") for row in rows if row.get("session_id") == "S002"
-                  and str(row.get("led_readjusted")) == "1"}
-    for subject in sorted(pilots):
-        first, second = (by_key.get((subject, session), {"led_locks": []})["led_locks"]
-                         for session in ("S001", "S002"))
-        if len(first) > 1 or (second and second != first and subject not in readjusted):
-            raise SessionIndexError(f"{subject}: LED codes [green, red, IR] {first} in session "
-                                    f"1 and {second} in session 2, and led_readjusted is not "
-                                    "1 in session 2")
     if tables is not None:
         given = {}
         for t in tables:
@@ -330,12 +344,59 @@ def check_session_indexes(rows, indexes, tables=None):
     return len(by_key)
 
 
+# -- the visits after the session adjudication ------------------------------------------
+def measured_visits(indexes, adjudication=()):
+    """{(subject_id, session_id): index} of the visits that took place, under the session
+    the adjudication gives them (``adjudication``: the rows of its table, one per
+    recording). A quarantined visit keeps the session it was recorded under. A third
+    visit, or one quarantined under a number the plan does not know, is left out."""
+    said, out = {}, {}
+    for e in adjudication:
+        said.setdefault((e["subject_id"], e["raw_session_id"]), []).append(e)
+    for index in indexes:
+        raw = (index["subject_id"], index["session_id"])
+        sessions = {e["adjudicated_session_id"] for e in said.get(raw, ())
+                    if e["disposition"] in ("keep", "remap")}
+        if not sessions and (raw[1] not in ("S001", "S002") or any(
+                e["disposition"] == "extra_visit" for e in said.get(raw, ()))):
+            continue
+        if len(sessions) > 1:
+            raise SessionIndexError(f"The recordings of visit {raw} are adjudicated to two "
+                                    "sessions")
+        key = (raw[0], *(sessions or {raw[1]}))
+        if key in out:
+            raise SessionIndexError(f"Two visits are {key} after the session adjudication")
+        out[key] = index
+    return out
+
+
+def check_led_codes(rows, measured):
+    """Session 1 is measured with one set of LED codes and session 2 with the same one,
+    unless ``led_readjusted`` is 1 there (SAP v1 section 2): the ingest compares each
+    recording with its own metadata only. ``rows`` and ``measured`` (``measured_visits``)
+    carry the session of the adjudication, so a visit recorded under a wrong number is
+    compared too. A visit without a row left gives no data and is not looked at."""
+    held = {(r["subject_id"], r["session_id"]) for r in rows} & set(measured)
+    readjusted = {r["subject_id"] for r in rows if r["session_id"] == "S002"
+                  and str(r.get("led_readjusted")) == "1"}
+    for subject in sorted({s for s, _ in held}):
+        first, second = (measured[subject, n]["led_locks"] if (subject, n) in held else []
+                         for n in ("S001", "S002"))
+        if first and (len(first) > 1 or first == [None] or (
+                second and second != first and subject not in readjusted)):
+            raise SessionIndexError(f"{subject}: LED codes [green, red, IR] {first} in session "
+                                    f"1 and {second} in session 2, and led_readjusted is not "
+                                    "1 in session 2")
+
+
 # -- the planned-visit log --------------------------------------------------------------
-def read_planned_visits(path):
+def read_planned_visits(path, open_visits=False):
     """{(subject_id, session_id): row} of the planned-visit log, ``pilot`` and the planned
-    cuffs as int. ``outcome`` is ``done`` (the visit began, whether or not it was stopped)
-    or ``missed`` (it never began, with the ``reason``); a visit still open cannot be
-    analysed."""
+    cuffs as int (``PLANNED_CUFFS``; a maneuver left out needs the ``reason``).
+    ``outcome`` is ``done`` (the visit began, whether or not it was stopped) or ``missed``
+    (it never began, with the ``reason``). A visit still open has none and cannot be
+    analysed; ``open_visits`` lets it through (trial run during the collection)."""
+    outcomes = ("done", "missed", "") if open_visits else ("done", "missed")
     with open(path, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         if tuple(reader.fieldnames or ()) != PLANNED_COLUMNS:
@@ -352,13 +413,15 @@ def read_planned_visits(path):
         except ValueError:
             pass
         if (not key[0] or key[1] not in ("S001", "S002") or not numbers
-                or min(numbers.values()) < 0 or numbers["pilot"] > 1
-                or row["outcome"] not in ("done", "missed")
-                or (row["outcome"] == "missed" and not row["reason"].strip())):
+                or numbers["pilot"] not in (0, 1)
+                or any(numbers[name] not in allowed for name, allowed in PLANNED_CUFFS.items())
+                or row["outcome"] not in outcomes
+                or ((row["outcome"] == "missed" or 0 in (numbers["m1"], numbers["m2"]))
+                    and not row["reason"].strip())):
             raise SessionIndexError(
                 f"{path}: line {n} needs a subject, S001 or S002, pilot 0 or 1, a date "
-                "YYYY-MM-DD, the planned cuffs of M0, M1 and M2, and outcome done or missed "
-                "(with a reason)")
+                "YYYY-MM-DD, the planned cuffs (M0 2, M1 and M2 0 or 1), outcome done or "
+                "missed, and a reason when it is missed or a maneuver is not planned")
         if key in out:
             raise SessionIndexError(f"{path}: line {n}: {key} is written twice")
         out[key] = {**row, **numbers}
@@ -372,20 +435,30 @@ def read_planned_visits(path):
     return out
 
 
-def check_planned_visits(planned, held, indexes=()):
-    """The plan and the measured visits agree: each visit of ``held`` (the (subject,
-    session) of the rows of the analysis) and each index without a cuff is planned as
-    done, each visit planned as done was measured, and the pilots are the same people.
-    A visit the session adjudication dropped is no longer in ``held`` but still counts
-    as measured through its index."""
-    names = {(i["subject_id"], i["session_id"]): i for i in indexes}
-    held = {*held, *(key for key, i in names.items() if not i["event_ids"])}
+def check_planned_visits(planned, measured, rows=()):
+    """The plan and the visits that took place (``measured_visits``) agree: each of them is
+    planned as done, each visit planned as done is one of them, the pilots are the same
+    people, and no visit has more scheduled cuffs of a phase than planned. ``rows``: the
+    cuffs after the adjudication, for a visit whose index does not count them. Returns the
+    plan with ``pressed`` ({phase: scheduled cuffs pressed}) on every row."""
     done = {key for key, row in planned.items() if row["outcome"] == "done"}
-    extra, absent = sorted(held - done), sorted(done - held - set(names))
+    extra, absent = sorted(set(measured) - done), sorted(done - set(measured))
     if extra or absent:
         raise SessionIndexError(f"Planned-visit log: measured but not planned as done {extra}, "
                                 f"planned as done but not measured {absent}")
     pilots = {s for (s, _), row in planned.items() if row["pilot"]}
-    odd = sorted({s for (s, _), i in names.items() if bool(i.get("pilot")) != (s in pilots)})
+    odd = sorted({s for (s, _), i in measured.items()
+                  if i and bool(i.get("pilot")) != (s in pilots)})
     if odd:
         raise SessionIndexError(f"Planned-visit log: pilot differs from the visits of {odd}")
+    out, over = {}, []
+    for key, row in planned.items():
+        seen = [r["phase"] for r in rows if (r["subject_id"], r["session_id"]) == key
+                and not r.get("repeat_of_event_id")]
+        counted = (measured.get(key) or {}).get("slots_pressed") or {}
+        pressed = {p: max(seen.count(p), counted.get(p, 0)) for p in ("M0", "M1", "M2")}
+        over += [(*key, p) for p, n in pressed.items() if n > row[p.lower()]]
+        out[key] = {**row, "pressed": pressed}
+    if over:
+        raise SessionIndexError(f"Planned-visit log: more cuffs pressed than planned: {over}")
+    return out

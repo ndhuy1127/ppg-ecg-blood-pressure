@@ -135,7 +135,22 @@ def test_draws_without_repeated_cuffs_are_counted_not_used():
     counts = np.array([[1, 1, 1, 1], [0, 2, 1, 1], [2, 1, 1, 0]])
     got = ra.agreement(errors, counts)
     assert got["undefined_draws"] == 1 and got["draws"] == 3
-    assert np.isfinite(got["ci_95"]["loa_low"]).all()
+    # The second draw has no repeated cuff, so no limits; its bias exists all the same.
+    means = [0.5, 2.0, 3.0, 5.0]
+    drawn = [
+        np.mean([means[i] for i in row])
+        for row in ((0, 1, 2, 3), (1, 1, 2, 3), (0, 0, 1, 2))
+    ]
+    assert got["ci_95"]["bias"] == pytest.approx(
+        np.quantile(drawn, (0.025, 0.975)).tolist()
+    )
+    used = [
+        one_sample([errors[i] for i in row]) for row in ((0, 1, 2, 3), (0, 0, 1, 2))
+    ]
+    for key in ("loa_low", "loa_high"):
+        assert got["ci_95"][key] == pytest.approx(
+            np.quantile([u[key] for u in used], (0.025, 0.975)).tolist()
+        )
     with pytest.raises(ValueError, match="No bootstrap draw"):
         ra.agreement(errors, counts[1:2])
 

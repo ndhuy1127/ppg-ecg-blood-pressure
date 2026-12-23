@@ -101,20 +101,27 @@ def d_by_subject(report, synthetic=False):
     return figure
 
 
-def _swarm(values, near, step=0.09, width=0.4):
+def _swarm(values, near, width=0.36):
     """Sideways offsets that keep marks apart: from the lowest value up, each takes the
-    place nearest the middle that no value closer than ``near`` holds. When every place
-    within ``width`` is taken, the one whose closest value is farthest."""
-    places = [0.0]
-    for k in range(1, int(width / step) + 1):
-        places += [k * step, -k * step]
-    offsets = np.zeros(len(values))
-    last = dict.fromkeys(places, -np.inf)  # highest value placed there so far
-    for i in np.argsort(values, kind="stable"):
-        free = (p for p in places if values[i] - last[p] >= near)
-        offsets[i] = next(free, min(places, key=last.get))
-        last[offsets[i]] = values[i]
-    return offsets
+    place nearest the middle that no value closer than ``near`` holds. Four places on
+    each side leave a mark's width between them; when they do not suffice the column is
+    laid out again with more, closer ones, so marks may overlap but none hides another."""
+    order = np.argsort(values, kind="stable")
+    for side in range(4, len(values) + 4):
+        places = [0.0]
+        for k in range(1, side + 1):
+            places += [k * width / side, -k * width / side]
+        offsets = np.zeros(len(values))
+        last = dict.fromkeys(places, -np.inf)  # highest value placed there so far
+        for i in order:
+            free = [p for p in places if values[i] - last[p] >= near]
+            if not free:
+                break
+            offsets[i] = free[0]
+            last[free[0]] = values[i]
+        else:
+            return offsets
+    return np.zeros(len(values))
 
 
 def delta_by_phase(cuffs, synthetic=False):
@@ -126,7 +133,7 @@ def delta_by_phase(cuffs, synthetic=False):
         for c in cuffs:
             if c["target"] == target and c["cuff_set"] == "main":
                 chosen[c["phase"]].append(c["delta_bp_mmhg"])
-        near = 0.04 * np.ptp([v for values in chosen.values() for v in values])
+        near = 0.04 * np.ptp([v for values in chosen.values() for v in values]) or 1.0
         ax.axhline(0, color=AXIS, linewidth=1.0, zorder=2)
         for x, phase in enumerate(PHASES):
             color, marker, _ = PHASE_STYLE[phase]

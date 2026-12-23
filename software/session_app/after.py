@@ -65,6 +65,7 @@ from software.device.session_index import (
     locked_sha,
     read_journal,
     recordings,
+    slots_pressed,
     without_manifest,
 )
 
@@ -359,7 +360,8 @@ def lock_cuff_log(visit):
 
 def visit_facts(visit):
     """What the session index says of the visit besides its cuffs: pilot, the
-    participant fields and the inter-arm result (session 1), after corrections."""
+    participant fields and the inter-arm result (session 1), after corrections, and the
+    scheduled cuffs that were pressed."""
     from software.session_app.prep import VISIT_FILE
 
     info = json.loads((Path(visit) / VISIT_FILE).read_text(encoding="utf-8"))
@@ -376,6 +378,7 @@ def visit_facts(visit):
     facts["interarm"] = {k: arms[-1][k] for k in ("right", "left", "sbp_difference_mmhg",
                                                   "interarm_diff")} if arms else None
     facts["left_arm_skipped"] = skipped[-1] if skipped else None
+    facts["slots_pressed"] = slots_pressed(visit)
     return facts
 
 
@@ -535,7 +538,8 @@ def ingest(visit, interim_root, config_path, now=None):
 # 4 ----------------------------------------------------------------------------------
 def index(visit, outs):
     """Write the session index of the visit: ``session_index.json``, or the next
-    revision beside the earlier ones, which stay."""
+    revision beside the earlier ones, which stay. A visit stopped before its first
+    recording (at the screening, say) is indexed too: it took place."""
     from software.device.session_index import build_session_index
 
     visit = Path(visit)
@@ -556,7 +560,7 @@ def index(visit, outs):
         (n, None) for n in interrupted(visit) if n in with_cuff]
     sources = {json.loads((visit / n / "session_metadata.json").read_text(
         encoding="utf-8"))["source_type"] for n in checked
-        if (visit / n / "session_metadata.json").is_file()}
+        if (visit / n / "session_metadata.json").is_file()} or {"DEVICE"}
     if len(sources) != 1:
         raise FinalizeError(f"recordings of one visit with sources {sorted(sources)}")
     result = build_session_index([r["event_id"] for r in read_rows(cuff_log)],
