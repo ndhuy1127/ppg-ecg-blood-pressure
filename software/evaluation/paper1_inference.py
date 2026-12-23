@@ -13,6 +13,7 @@ subject; CAS-BP has D+7, D+14, D+21).
   number of rows.
 - ``row_weights``: the training weights of section 6, built the same way: each
   subject sums to 1, split equally over its days, then over the rows of a day.
+- ``bootstrap_counts``: the one set of person draws for n people (section 7).
 - ``one_sided_p``: p for H0: theta >= 0 against H1: theta < 0, the larger of the
   Student t and the bootstrap-t p (section 7); a degenerate sample gives p = 1.
   ``one_sided_tests`` does several samples of the same people in one pass over the
@@ -21,11 +22,13 @@ subject; CAS-BP has D+7, D+14, D+21).
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy import stats
 
 from software.evaluation.mean_intervals import studentized_draws
+from software.evaluation.rq1_sensitivity import draw_counts
 
 
 def _groups(subject, day):
@@ -73,6 +76,14 @@ def row_weights(subject, day):
     day_rows = np.bincount(day_index)
     subject_days = np.bincount(day_subject, minlength=subjects.size)
     return 1.0 / (subject_days[day_subject[day_index]] * day_rows[day_index])
+
+
+@lru_cache(maxsize=1)
+def bootstrap_counts(n, draws, seed):
+    """(draws, n) times each of n people, sorted by id, is drawn (section 7). Every
+    comparison on the same people shares them; the analysis and the simulation of the
+    type I error take them from here."""
+    return draw_counts(draws, n, np.random.Generator(np.random.PCG64(seed)))
 
 
 @dataclass(frozen=True)

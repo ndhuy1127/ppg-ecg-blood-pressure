@@ -35,7 +35,7 @@ from concurrent.futures import ProcessPoolExecutor
 import contextlib
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from functools import cached_property, lru_cache
+from functools import cached_property
 from itertools import pairwise, repeat
 import math
 import multiprocessing
@@ -65,6 +65,7 @@ from software.evaluation.paper1_boundary import (
     search_state,
 )
 from software.evaluation.paper1_inference import (
+    bootstrap_counts,
     holm_two,
     one_sided_tests,
     subject_mae,
@@ -75,7 +76,6 @@ from software.evaluation.paper1_models import (
     outer_folds,
     plan_folds,
 )
-from software.evaluation.rq1_sensitivity import draw_counts
 
 OUTCOMES = EXPECTED_OUTCOMES
 # Cuff measurements averaged into one label (SAP sections 3.2 and 3.3).
@@ -186,12 +186,6 @@ class Draw:
         c, k = np.array(points, dtype=float).T
         explained = self.signal[:, None] + c * self.pat[:, None]
         return coefficient * k * explained + self.other[:, [outcome]]
-
-
-@lru_cache(maxsize=1)
-def bootstrap_counts(n: int, draws: int, seed: int) -> np.ndarray:
-    """The draws of section 7 for n people, the same as in the analysis."""
-    return draw_counts(draws, n, np.random.Generator(np.random.PCG64(seed)))
 
 
 @dataclass(frozen=True)

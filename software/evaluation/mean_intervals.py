@@ -88,6 +88,10 @@ def studentized_draws(values, counts):
     # rounding, eps x |value|, which a draw of small SE turns into a large
     # error of t (2026-12-10).
     centred = (values - mean[:, None]) @ counts.T / subjects
+    # A draw that takes everybody once is the sample itself, with a shift of 0 that
+    # rounding can leave near 1e-16; with two subjects that is every draw not of one
+    # value, and the rule for an undefined bootstrap-t below needs the 0 (2026-12-24).
+    centred = np.where(counts.min(axis=1) > 0, 0.0, centred)
     # A draw of one value has SE 0 by ``constant_draws`` (2026-12-10).
     constant, common = constant_draws(values, counts)
     se_draw = np.sqrt(draw_variances(values, counts, constant) / subjects)

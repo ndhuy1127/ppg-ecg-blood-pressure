@@ -7,6 +7,7 @@ from scipy import stats
 
 from software.evaluation.mean_intervals import interval
 from software.evaluation.paper1_inference import (
+    bootstrap_counts,
     holm_two,
     intersection_union,
     one_sided_p,
@@ -145,8 +146,29 @@ def test_one_sided_p_degenerate_samples():
     assert single.status == "degenerate" and single.p == 1.0
     # Two subjects: every draw not of one value sits at the mean, so a draw of
     # one value away from it has no t* to stand for it (SAP paper 1 section 7).
-    two = one_sided_p([-1.0, -3.0], np.array([[1, 1], [2, 0], [0, 2]]))
+    draws = np.array([[1, 1], [2, 0], [0, 2]])
+    two = one_sided_p([-1.0, -3.0], draws)
     assert two.status == "degenerate" and two.p == 1.0
+
+
+def test_two_people_never_get_an_interval():
+    """Whatever their two values round to: the shift of the draw that takes both was
+    left near 1e-16 for a third of such pairs, which then had an interval."""
+    draws = np.array([[1, 1], [2, 0], [0, 2]])
+    pairs = np.random.default_rng(0).normal(0.0, 5.0, size=(200, 2))
+    middle = pairs.mean(axis=1, keepdims=True)
+    assert ((pairs - middle).sum(axis=1) != 0).any()  # the case the check must catch
+    assert {test.status for test in one_sided_tests(pairs, draws)} == {"degenerate"}
+    for method in ("bootstrap_t", "t_envelope"):
+        assert np.isnan(interval(pairs, draws, 0.95, method)).all()
+
+
+def test_the_draws_are_the_registered_ones():
+    counts = bootstrap_counts(7, 10_000, 20261211)
+    drawn = np.random.Generator(np.random.PCG64(20261211)).integers(0, 7, (10_000, 7))
+    for b in (0, 1, 9_999):
+        assert counts[b].tolist() == np.bincount(drawn[b], minlength=7).tolist()
+    assert counts.shape == (10_000, 7) and (counts.sum(axis=1) == 7).all()
 
 
 def test_one_sided_p_agrees_with_envelope_upper_limit():
