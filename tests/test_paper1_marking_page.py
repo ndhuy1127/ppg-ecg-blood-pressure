@@ -2,7 +2,7 @@
 
 The rules of the page (what may be marked, decided and saved) are run in Node from the
 page itself; the files they produce must pass the Python loaders. How the page draws and
-reacts to clicks is not covered here.
+reacts to clicks is not covered here, but for the save button with nothing to review.
 """
 
 from __future__ import annotations
@@ -339,18 +339,21 @@ def test_page_rules_for_the_review_give_a_valid_review_file(
         const errors = [], refused = result => errors.push(Boolean(result.error));
         const [alone, pair, twin] = items.map(i => i.r_time_s);
         refused(resultFile(payload, works, "now"));                     // nothing decided
-        refused(mergeWithPrevious(items, 0));                           // nothing before it
+        refused(mergeWithPrevious(items, 0, rules));                    // nothing before it
         refused(decide(items, 0, rec, rules, "r", rec.settled[0]));     // on a settled R
         refused(decide(items, 0, rec, rules, "r", rec.settled[0] + 0.399));
         refused(decide(items, 0, rec, rules, "r", rec.t_start_s - 0.01));
+        refused(decide(items, 0, rec, rules, "r", alone + 0.4));        // another beat
+        decide(items, 0, rec, rules, "r");
+        refused(mergeWithPrevious(items, 1, rules));                    // another beat
         decide(items, 0, rec, rules, "undecidable");
-        refused(mergeWithPrevious(items, 1));                           // no true R before
+        refused(mergeWithPrevious(items, 1, rules));                    // no true R before
         // The same beat clicked twice, 12 ms apart, is not a finished review.
         decide(items, 1, rec, rules, "r", pair + 0.01);
         decide(items, 2, rec, rules, "r", pair + 0.022);
         const twice = closeTogether(items, rules.same_beat_s);
         refused(resultFile(payload, works, "now"));
-        refused(mergeWithPrevious(items, 2));                           // accepted
+        refused(mergeWithPrevious(items, 2, rules));                    // accepted
         const first = resultFile(payload, works, "now").file;
         // Changing the first of the two opens the second again.
         decide(items, 1, rec, rules, "not_r");
@@ -359,7 +362,7 @@ def test_page_rules_for_the_review_give_a_valid_review_file(
         return { errors, twice, open, first, last: resultFile(payload, works, "now").file };
         """,
     )
-    assert out["errors"] == [True] * 7 + [False]
+    assert out["errors"] == [True] * 9 + [False]
     assert out["twice"] == [1, 2]
     assert out["open"] == [payload["recordings"][0]["number"]]
 
@@ -377,3 +380,54 @@ def test_page_rules_for_the_review_give_a_valid_review_file(
                 ReviewDecision(twin, "r", agreed),
             )
         }
+
+
+# A page without a browser: every element keeps what is written to it, anything else
+# reads as an object that takes every call; what the page saves is collected.
+NO_BROWSER = """
+const nothing = new Proxy(function () {}, { get: () => nothing, apply: () => nothing });
+const keeps = () => new Proxy({}, { get: (own, key) => (key in own ? own[key] : nothing) });
+const elements = {}, saved = [];
+globalThis.window = nothing;
+globalThis.document = {
+  getElementById: id => (elements[id] ??= keeps()),
+  createElement: keeps,
+  addEventListener: nothing,
+};
+globalThis.Blob = class { constructor(parts) { saved.push(parts.join("")); } };
+globalThis.setTimeout = nothing;
+URL.createObjectURL = () => "blob:";
+"""
+
+
+@needs_node
+def test_with_nothing_to_review_the_empty_review_is_saved(tmp_path, recordings, sample):
+    marks = {
+        entry.recording_key: RecordingMarks((BeatMark(entry.t_start_s + 1.0),))
+        for entry in sample.entries
+    }
+    labels = [
+        write_label_file(
+            tmp_path / f"{person}.json", sample, annotator_id=person, recordings=marks
+        )
+        for person in ("annotator_a", "annotator_b")
+    ]
+    html = page.build_review_page(recordings, sample, *labels)
+    assert _payload(html)["recordings"] == []
+    rules, view = (
+        re.search(rf'<script id="{name}">(.*?)</script>', html, re.S).group(1)
+        for name in ("rules", "view")
+    )
+    data = json.dumps(json.dumps(_payload(html)))
+    source = (
+        f"{NO_BROWSER}\nelements.payload = {{ textContent: {data} }};\n{rules}\n{view}\n"
+        "elements.export.onclick();\nconsole.log(JSON.stringify(saved));"
+    )
+    done = subprocess.run(
+        [NODE, "-"], input=source, capture_output=True, encoding="utf-8", timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    (text,) = json.loads(done.stdout)
+    path = tmp_path / "review.json"
+    path.write_text(text, encoding="utf-8")
+    assert load_review_file(path, sample, *labels).decisions == {}

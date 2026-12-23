@@ -26,13 +26,14 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import hashlib
 import math
 import os
 from pathlib import Path
 
 import numpy as np
 
-from software._provenance import text_file_sha256
+from software._provenance import strict_json, text_file_sha256
 from software.data_io.aurora_bp import (
     PROTOCOLS,
     MeasurementRecord,
@@ -62,6 +63,7 @@ from software.feature_extraction.paper1_aurora import (
     match_r_peaks_one_to_one,
     match_times_one_to_one,
     sample_annotation_start_s,
+    seconds_from_start,
     signal_config_payload,
 )
 
@@ -95,12 +97,25 @@ RISE_CATEGORIES = ("agreed", "disagreed", "undetermined")
 # reviewed and kept; merged into another R of the same beat; not an R; undecidable.
 R_CONCLUSIONS = ("paired", "reviewed_r", "merged", "not_r", "undecidable")
 
+# What became of the PAT of a recording (P8, P9): the words of ``jump_status``, and one
+# for a recording without a usable ECG or PPG.
+PAT_STATUSES = (
+    "ok",
+    "pat_jump",
+    "between_n_min_and_2k",
+    "below_n_min",
+    "no_usable_ecg_or_ppg",
+)
+
 # Absorbs float rounding in times (s), rates and ms; no threshold depends on it.
 _TOL = 1e-9
 _CODE_FILES = (
+    "scripts/paper1_tuning_tool.py",
+    "software/data_io/aurora_bp.py",
     "software/evaluation/paper1_tuning.py",
     "software/feature_extraction/paper1_aurora.py",
     "software/signal_processing/fiducials.py",
+    "software/signal_processing/pat_validity.py",
 )
 
 
@@ -163,29 +178,40 @@ class TuningRecording:
 def collect_marking_recordings(
     participants: Iterable[ParticipantRecord],
     read_waveform: Callable[[MeasurementRecord], WaveformData],
-) -> tuple[tuple[TuningRecording, ...], dict[str, dict[str, int]]]:
-    """``(recordings to mark, number dropped by protocol and reason)``.
+) -> tuple[tuple[TuningRecording, ...], dict[str, dict[str, object]]]:
+    """``(recordings to mark, what the checks of the files found by protocol)``.
 
     Baseline and return rows come from the file structure alone, in the order of
     SAP section 3.2; no detector runs here. Only P12, a file shorter than the
     window and P10 drop a recording, as in the analysis; a dropped baseline is
     replaced by the next candidate. Somebody seen at one visit only stays. A file
     that cannot be read stops the run: that is no reason to drop a recording.
+
+    The findings are those P10 asks for: the files read, those dropped by reason,
+    those kept without enough acceleration, and how long the files with a sound time
+    column are.
     """
     kept: list[TuningRecording] = []
     dropped = {
         protocol: dict.fromkeys(RECORDING_EXCLUSIONS, 0) for protocol in PROTOCOLS
     }
+    accel_missing = dict.fromkeys(PROTOCOLS, 0)
+    read = dict.fromkeys(PROTOCOLS, 0)
+    durations: dict[str, list[float]] = {protocol: [] for protocol in PROTOCOLS}
 
     def keep(record: MeasurementRecord) -> bool:
         wave = read_waveform(record)
         # P10 and P12 are the same in C0 to C5.
-        reason = check_recording(
+        check = check_recording(
             wave.t, wave.accel_x, wave.accel_y, wave.accel_z, PAPER1_CONFIGS[0]
-        ).exclusion
-        if reason is not None:
-            dropped[record.protocol][reason] += 1
+        )
+        read[record.protocol] += 1
+        if check.timebase.ok:
+            durations[record.protocol].append(float(seconds_from_start(wave.t)[-1]))
+        if check.exclusion is not None:
+            dropped[record.protocol][check.exclusion] += 1
             return False
+        accel_missing[record.protocol] += check.posture.accel_missing
         kept.append(
             TuningRecording(
                 record.protocol,
@@ -208,7 +234,22 @@ def collect_marking_recordings(
         for record in returns:
             if baseline is None or record.date_time > baseline.date_time:
                 keep(record)
-    return tuple(kept), dropped
+    return tuple(kept), {
+        protocol: {
+            "read": read[protocol],
+            "dropped": dropped[protocol],
+            "accel_missing": accel_missing[protocol],
+            "duration_s": _quantiles(durations[protocol]),
+        }
+        for protocol in PROTOCOLS
+    }
+
+
+def _quantiles(values: Sequence[float]) -> dict[str, float] | None:
+    if not values:
+        return None
+    found = np.percentile(values, [0, 25, 50, 75, 100])
+    return dict(zip(("min", "p25", "median", "p75", "max"), found.round(3).tolist()))
 
 
 @dataclass(frozen=True)
@@ -232,15 +273,14 @@ class MarkingSample:
 
     split: str
     entries: tuple[SampleEntry, ...]  # by recording key
-    dropped: Mapping[str, Mapping[str, int]]
+    file_checks: Mapping[str, Mapping[str, object]]
     sha256: str
-    path: Path
 
 
 def write_sample_file(
     path: str | os.PathLike[str],
     recordings: Sequence[TuningRecording],
-    dropped: Mapping[str, Mapping[str, int]],
+    file_checks: Mapping[str, Mapping[str, object]],
     *,
     split: str,
 ) -> MarkingSample:
@@ -252,7 +292,7 @@ def write_sample_file(
             "split": split,
             "seed_tune": SEED_TUNE,
             "start_range_s": list(ANNOTATION_START_RANGE_S),
-            "dropped_recordings": dropped,
+            "file_checks": file_checks,
             "recordings": [
                 {
                     "protocol": rec.protocol,
@@ -280,7 +320,7 @@ def load_sample_file(path: str | os.PathLike[str]) -> MarkingSample:
             "split",
             "seed_tune",
             "start_range_s",
-            "dropped_recordings",
+            "file_checks",
             "recordings",
         },
         "Marking sample",
@@ -311,9 +351,7 @@ def load_sample_file(path: str | os.PathLike[str]) -> MarkingSample:
             != sample_annotation_start_s(SEED_TUNE, entry.recording_key),
             f"{entry.recording_key}: unknown protocol, or t0 is not the drawn one",
         )
-    return MarkingSample(
-        data["split"], entries, data["dropped_recordings"], sha256, Path(path)
-    )
+    return MarkingSample(data["split"], entries, data["file_checks"], sha256)
 
 
 # ---------------------------------------------------------------------------
@@ -743,20 +781,29 @@ def build_recording_reference(
         if item.review is None:
             continue
         verdict = decided[item.r_time_s]
+        marks = [mark for mark in (item.mark_a, item.mark_b) if mark is not None]
         if verdict.decision == "r":
             time = verdict.agreed_time_s
             _refuse(
-                not entry.t_start_s <= time < WINDOW_END_S or time in accepted,
-                f"{label}: agreed time {time} lies outside the marked segment or on an "
-                "R that was not under review",
+                not entry.t_start_s <= time < WINDOW_END_S
+                or time in accepted
+                or not _closer_than_review_gap(time, item.r_time_s),
+                f"{label}: agreed time {time} lies outside the marked segment, on an R "
+                f"that was not under review, or {REVIEW_R_GAP_S:g} s or more from the "
+                f"mark at {item.r_time_s} s, which is another beat",
+            )
+            # The review page hides the rises, so this shows only here.
+            _refuse(
+                any(mark.rise_s and mark.rise_s[0] < time for mark in marks),
+                f"{label}: agreed time {time} comes after the start of the rise marked "
+                f"for the R at {item.r_time_s} s",
             )
             counts["merged" if time in beats else "reviewed_r"] += 1
             beats.setdefault(time, []).append(item)
         else:
             counts[verdict.decision] += 1
             if verdict.decision == "undecidable":
-                marks = (item.mark_a, item.mark_b)
-                undecidable += [mark.r_time_s for mark in marks if mark is not None]
+                undecidable += [mark.r_time_s for mark in marks]
     times = sorted(beats)
     for earlier, later in zip(times, times[1:]):
         # Two real beats this close are possible, but only if both were looked at.
@@ -779,15 +826,10 @@ def build_recording_reference(
     )
 
 
-def write_reference_file(
-    path: str | os.PathLike[str],
-    sample: MarkingSample,
-    labels_a: LabelFile,
-    labels_b: LabelFile,
-    review: ReviewFile,
-) -> ReferenceFile:
-    """Lock the reference R and the agreed rises of one split. Refuses to
-    overwrite."""
+def _references(
+    sample: MarkingSample, labels_a: LabelFile, labels_b: LabelFile, review: ReviewFile
+) -> tuple[dict[str, RecordingReference], dict[str, object]]:
+    """``(reference of every recording, content of the file but its date)``."""
     labels_sha256 = _labels_sha256(labels_a, labels_b)
     _refuse(
         review.labels_sha256 != labels_sha256,
@@ -802,79 +844,56 @@ def write_reference_file(
         )
         for entry in sample.entries
     }
-    write_canonical_json(
-        path,
-        {
-            "schema_version": REFERENCE_SCHEMA,
-            "split": sample.split,
-            "created_utc": _utc_now(),
-            "inputs": {
-                "sample_sha256": sample.sha256,
-                "labels_sha256": labels_sha256,
-                "review_sha256": review.sha256,
-            },
-            "recordings": {key: asdict(item) for key, item in references.items()},
+    return references, {
+        "schema_version": REFERENCE_SCHEMA,
+        "split": sample.split,
+        "inputs": {
+            "sample_sha256": sample.sha256,
+            "labels_sha256": labels_sha256,
+            "review_sha256": review.sha256,
         },
-    )
-    return load_reference_file(path, sample)
+        "recordings": {key: asdict(item) for key, item in references.items()},
+    }
+
+
+def write_reference_file(
+    path: str | os.PathLike[str],
+    sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+    review: ReviewFile,
+) -> ReferenceFile:
+    """Lock the reference R and the agreed rises of one split. Refuses to
+    overwrite."""
+    _, content = _references(sample, labels_a, labels_b, review)
+    write_canonical_json(path, {**content, "created_utc": _utc_now()})
+    return load_reference_file(path, sample, labels_a, labels_b, review)
 
 
 def load_reference_file(
     path: str | os.PathLike[str],
     sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+    review: ReviewFile,
     *,
     expected_sha256: str | None = None,
 ) -> ReferenceFile:
-    """Read a locked reference; ``expected_sha256`` is the value noted when it was
-    written."""
+    """Read a locked reference. It must hold what the files it was made from give, so
+    an edited one is refused whatever hash is typed; ``expected_sha256`` is the value
+    noted when it was written."""
     data, sha256 = load_external_json(Path(path), "reference file")
     _refuse(
         expected_sha256 is not None and sha256 != expected_sha256,
         "The reference file is not the locked one (SHA-256 differs)",
     )
-    _keys(
-        data,
-        {"schema_version", "split", "created_utc", "inputs", "recordings"},
-        "Reference file",
-    )
+    recordings, content = _references(sample, labels_a, labels_b, review)
     _refuse(
-        data["schema_version"] != REFERENCE_SCHEMA,
-        f"schema must be {REFERENCE_SCHEMA!r}",
+        set(data) != {*content, "created_utc"}
+        or any(data[key] != strict_json(content[key]) for key in content),
+        "The reference file is not what its sample, label and review files give",
     )
-    inputs = _keys(
-        data["inputs"], {"sample_sha256", "labels_sha256", "review_sha256"}, "Inputs"
-    )
-    _refuse(
-        data["split"] != sample.split or inputs["sample_sha256"] != sample.sha256,
-        "The reference was made from another sample list",
-    )
-    recordings = {}
-    for key, item in data["recordings"].items():
-        _keys(item, {"beats", "undecidable_s", "r_counts"}, f"{key}: reference")
-        beats = tuple(
-            ReferenceBeat(
-                _number(beat["r_time_s"], f"{key}: r_time_s"),
-                beat["rise"],
-                None if beat["rise_s"] is None else tuple(beat["rise_s"]),
-            )
-            for beat in item["beats"]
-        )
-        _refuse(
-            any(
-                beat.rise not in RISE_CATEGORIES
-                or (beat.rise == "agreed") != (beat.rise_s is not None)
-                for beat in beats
-            ),
-            f"{key}: a rise is one of {list(RISE_CATEGORIES)}, with times for 'agreed'",
-        )
-        recordings[key] = RecordingReference(
-            beats, tuple(item["undecidable_s"]), item["r_counts"]
-        )
-    _refuse(
-        set(recordings) != {entry.recording_key for entry in sample.entries},
-        "Reference and sample hold different recordings",
-    )
-    return ReferenceFile(data["split"], recordings, inputs, sha256)
+    return ReferenceFile(sample.split, recordings, content["inputs"], sha256)
 
 
 # ---------------------------------------------------------------------------
@@ -897,6 +916,8 @@ class RecordingScore:
     ok_inside: int  # "ok" on an agreed rise, with point A inside it
     extra_auto_r: int
     enough_beats: bool  # P9 for PAT and for each of the four PPG features
+    pat_status: str  # one of PAT_STATUSES
+    beats_changed_by_wider_range: int  # P6: other status with [100; 450] ms
 
 
 def score_recording(
@@ -972,6 +993,12 @@ def score_recording(
             and window.pat.n_valid_after_mad >= config.n_min
             and window.ppg is not None
             and window.ppg.has_core_four
+        ),
+        pat_status=(
+            "no_usable_ecg_or_ppg" if window.pat is None else window.pat.jump_status
+        ),
+        beats_changed_by_wider_range=(
+            0 if window.pat is None else window.pat.n_sensitivity_status_changed
         ),
     )
 
@@ -1145,6 +1172,7 @@ def evaluate_config(
     for rec in chosen:
         conclusions.update(reference.recordings[rec.recording_key].r_counts)
     by_reference_r = Counter(score.reference_r for score in scores)
+    by_pat_status = Counter(score.pat_status for score in scores)
     return SplitEvaluation(
         config_id=config.config_id,
         split=reference.split,
@@ -1166,6 +1194,12 @@ def evaluate_config(
             },
             "r_by_conclusion": {name: conclusions[name] for name in R_CONCLUSIONS},
             "extra_automatic_r": sum(score.extra_auto_r for score in scores),
+            "recordings_by_pat_status": {
+                name: by_pat_status[name] for name in PAT_STATUSES
+            },
+            "beats_changed_by_wider_pat_range": sum(
+                score.beats_changed_by_wider_range for score in scores
+            ),
         },
     )
 
@@ -1215,11 +1249,23 @@ def _check_split(data: SplitData, split: str) -> None:
     )
 
 
-def _leave_holdout_trace(sample: MarkingSample, claim: Mapping[str, object]) -> None:
-    """Before the holdout part is scored, write beside its sample list what is being
-    checked. The same check may run again, as after a crash: it gives the same result.
-    Another configuration, other marks or other code may not."""
-    path = sample.path.with_name(f"{sample.path.stem}_checked.json")
+def _signals_sha256(recordings: Sequence[TuningRecording]) -> str:
+    """One hash over every value that is scored, by recording key."""
+    digest = hashlib.sha256()
+    for rec in sorted(recordings, key=lambda rec: rec.recording_key):
+        digest.update(f"{rec.recording_key}\t{len(rec.t)}\n".encode())
+        for values in (
+            *(rec.t, rec.ekg, rec.optical),
+            *(rec.accel_x, rec.accel_y, rec.accel_z),
+        ):
+            digest.update(np.asarray(values, dtype="<f8").tobytes())
+    return digest.hexdigest()
+
+
+def _leave_holdout_trace(path: Path, claim: Mapping[str, object]) -> None:
+    """Before the holdout part is scored, write what is being checked. The same check
+    may run again, as after a crash: it gives the same result. Another configuration
+    or PPG sign, other signals, marks or code may not."""
     if path.exists():
         earlier, _ = load_external_json(path, "trace of the holdout check")
         _refuse(
@@ -1255,6 +1301,7 @@ def run_tuning_selection(
     *,
     signal_config_path: str | os.PathLike[str],
     log_path: str | os.PathLike[str],
+    holdout_trace_path: str | os.PathLike[str],
     n_boot: int = BOOTSTRAP_DRAWS,
 ) -> SelectionResult:
     """Steps 3 to 5 of the tuning procedure of Aurora-BP (SAP section 5).
@@ -1264,8 +1311,9 @@ def run_tuning_selection(
     only; the auscultatory one is reported with the configuration that results. The
     first configuration of C0 to C5 that meets every criterion is checked once on
     the holdout part; a failure there tries no other one. When none passes, C0 is
-    reported. Both output files must be new, and ``_leave_holdout_trace`` refuses a
-    second, different check.
+    reported. Both output files must be new. ``holdout_trace_path`` is one place for
+    the dataset, not one for each run: what stands there makes a second, different
+    check fail.
     """
     for path in (signal_config_path, log_path):
         if Path(path).exists():
@@ -1280,7 +1328,8 @@ def run_tuning_selection(
         data.sample.split: {
             **data.reference.inputs,
             "reference_sha256": data.reference.sha256,
-            "dropped_recordings": data.sample.dropped,
+            "signals_sha256": _signals_sha256(data.recordings),
+            "file_checks": data.sample.file_checks,
         }
         for data in (tuning, holdout)
     }
@@ -1311,9 +1360,10 @@ def run_tuning_selection(
         if trials[-1].passed:
             config = candidate
             _leave_holdout_trace(
-                holdout.sample,
+                Path(holdout_trace_path),
                 {
                     "config_id": candidate.config_id,
+                    "ppg_polarity": decision.locked_polarity,
                     "inputs": inputs,
                     "code_sha256": code_sha256,
                 },

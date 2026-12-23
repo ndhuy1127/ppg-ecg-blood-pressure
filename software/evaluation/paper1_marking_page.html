@@ -175,14 +175,18 @@ function decide(items, index, rec, rules, decision, time) {
       return { error: "R phải nằm từ vạch t₀ tới trước 110 s." };
     if (rec.settled.some(t => ns(t - agreed) < ns(rules.review_gap_s)))
       return { error: "Vị trí này cách dưới 0,4 s một R hai người đã đánh giống nhau." };
+    if (ns(item.r_time_s - agreed) >= ns(rules.review_gap_s))
+      return { error: "Vị trí này cách dấu đang xem từ 0,4 s: đó là nhịp khác." };
   }
   Object.assign(item, { decision, agreed_time_s: agreed, same_beat_as: null });
   return {};
 }
 
-function mergeWithPrevious(items, index) {
+function mergeWithPrevious(items, index, rules) {
   for (let k = index - 1; k >= 0; k--) {
     if (items[k].decision === "r" && items[k].same_beat_as === null) {
+      if (ns(items[index].r_time_s - items[k].agreed_time_s) >= ns(rules.review_gap_s))
+        return { error: "R thật ngay trước cách dấu này từ 0,4 s: đó là nhịp khác." };
       Object.assign(items[index], { decision: "r", agreed_time_s: null, same_beat_as: k });
       return {};
     }
@@ -487,7 +491,8 @@ function refresh() {
 
 function say(result, text) {
   // Two marks of one beat each kept as an R: refused at 15 ms, a reminder up to 0,4 s.
-  const { items } = works[current];
+  // With nothing to review there is no recording, and the empty review is saved.
+  const items = works[current]?.items ?? [];
   const near = marking ? null : closeTogether(items, rules.review_gap_s);
   const same = marking ? null : closeTogether(items, rules.same_beat_s);
   if (!result.error && near) {
@@ -560,7 +565,7 @@ const actions = {
                         say(setUndetermined(works[current], selected), `R số ${selected + 1}: sườn không xác định.`); },
   remove: () => { if (say(removeR(works[current], selected), "Đã xóa R.")) { selected = -1; riseStart = null; refresh(); } },
   keep: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "r"), "R thật."),
-  merge: () => say(mergeWithPrevious(works[current].items, selected), "Gộp vào R thật ngay trước."),
+  merge: () => say(mergeWithPrevious(works[current].items, selected, rules), "Gộp vào R thật ngay trước."),
   notR: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "not_r"), "Không phải R."),
   undecidable: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "undecidable"),
                          "Không phân định được."),

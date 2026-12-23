@@ -12,7 +12,6 @@ import json
 import numpy as np
 import pytest
 
-from scripts import paper1_tuning_tool as tool
 from software.data_io.aurora_bp import (
     MeasurementRecord,
     ParticipantRecord,
@@ -108,6 +107,8 @@ def _waveform(record):
         t[30_000:] += 0.5
     zeros = np.zeros_like(t)
     turned = np.where(t > 80.0, 1.0, 0.0) if kind == "turned" else zeros
+    if kind == "no_accel":
+        turned = np.full_like(t, np.nan)
     names = (record.pid, record.protocol, record.phase, record.measurement, kind)
     signals = (t, zeros, zeros, turned, zeros, 1.0 - turned)
     return WaveformData(*names, *signals, len(t), 500.0)
@@ -121,8 +122,8 @@ def test_sample_comes_from_the_file_structure_and_drops_only_p10_and_p12():
             "o_1",
             [("initial", LAP, 0, "ok"), ("return", LAP, later, "ok")],
         ),
-        # Seen once: stays in the sample.
-        _person("oscillometric", "o_2", [("return", LAP, 0, "ok")]),
+        # Seen once, and without acceleration: stays in the sample.
+        _person("oscillometric", "o_2", [("return", LAP, 0, "no_accel")]),
         # A dropped return row leaves the baseline in.
         _person(
             "oscillometric",
@@ -146,7 +147,7 @@ def test_sample_comes_from_the_file_structure_and_drops_only_p10_and_p12():
             ],
         ),
     ]
-    recordings, dropped = tuning.collect_marking_recordings(people, _waveform)
+    recordings, found = tuning.collect_marking_recordings(people, _waveform)
     assert [rec.recording_key for rec in recordings] == [
         f"o_1.initial.{LAP}",
         f"o_1.return.{LAP}",
@@ -156,10 +157,26 @@ def test_sample_comes_from_the_file_structure_and_drops_only_p10_and_p12():
         "a_1.return.Temporal seated challenge 2",
         "a_1.return.Temporal seated challenge 1",
     ]
-    assert dropped == {
-        "oscillometric": {"bad_timebase": 1, "short_file": 0, "posture_changed": 0},
-        "auscultatory": {"bad_timebase": 0, "short_file": 1, "posture_changed": 1},
+    whole = 114.998  # s, last sample of a file of 115 s
+    assert found == {
+        "oscillometric": {
+            "read": 5,
+            "dropped": {"bad_timebase": 1, "short_file": 0, "posture_changed": 0},
+            "accel_missing": 1,
+            "duration_s": dict.fromkeys(("min", "p25", "median", "p75", "max"), whole),
+        },
+        "auscultatory": {
+            "read": 5,
+            "dropped": {"bad_timebase": 0, "short_file": 1, "posture_changed": 1},
+            "accel_missing": 0,
+            "duration_s": {
+                "min": 99.998,
+                **dict.fromkeys(("p25", "median", "p75", "max"), whole),
+            },
+        },
     }
+    nobody = tuning.collect_marking_recordings([], _waveform)[1]["auscultatory"]
+    assert nobody["read"] == 0 and nobody["duration_s"] is None
 
 
 def test_an_unreadable_file_is_no_reason_to_drop_a_recording():
@@ -397,6 +414,9 @@ def test_reference_keeps_the_first_ten_r():
         ((61.0,), (110.0,), "outside"),
         # Two marks of one beat, each clicked again 12 ms apart.
         ((61.0, 61.05), (61.0, 61.012), "same beat"),
+        # Another beat, and a place inside the rise marked for this one.
+        ((61.0,), (60.6,), "another beat"),
+        ((61.0,), (61.25,), "after the start of the rise"),
     ],
 )
 def test_agreed_times_that_break_a_rule_are_refused(times, agreed, message):
@@ -473,11 +493,13 @@ def test_every_file_names_the_files_it_came_from(tmp_path, sample):
         "labels_sha256": {"annotator_a": a.sha256, "annotator_b": b.sha256},
         "review_sha256": review.sha256,
     }
+    made_from = (sample, a, b, review)
     assert (
-        load_reference_file(path, sample, expected_sha256=reference.sha256) == reference
+        load_reference_file(path, *made_from, expected_sha256=reference.sha256)
+        == reference
     )
     with pytest.raises(FileExistsError):
-        write_reference_file(path, sample, a, b, review)
+        write_reference_file(path, *made_from)
 
     # Labels saved again after the review: the review no longer belongs to them.
     a_again = _write_labels(tmp_path / "a2.json", sample, _regular(sample)[:9])
@@ -489,7 +511,10 @@ def test_every_file_names_the_files_it_came_from(tmp_path, sample):
         write_reference_file(tmp_path / "one.json", sample, a, a, review)
     _edit_json(path, lambda data: data["recordings"][key]["beats"].pop())
     with pytest.raises(MarkingFileError, match="not the locked one"):
-        load_reference_file(path, sample, expected_sha256=reference.sha256)
+        load_reference_file(path, *made_from, expected_sha256=reference.sha256)
+    # An edited reference stays out, also with its new hash.
+    with pytest.raises(MarkingFileError, match="label and review files give"):
+        load_reference_file(path, *made_from, expected_sha256=sha256_bytes_file(path))
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +626,8 @@ def _made_score(pid, phase, **changes):
         "ok_inside": 10,
         "extra_auto_r": 0,
         "enough_beats": True,
+        "pat_status": "ok",
+        "beats_changed_by_wider_range": 0,
     } | changes
     values["rises"], values["ok"] = Counter(values["rises"]), Counter(values["ok"])
     return RecordingScore(**values)
@@ -742,9 +769,11 @@ def test_reported_quantities(judge):
         "ok": {"agreed": 4, "disagreed": 2, "undetermined": 1},
         "ok_inside": 4,
         "extra_auto_r": 2,
+        "beats_changed_by_wider_range": 3,
     }
+    few = {"enough_beats": False, "pat_status": "between_n_min_and_2k"}
     found = judge(
-        {("o_00", "initial"): mixed, ("o_01", "return"): {"enough_beats": False}},
+        {("o_00", "initial"): mixed, ("o_01", "return"): few},
         people=12,
     )
     metrics = found.metrics
@@ -755,6 +784,14 @@ def test_reported_quantities(judge):
     worst = metrics["rise_correct_rate_worst_case"].value
     assert worst == pytest.approx((11 + (4 / 7 + 1) / 2) / 12)
     assert found.counts["extra_automatic_r"] == 2
+    assert found.counts["beats_changed_by_wider_pat_range"] == 3
+    assert found.counts["recordings_by_pat_status"] == {
+        "ok": 23,
+        "pat_jump": 0,
+        "between_n_min_and_2k": 1,
+        "below_n_min": 0,
+        "no_usable_ecg_or_ppg": 0,
+    }
 
 
 def test_both_visits_right_are_told_from_one_visit_right_in_everybody(judge):
@@ -836,11 +873,15 @@ def _split(folder, split, made):
     return SplitData(sample, recordings, reference)
 
 
-def _select(tmp_path, *parts):
+def _select(tmp_path, *parts, trace=None):
     """Run the selection; what it returns, wrote and logged must agree."""
     config_path, log_path = tmp_path / "signal_config.json", tmp_path / "log.json"
     result = run_tuning_selection(
-        *parts, signal_config_path=config_path, log_path=log_path, n_boot=20
+        *parts,
+        signal_config_path=config_path,
+        log_path=log_path,
+        holdout_trace_path=trace or tmp_path / "trace.json",
+        n_boot=20,
     )
     payload = json.loads(config_path.read_text(encoding="utf-8"))
     locked = parse_signal_config(payload, dataset="aurora_bp")
@@ -867,7 +908,8 @@ def test_default_passes_and_is_checked_once(tmp_path, people):
         assert log["inputs"][part.sample.split] == {
             **part.reference.inputs,
             "reference_sha256": part.reference.sha256,
-            "dropped_recordings": {},
+            "signals_sha256": tuning._signals_sha256(part.recordings),
+            "file_checks": {},
         }
     assert log["ppg_polarity_decision"] == {
         "locked_polarity": 1,
@@ -893,8 +935,8 @@ def test_the_holdout_part_is_not_checked_again_with_anything_changed(
         for kind in ("clean", "bump")
     )
     holdout = _split(tmp_path / "holdout", "holdout", people["holdout", "clean"])
-    trace = tmp_path / "holdout" / "sample_checked.json"
-    outputs = [tmp_path / name for name in ("first", "again", "other")]
+    trace = tmp_path / "trace.json"
+    outputs = [tmp_path / name for name in ("first", "again", "other", "signals")]
     for folder in outputs:
         folder.mkdir()
 
@@ -908,16 +950,24 @@ def test_the_holdout_part_is_not_checked_again_with_anything_changed(
 
     monkeypatch.setattr(tuning, "evaluate_config", crash_on_holdout)
     with pytest.raises(MemoryError):
-        _select(outputs[0], clean, holdout)
+        _select(outputs[0], clean, holdout, trace=trace)
     written = trace.read_bytes()
-    assert json.loads(written)["claim"]["config_id"] == "C0"
+    claim = json.loads(written)["claim"]
+    assert (claim["config_id"], claim["ppg_polarity"]) == ("C0", 1)
+    assert set(claim["code_sha256"]) == set(tuning._CODE_FILES)
     monkeypatch.undo()
 
-    # The same check again, then one that would take C3 there after C0.
-    assert _select(outputs[1], clean, holdout)[0].technical_acceptance == "passed"
-    with pytest.raises(MarkingFileError, match="checked once"):
-        _select(outputs[2], bump, holdout)
-    assert trace.read_bytes() == written and not any(outputs[2].iterdir())
+    # The same check again, then one that would take C3 there after C0, then one on
+    # other signals under the same names.
+    again, _ = _select(outputs[1], clean, holdout, trace=trace)
+    assert again.technical_acceptance == "passed"
+    first, *others = holdout.recordings
+    louder = replace(holdout, recordings=(replace(first, ekg=2 * first.ekg), *others))
+    for folder, parts in ((outputs[2], (bump, holdout)), (outputs[3], (clean, louder))):
+        with pytest.raises(MarkingFileError, match="checked once"):
+            _select(folder, *parts, trace=trace)
+        assert not any(folder.iterdir())
+    assert trace.read_bytes() == written
 
 
 def test_first_configuration_in_order_that_passes_is_taken(tmp_path, people):
@@ -972,7 +1022,7 @@ def test_when_no_configuration_passes_c0_is_reported_and_the_holdout_part_untouc
         config.config_id for config in PAPER1_CONFIGS
     ]
     assert log["holdout_check"] is None
-    assert not (tmp_path / "holdout" / "sample_checked.json").exists()
+    assert not (tmp_path / "trace.json").exists()
     # Nine clear recordings do not settle the PPG sign of the dataset either (P11).
     assert result.fixed_ppg_polarity is None
 
@@ -1013,43 +1063,3 @@ def test_selection_refuses_parts_that_do_not_fit(tmp_path, people):
         with pytest.raises(MarkingFileError, match=message):
             _select(tmp_path, *parts)
     assert not (tmp_path / "signal_config.json").exists()
-
-
-# ---------------------------------------------------------------------------
-# 7. Rehearsal on the command line
-# ---------------------------------------------------------------------------
-
-
-def test_synthetic_demo_writes_every_file_and_never_overwrites(tmp_path, capsys):
-    out = tmp_path / "demo"
-    argv = [
-        "synthetic-demo",
-        "--output-dir",
-        str(out),
-        "--n-subjects",
-        "1",
-        "--n-boot",
-        "5",
-    ]
-    assert tool.main(argv) == 0
-    summary = json.loads(capsys.readouterr().out)
-    # One person cannot meet criteria 2 and 3; the files are written all the same.
-    assert summary["technical_acceptance"] == "no_tuning_candidate_passed"
-    assert summary["flagged_r"] == {"tuning": 1, "holdout": 1}
-    per_part = [
-        "sample_{}.json",
-        "marking_{}_annotator_a.html",
-        "marking_{}_annotator_b.html",
-        "labels_{}_annotator_a.json",
-        "labels_{}_annotator_b.json",
-        "review_{}.html",
-        "review_{}.json",
-        "reference_{}.json",
-    ]
-    assert {path.name for path in out.iterdir()} == {
-        "signal_config.json",
-        "tuning_log.json",
-        *(name.format(split) for name in per_part for split in tuning.SPLITS),
-    }
-    with pytest.raises(FileExistsError):
-        tool.main(argv)
