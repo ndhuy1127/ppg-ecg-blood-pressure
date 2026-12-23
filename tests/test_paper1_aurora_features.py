@@ -1,12 +1,14 @@
 """Known-answer SYNTHETIC tests for software/feature_extraction/paper1_aurora.py
-(SAP paper 1 sections 4.3 and 5, parameters P1-P13, candidate configs C0-C5,
-updated 2026-12-20).
+(SAP paper 1 sections 4.3 and 5, parameters P1-P13, candidate configs C0-C5, the
+signal configuration file, updated 2026-12-23).
 
 Uses only synthetic waveforms; no real data or BP labels are read.
 """
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import math
 
 import numpy as np
@@ -14,21 +16,30 @@ import pytest
 
 from software.feature_extraction.paper1_aurora import (
     PAPER1_CONFIGS,
+    TECHNICAL_ACCEPTANCE,
     Paper1SignalConfig,
     PpgPolarityResult,
+    SignalConfigError,
     _beat_width_at_level,
     analyze_pat_diagnostics_p6_p8,
     check_accel_posture_p10,
+    check_recording,
     check_timebase_p12,
     compute_delta_features,
     decide_dataset_ppg_polarity_p11,
     detect_ecg_polarity_and_r_peaks,
     detect_ppg_polarity_ppg_only_p11,
+    detect_window_beats,
     extract_aurora_window_features,
     extract_ppg_only_features,
+    filter_window_zero_phase,
     match_r_peaks_one_to_one,
+    match_times_one_to_one,
+    parse_signal_config,
     resolve_dataset_ppg_polarity,
     sample_annotation_start_s,
+    signal_config_parameters,
+    signal_config_payload,
 )
 
 
@@ -145,6 +156,28 @@ def test_timebase_p12_accepts_float64_limits_and_rejects_bad_steps():
     assert not check_timebase_p12(t_nonmono, cfg).ok
 
 
+@pytest.mark.parametrize("offset", [0.0, 18.2, 1234.567])
+def test_rate_and_window_do_not_depend_on_float_rounding(offset):
+    t = offset + np.arange(57_500) / 500.0
+    fs_hz = check_timebase_p12(t, PAPER1_CONFIGS[0]).fs_hz
+    assert fs_hz == 500.0
+    # The sample at 110 s is outside, so a missing value there changes nothing.
+    values = np.sin(2 * np.pi * 1.2 * np.arange(t.size) / 500.0)
+    values[55_000:] = np.nan
+    times, filtered = filter_window_zero_phase(
+        t,
+        values,
+        band_hz=(0.5, 8.0),
+        order=2,
+        fs_hz=fs_hz,
+        window_start_s=50.0,
+        window_end_s=110.0,
+        prepad_s=5.0,
+    )
+    assert filtered.size == 30_000
+    assert (times[0], times[-1]) == (50.0, 109.998)
+
+
 def test_accel_posture_p10_detects_tilt_and_keeps_missing_accel():
     rec_still = _make_synthetic_recording(posture_tilt_deg=5.0)
     r_still = check_accel_posture_p10(
@@ -188,6 +221,43 @@ def test_ecg_r_peaks_enforces_post_refinement_refractory_and_edge_trim():
     assert np.all(res.r_times <= t[-1] - 0.1)
     # Post-refinement refractory: every consecutive RR >= 0.4 s!
     assert np.all(np.diff(res.r_times) >= 0.4 - 1e-6)
+
+
+def _qrs(t, centre, rise_s, fall_s):
+    """A half cosine up to 1 at ``centre`` and down again, each side with its length."""
+    u = t - centre
+    up = (u >= -rise_s) & (u <= 0)
+    down = (u > 0) & (u <= fall_s)
+    out = np.zeros_like(t)
+    out[up] = 0.5 * (1 + np.cos(np.pi * u[up] / rise_s))
+    out[down] = 0.5 * (1 + np.cos(np.pi * u[down] / fall_s))
+    return out
+
+
+def test_beats_exactly_the_refractory_time_apart_are_all_kept():
+    t = np.arange(57_500) / 500.0  # its median step is a float below 0.002
+    centres = np.arange(1.0, 114.0, 0.4)  # 150 beats a minute, 200 samples apart
+    # Wider than the energy window, whose envelope then has one highest sample.
+    ecg = sum(_qrs(t, centre, 0.06, 0.06) for centre in centres)
+    fs_hz = check_timebase_p12(t, PAPER1_CONFIGS[0]).fs_hz
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, fs_hz, PAPER1_CONFIGS[0])
+    assert found.r_times == pytest.approx(centres)
+
+
+def test_the_refractory_time_holds_again_after_the_r_are_refined():
+    t = np.arange(30_000) / 500.0
+    ecg = sum(_qrs(t, centre, 0.02, 0.02) for centre in np.arange(10.0, 59.0, 1.0))
+    # Slow up and steep down, then steep up and slow down: the energy windows that
+    # hold these beats lie more than 0.4 s apart, their R only 0.38 s.
+    first, second = 5.0, 5.38
+    ecg += _qrs(t, first, 0.09, 0.006) + 1.2 * _qrs(t, second, 0.006, 0.09)
+    config = PAPER1_CONFIGS[0]
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, config)
+    early = found.r_times[found.r_times < 9.0]
+    assert early == pytest.approx([second])  # the larger one stays
+    shorter = dataclasses.replace(config, r_refractory_s=0.35)
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, shorter)
+    assert found.r_times[found.r_times < 9.0] == pytest.approx([first, second])
 
 
 def test_p11_dataset_decision_with_c0_min_10_and_ppg_only_fallback():
@@ -378,3 +448,201 @@ def test_ecg_polarity_mismatch_blocks_delta_pat_but_keeps_ppg_deltas():
     assert delta.delta_pat_ms is None
     assert delta.delta_rise_time_ms is not None
     assert delta.delta_ppg_hr_bpm is not None
+
+
+# ---------------------------------------------------------------------------
+# Signal configuration file
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [f.name for f in dataclasses.fields(Paper1SignalConfig) if f.name != "config_id"],
+)
+def test_no_parameter_can_change_without_changing_the_file(name):
+    base = PAPER1_CONFIGS[0]
+    value = getattr(base, name)
+    if isinstance(value, tuple):
+        other = tuple(1.01 * v for v in value)
+    else:
+        other = value + 1 if isinstance(value, int) else 1.01 * value
+    changed = dataclasses.replace(base, **{name: other})
+    assert signal_config_parameters(changed) != signal_config_parameters(base)
+
+
+def _payload(index=0, *, polarity=1, acceptance="passed") -> dict:
+    return signal_config_payload(
+        PAPER1_CONFIGS[index],
+        dataset="aurora_bp",
+        fixed_ppg_polarity=polarity,
+        technical_acceptance=acceptance,
+    )
+
+
+@pytest.mark.parametrize("polarity", [1, -1, None])
+@pytest.mark.parametrize("index", range(6))
+def test_signal_config_file_gives_back_what_was_locked(index, polarity):
+    for acceptance in TECHNICAL_ACCEPTANCE:
+        if acceptance == "no_tuning_candidate_passed" and index:
+            continue  # only C0 is reported when no candidate passes
+        locked = parse_signal_config(
+            _payload(index, polarity=polarity, acceptance=acceptance),
+            dataset="aurora_bp",
+        )
+        assert locked.config is PAPER1_CONFIGS[index]
+        assert locked.fixed_ppg_polarity == polarity
+        assert locked.technical_acceptance == acceptance
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda p: p.pop("seed_tune"), "exactly the keys"),
+        (lambda p: p.update(comment="x"), "exactly the keys"),
+        (lambda p: p.update(schema_version="v0"), "schema_version"),
+        (lambda p: p.update(dataset="cas_bp"), "belongs to dataset"),
+        (lambda p: p.update(config_id="C6"), "is not one of"),
+        (lambda p: p.update(config_id="C1"), "differ from the locked values of C1"),
+        (lambda p: p["parameters"]["P7"].update(mad_k=3.5), "differ from the locked"),
+        (lambda p: p["parameters"].pop("P13"), "differ from the locked"),
+        (lambda p: p.update(technical_acceptance="yes"), "technical_acceptance"),
+        (lambda p: p.update(ppg_polarity={"mode": "dataset", "value": 0}), "sign"),
+        (lambda p: p.update(ppg_polarity={"mode": "dataset", "value": True}), "sign"),
+        (lambda p: p.update(ppg_polarity=1), "sign"),
+        (lambda p: p.update(seed_tune=1), "seed_tune"),
+    ],
+)
+def test_an_edited_signal_config_file_is_refused(change, message):
+    payload = copy.deepcopy(_payload())
+    change(payload)
+    with pytest.raises(SignalConfigError, match=message):
+        parse_signal_config(payload, dataset="aurora_bp")
+
+
+def test_signal_config_rules_between_fields():
+    with pytest.raises(SignalConfigError, match="C0 is the reported"):
+        _payload(1, acceptance="no_tuning_candidate_passed")
+    # The window of CAS-BP is not registered yet, so nothing can run on it.
+    with pytest.raises(SignalConfigError, match="No signal parameters"):
+        parse_signal_config({**_payload(), "dataset": "cas_bp"}, dataset="cas_bp")
+
+
+# ---------------------------------------------------------------------------
+# One-to-one matching
+# ---------------------------------------------------------------------------
+
+
+def _every_matching(a, b, limit):
+    """All one-to-one pairings of ``a`` with ``b``, crossing ones included."""
+    if not a:
+        yield ()
+        return
+    yield from _every_matching(a[1:], b, limit)
+    for k, other in enumerate(b):
+        if abs(a[0] - other) <= limit:
+            for rest in _every_matching(a[1:], b[:k] + b[k + 1 :], limit):
+                yield ((a[0], other), *rest)
+
+
+def test_matching_is_the_best_of_every_possible_pairing():
+    """Most pairs, then the smallest total deviation, then the earliest pairs (SAP
+    section 5), against an exhaustive search on a grid that makes many ties."""
+    rng = np.random.default_rng(20261223)
+    n_ties = 0
+    for _ in range(400):
+        a, b = (
+            tuple(sorted(rng.choice(12, size=rng.integers(1, 6), replace=False) * 5))
+            for _ in range(2)
+        )
+        found = {}
+        for pairs in _every_matching(a, b, 15):
+            total = sum(abs(x - y) for x, y in pairs)
+            found.setdefault((-len(pairs), total), []).append(pairs)
+        best = found[min(found)]
+        n_ties += len(best) > 1
+        matched = match_times_one_to_one(
+            [1.0 + x / 1000 for x in a], [1.0 + y / 1000 for y in b]
+        )
+        assert tuple((a[i], b[j]) for i, j in matched) == min(best)
+    assert n_ties > 50
+
+
+# ---------------------------------------------------------------------------
+# What drops a recording, and what does not
+# ---------------------------------------------------------------------------
+
+
+def _first(recording, n_samples):
+    return {name: values[:n_samples] for name, values in recording.items()}
+
+
+def test_a_recording_is_dropped_for_the_first_reason_only():
+    tilted = _make_synthetic_recording(duration_s=112.0, posture_tilt_deg=45.0)
+    broken = {**tilted, "t": tilted["t"].copy()}
+    broken["t"][100:] += 0.001
+    cases = (
+        (_first(broken, 30_000), "bad_timebase"),
+        (_first(tilted, 54_999), "short_file"),
+        (tilted, "posture_changed"),
+        (_make_synthetic_recording(duration_s=112.0), None),
+    )
+    for recording, reason in cases:
+        check = check_recording(
+            recording["t"],
+            recording["accel_x"],
+            recording["accel_y"],
+            recording["accel_z"],
+            PAPER1_CONFIGS[0],
+        )
+        assert check.exclusion == reason
+        result = extract_aurora_window_features(**recording, fixed_ppg_polarity=1)
+        assert result.window_status == (reason or "ok")
+        assert result.has_absolute_features == (reason is None)
+
+
+@pytest.mark.parametrize("t0", [0.0, 0.1, 1234.5678])
+def test_a_file_of_exactly_110_seconds_is_long_enough(t0):
+    recording = _first(_make_synthetic_recording(), 55_000)
+    recording["t"] = np.round(recording["t"] + t0, 6)
+    result = extract_aurora_window_features(**recording, fixed_ppg_polarity=1)
+    assert result.window_status == "ok"
+
+
+def test_a_gap_in_one_signal_leaves_the_other():
+    clean = _make_synthetic_recording(duration_s=112.0)
+
+    def with_gap(name, at_s):
+        values = clean[name].copy()
+        values[int(at_s * 500)] = np.nan
+        return extract_aurora_window_features(
+            **{**clean, name: values}, fixed_ppg_polarity=1
+        )
+
+    no_ppg = with_gap("optical", 60.0)
+    assert no_ppg.window_status == "bad_ppg_signal"
+    assert no_ppg.ecg_polarity.status == "ok" and no_ppg.ppg is None
+    no_ecg = with_gap("ekg", 60.0)
+    assert no_ecg.window_status == "ok" and no_ecg.ecg_polarity is None
+    assert no_ecg.ppg.has_core_four and no_ecg.pat is None
+    # The filter reads from 45 s on and nothing from 110 s on.
+    assert with_gap("optical", 45.0).window_status == "bad_ppg_signal"
+    for at_s in (44.9, 110.0):
+        assert with_gap("optical", at_s).window_status == "ok"
+
+
+def test_steepest_point_lies_on_the_rise_of_its_own_beat():
+    recording = _make_synthetic_recording(duration_s=112.0, pat_ms=200.0)
+    beats = detect_window_beats(**recording, fixed_ppg_polarity=1)
+    r_times = beats.ecg_polarity.r_times
+    assert len(beats.steepest_per_r) == len(beats.foot_per_r) == len(r_times) > 60
+    n_ok = 0
+    for r, status, foot, steepest in zip(
+        r_times, beats.foot_status, beats.foot_per_r, beats.steepest_per_r
+    ):
+        assert (foot is None) == (steepest is None)
+        if status == "ok":
+            n_ok += 1
+            # The rise is half a cosine of 120 ms that starts 200 ms after R.
+            assert foot < steepest
+            assert steepest - r == pytest.approx(0.260, abs=0.004)
+    assert n_ok > 60

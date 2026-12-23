@@ -452,6 +452,17 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
     Returns (feet of "ok" beats, strictly increasing; status per R; foot per R or
     None when no foot was extrapolated).
     """
+    return feet_and_steepest_after_r(
+        values, times, r_times, config, rise_min_fraction=rise_min_fraction,
+        ambiguous_fraction=ambiguous_fraction, search_s=search_s)[:3]
+
+
+def feet_and_steepest_after_r(values, times, r_times, config, *, rise_min_fraction,
+                              ambiguous_fraction, search_s):
+    """``feet_after_r`` plus the time of point A of each R: (feet, status, foot per R,
+    A per R or None when no run was chosen). A is the very step the foot was drawn
+    from, so a check of the chosen rise never has to search for it again (SAP paper 1
+    section 5, acceptance criterion 2; added 2026-12-23)."""
     values = np.asarray(values, dtype=float)
     times = np.asarray(times, dtype=float)
     r_times = np.asarray(r_times, dtype=float)
@@ -459,7 +470,7 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
         raise ValueError("Need 0 < ambiguous_fraction < rise_min_fraction < 1, search_s > 0")
     n = len(r_times)
     if len(values) < 3 or not n:
-        return np.array([], dtype=float), ["no_rise"] * n, [None] * n
+        return np.array([], dtype=float), ["no_rise"] * n, [None] * n, [None] * n
     ends = [min(r + search_s, r_times[i + 1] if i + 1 < n else np.inf)
             for i, r in enumerate(r_times)]
     local = []
@@ -480,7 +491,7 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
         # rounding never drops a PAT that sits on a limit.
         return r + config.pat_min_s - 1e-9 <= foot <= r + config.pat_max_s + 1e-9
 
-    feet, status, per_r = [], [], []
+    feet, status, per_r, steepest = [], [], [], []
     for i, (r, end) in enumerate(zip(r_times, ends)):
         next_r = r_times[i + 1] if i + 1 < n else np.inf
         chosen, earlier = None, []
@@ -498,10 +509,12 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
             # past its end) is an edge, not a missed beat.
             status.append("edge" if end > times[-1] or r < times[0] else "no_rise")
             per_r.append(None)
+            steepest.append(None)
             continue
         start, stop, steep = chosen
         foot = foot_of(start, steep)
         per_r.append(foot)
+        steepest.append(float(times[steep]))
         # First sample where the run has climbed the qualifying size.
         climbed = values[start:stop + 1] - values[start] >= rise_min_fraction * scale
         reached = times[start + int(np.argmax(climbed))]
@@ -518,7 +531,7 @@ def feet_after_r(values, times, r_times, config, *, rise_min_fraction, ambiguous
         else:
             feet.append(foot)
             status.append("ok")
-    return np.array(feet, dtype=float), status, per_r
+    return np.array(feet, dtype=float), status, per_r, steepest
 
 
 def pair_pat(r_times, foot_times, config):

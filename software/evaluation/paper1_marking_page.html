@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Đánh dấu R và sườn tâm thu</title>
+<!--
+  Template of software/evaluation/paper1_marking_page.py (SAP paper 1 section 5).
+  Shows filtered signals only; no detector output, PAT or blood pressure. The policy
+  above blocks every network request.
+-->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 10px 16px 40px; background: #f6f7f9; color: #1d2430;
+         font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p { margin: 4px 0; }
+  .muted { color: #5f6b7a; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  button, select { font: inherit; padding: 4px 10px; border: 1px solid #c5ccd6;
+                   border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
+  button.main { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+  canvas { display: block; width: 100%; background: #fff; border: 1px solid #d9dee5;
+           margin-bottom: 6px; cursor: crosshair; }
+  #overview { height: 56px; cursor: pointer; }
+  #ecg, #ppg { height: 230px; }
+  #message { min-height: 22px; font-weight: 600; }
+  #message.bad { color: #b42318; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  th, td { border: 1px solid #d9dee5; padding: 3px 10px; text-align: left; background: #fff; }
+  tbody tr { cursor: pointer; }
+  tr.selected td { background: #dbeafe; }
+  td.open { color: #b42318; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<p id="who" class="muted"></p>
+<p id="howto"></p>
+<div class="bar">
+  <button id="previous">‹ Bản ghi trước</button>
+  <select id="pick" aria-label="Bản ghi"></select>
+  <button id="next">Bản ghi sau ›</button>
+  <label>Mỗi điểm ảnh
+    <select id="zoom">
+      <option value="1">1 ms</option>
+      <option value="0.5">0,5 ms</option>
+      <option value="0.25">0,25 ms</option>
+    </select></label>
+  <label>Chiều cao
+    <select id="gain">
+      <option value="1">× 1</option>
+      <option value="2">× 2</option>
+      <option value="5">× 5</option>
+    </select></label>
+  <button id="flip">Lật PPG (chỉ để nhìn)</button>
+  <span id="where" class="muted"></span>
+</div>
+<canvas id="overview"></canvas>
+<canvas id="ecg"></canvas>
+<canvas id="ppg"></canvas>
+<p id="message" role="status"></p>
+<div class="bar" id="markActions">
+  <button id="undetermined">Sườn "không xác định" (U)</button>
+  <button id="remove">Xóa R đang chọn (Delete)</button>
+</div>
+<div class="bar" id="reviewActions">
+  <button id="keep">R thật, ở vị trí đang có (R)</button>
+  <button id="merge">Cùng nhịp với R thật ngay trước (M)</button>
+  <button id="notR">Không phải R (N)</button>
+  <button id="undecidable">Không phân định được (K)</button>
+</div>
+<table>
+  <thead id="head"></thead>
+  <tbody id="list"></tbody>
+</table>
+<div class="bar">
+  <label id="doneLabel"><input type="checkbox" id="done"> <span id="doneText"></span></label>
+</div>
+<div class="bar">
+  <button id="saveDraft">Lưu bản nháp</button>
+  <button id="openDraft">Mở bản nháp</button>
+  <input type="file" id="draftFile" accept=".json" hidden>
+  <button id="export" class="main">Lưu file kết quả</button>
+  <span id="progress" class="muted"></span>
+</div>
+
+<script type="application/json" id="payload">/*PAYLOAD*/</script>
+
+<script id="rules">
+"use strict";
+// What may be marked, decided and saved. Nothing here touches the page, so the tests
+// run this block alone (tests/test_paper1_marking_page.py). A refusal is {error: text}.
+
+const DRAFT_SCHEMA = "paper1-marking-draft-v1";
+const toTenthMs = t => Math.round(t * 1e4) / 1e4;
+
+function newWork(payload) {
+  if (payload.mode === "mark") {
+    return payload.recordings.map(() => ({ beats: [], ppg_flipped: false, done: false }));
+  }
+  return payload.recordings.map(rec => ({
+    items: rec.flagged.map(f => ({ r_time_s: f.r_time_s, decision: null,
+                                   agreed_time_s: null, same_beat_as: null })),
+  }));
+}
+
+function inSegment(rec, rules, t) {
+  return t >= rec.t_start_s && t < rules.window_end_s;
+}
+
+// Distances in whole ns, free of float rounding at a threshold, as in Python.
+const ns = seconds => Math.round(Math.abs(seconds) * 1e9);
+
+// --- marking, one person ---
+
+function addR(work, rec, rules, time) {
+  const t = toTenthMs(time);
+  if (!inSegment(rec, rules, t)) return { error: "R phải nằm từ vạch t₀ tới trước 110 s." };
+  if (work.beats.length >= rules.beats)
+    return { error: `Đã đủ ${rules.beats} R. Sót một R thì xóa R cuối rồi thêm.` };
+  if (work.beats.some(b => b.r_time_s === t)) return { error: "Đã có R ở đúng vị trí này." };
+  const beat = { r_time_s: t, rise: "unmarked", rise_start_s: null, rise_end_s: null };
+  work.beats.push(beat);
+  work.beats.sort((a, b) => a.r_time_s - b.r_time_s);
+  work.done = false;
+  return { index: work.beats.indexOf(beat) };
+}
+
+function setRise(work, index, rules, one, other) {
+  const beat = work.beats[index];
+  if (!beat) return { error: "Chọn một R trước khi đánh sườn." };
+  const start = toTenthMs(Math.min(one, other)), end = toTenthMs(Math.max(one, other));
+  if (start < beat.r_time_s) return { error: "Sườn phải bắt đầu sau R đang chọn." };
+  if (end > rules.window_end_s || end <= start)
+    return { error: "Sườn phải kết thúc sau điểm đầu và trước 110 s." };
+  Object.assign(beat, { rise: "marked", rise_start_s: start, rise_end_s: end });
+  work.done = false;
+  return {};
+}
+
+function setUndetermined(work, index) {
+  const beat = work.beats[index];
+  if (!beat) return { error: "Chọn một R trước." };
+  Object.assign(beat, { rise: "undetermined", rise_start_s: null, rise_end_s: null });
+  work.done = false;
+  return {};
+}
+
+function removeR(work, index) {
+  if (!work.beats[index]) return { error: "Chọn R cần xóa." };
+  work.beats.splice(index, 1);
+  work.done = false;
+  return {};
+}
+
+function setDone(work, done) {
+  const open = work.beats.findIndex(b => b.rise === "unmarked");
+  if (done && open >= 0) return { error: `R số ${open + 1} chưa có sườn hay "không xác định".` };
+  work.done = done;
+  return {};
+}
+
+// --- joint review ---
+
+function decide(items, index, rec, rules, decision, time) {
+  const item = items[index];
+  if (!item) return { error: "Chọn một R cần xem lại." };
+  let agreed = null;
+  if (decision === "r") {
+    agreed = time === undefined ? item.r_time_s : toTenthMs(time);
+    if (!inSegment(rec, rules, agreed))
+      return { error: "R phải nằm từ vạch t₀ tới trước 110 s." };
+    if (rec.settled.some(t => ns(t - agreed) < ns(rules.review_gap_s)))
+      return { error: "Vị trí này cách dưới 0,4 s một R hai người đã đánh giống nhau." };
+  }
+  Object.assign(item, { decision, agreed_time_s: agreed, same_beat_as: null });
+  return {};
+}
+
+function mergeWithPrevious(items, index) {
+  for (let k = index - 1; k >= 0; k--) {
+    if (items[k].decision === "r" && items[k].same_beat_as === null) {
+      Object.assign(items[index], { decision: "r", agreed_time_s: null, same_beat_as: k });
+      return {};
+    }
+  }
+  return { error: "Chưa có R thật nào đứng trước trong bảng của bản ghi này." };
+}
+
+// The time both people agreed on; null while undecided, or when the R it was merged
+// into is no longer an R.
+function agreedTime(items, index) {
+  const item = items[index];
+  if (item.same_beat_as === null) return item.agreed_time_s;
+  const root = items[item.same_beat_as];
+  return root.decision === "r" && root.same_beat_as === null ? root.agreed_time_s : null;
+}
+
+function isDecided(items, index) {
+  const { decision } = items[index];
+  return decision !== null && (decision !== "r" || agreedTime(items, index) !== null);
+}
+
+// Indices of two agreed R at most `limit` seconds apart that were not merged, or null.
+function closeTogether(items, limit) {
+  const agreed = items.map((_, k) => [agreedTime(items, k), k])
+    .filter(([time]) => time !== null).sort((a, b) => a[0] - b[0]);
+  for (let k = 1; k < agreed.length; k++) {
+    const gap = ns(agreed[k][0] - agreed[k - 1][0]);
+    if (gap > 0 && gap <= ns(limit)) return [agreed[k - 1][1], agreed[k][1]];
+  }
+  return null;
+}
+
+// --- files ---
+
+function isFinished(payload, work) {
+  if (payload.mode === "mark") return work.done;
+  return work.items.every((_, k) => isDecided(work.items, k))
+    && closeTogether(work.items, payload.rules.same_beat_s) === null;
+}
+
+function unfinished(payload, works) {
+  return payload.recordings.filter((_, k) => !isFinished(payload, works[k]))
+    .map(rec => rec.number);
+}
+
+function resultFile(payload, works, now) {
+  const left = unfinished(payload, works);
+  if (left.length) return { error: `Chưa xong ${left.length} bản ghi, đầu tiên là bản ghi ${left[0]}.` };
+  const file = { schema_version: payload.output_schema, split: payload.split,
+                 sample_sha256: payload.sample_sha256, created_utc: now };
+  if (payload.mode === "mark") {
+    file.annotator_id = payload.annotator_id;
+    file.recordings = payload.recordings.map((rec, k) => ({
+      recording_key: rec.recording_key,
+      ppg_flipped: works[k].ppg_flipped,
+      beats: works[k].beats,
+    }));
+  } else {
+    file.labels_sha256 = payload.labels_sha256;
+    file.recordings = payload.recordings.map((rec, k) => ({
+      recording_key: rec.recording_key,
+      decisions: works[k].items.map((item, i) => ({
+        r_time_s: item.r_time_s,
+        decision: item.decision,
+        agreed_time_s: item.decision === "r" ? agreedTime(works[k].items, i) : null,
+      })),
+    }));
+  }
+  return { file };
+}
+
+const draftOwner = payload => JSON.stringify(
+  [payload.mode, payload.sample_sha256, payload.annotator_id ?? payload.labels_sha256]);
+
+function draftFile(payload, works) {
+  return { schema_version: DRAFT_SCHEMA, owner: draftOwner(payload), works };
+}
+
+function readDraft(payload, draft) {
+  if (!draft || draft.schema_version !== DRAFT_SCHEMA || draft.owner !== draftOwner(payload)
+      || !Array.isArray(draft.works) || draft.works.length !== payload.recordings.length)
+    return { error: "File này không phải bản nháp của đúng trang và đúng người." };
+  return { works: draft.works };
+}
+</script>
+
+<script id="view">
+"use strict";
+const $ = id => document.getElementById(id);
+const payload = JSON.parse($("payload").textContent);
+const rules = payload.rules;
+const marking = payload.mode === "mark";
+const COLORS = { ecg: "#2b6cb0", ppg: "#1f8a4c", r: "#b42318", people: ["#7048e8", "#e8590c"] };
+const vn = (value, digits) => value.toFixed(digits).replace(".", ",");
+
+let works = newWork(payload);
+let current = 0;        // recording shown
+let selected = -1;      // R selected in it
+let riseStart = null;   // first click on the PPG, waiting for the second
+let viewStart = 0;      // time at the left edge, s
+let hover = null;       // time under the mouse
+let unsaved = false;
+const decoded = new Map();
+
+function bytes(text) {
+  return Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer;
+}
+
+function signal(encoded) {
+  if (!encoded) return null;
+  const steps = new Int16Array(bytes(encoded.data));
+  return Float32Array.from(steps, s => encoded.low + (s + 32768) / 65535 * encoded.span);
+}
+
+function data(k) {
+  if (!decoded.has(k)) {
+    const rec = payload.recordings[k];
+    decoded.set(k, {
+      t: Float64Array.from(new Int32Array(bytes(rec.t_us)), us => rec.t_first_s + us / 1e6),
+      ecg: signal(rec.ecg), ppg: signal(rec.ppg),
+    });
+  }
+  return decoded.get(k);
+}
+
+// Never coarser than the rule, also when the browser is zoomed out.
+function msPerPixel() {
+  return Math.min(Number($("zoom").value), rules.max_ms_per_pixel)
+    * Math.min(1, window.devicePixelRatio || 1);
+}
+const viewSpan = () => $("ecg").clientWidth * msPerPixel() / 1000;
+
+function moveTo(start) {
+  const { t } = data(current);
+  viewStart = Math.max(t[0] - 0.05, Math.min(start, rules.window_end_s + 0.05 - viewSpan()));
+}
+const centre = time => moveTo(time - viewSpan() / 2);
+
+function firstIndex(t, value) {
+  let low = 0, high = t.length;
+  while (low < high) { const mid = (low + high) >> 1; if (t[mid] < value) low = mid + 1; else high = mid; }
+  return low;
+}
+
+function prepare(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  ctx.font = "11px system-ui, sans-serif";
+  return { ctx, width, height };
+}
+
+function yScale(range, height, gain, flip) {
+  const middle = (range[0] + range[1]) / 2, half = Math.max((range[1] - range[0]) / 2, 1e-12);
+  return value => height / 2 - (flip ? -1 : 1) * (value - middle) / half * gain * height * 0.42;
+}
+
+function drawLane(name) {
+  const { ctx, width, height } = prepare($(name));
+  const rec = payload.recordings[current], { t } = data(current), y = data(current)[name];
+  const flipped = name === "ppg" && works[current].ppg_flipped;
+  const x = time => (time - viewStart) / viewSpan() * width;
+  const vertical = (time, color, thick, dash) => {
+    ctx.strokeStyle = color; ctx.lineWidth = thick; ctx.setLineDash(dash || []);
+    ctx.beginPath(); ctx.moveTo(x(time), 0); ctx.lineTo(x(time), height); ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  // Grid every 100 ms, label every 200 ms.
+  ctx.fillStyle = "#5f6b7a";
+  for (let k = Math.ceil(viewStart * 10); k / 10 < viewStart + viewSpan(); k++) {
+    vertical(k / 10, "#eceff3", 1);
+    if (k % 2 === 0) ctx.fillText(vn(k / 10, 1), x(k / 10) + 2, height - 4);
+  }
+  // Outside the segment to mark.
+  ctx.fillStyle = "rgba(95, 107, 122, 0.16)";
+  ctx.fillRect(0, 0, Math.max(0, x(rec.t_start_s)), height);
+  ctx.fillRect(x(rules.window_end_s), 0, width, height);
+  vertical(rec.t_start_s, "#5f6b7a", 1.5, [5, 4]);
+  if (!y) {
+    ctx.fillStyle = "#b42318";
+    ctx.fillText("Không vẽ được: có giá trị thiếu trong đoạn cần lọc.", 12, 20);
+  } else {
+    const yOf = yScale(rec[name].view, height, Number($("gain").value), flipped);
+    const from = Math.max(0, firstIndex(t, viewStart) - 1);
+    const to = Math.min(t.length, firstIndex(t, viewStart + viewSpan()) + 1);
+    ctx.strokeStyle = COLORS[name]; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (let k = from; k < to; k++) ctx.lineTo(x(t[k]), yOf(y[k]));
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#1d2430";
+  ctx.fillText(name === "ecg" ? "ECG" : flipped ? "PPG, đang vẽ lật dấu" : "PPG", 6, 13);
+  if (marking) {
+    works[current].beats.forEach((beat, k) => {
+      if (name === "ppg" && beat.rise === "marked") {
+        ctx.fillStyle = k === selected ? "rgba(31, 138, 76, 0.34)" : "rgba(31, 138, 76, 0.16)";
+        ctx.fillRect(x(beat.rise_start_s), 0, x(beat.rise_end_s) - x(beat.rise_start_s), height);
+      }
+      vertical(beat.r_time_s, COLORS.r, k === selected ? 2.5 : 1);
+      ctx.fillStyle = COLORS.r;
+      ctx.fillText(String(k + 1), x(beat.r_time_s) + 3, 26);
+    });
+    if (name === "ppg" && riseStart !== null) vertical(riseStart, COLORS.ppg, 2, [4, 3]);
+  } else {
+    rec.marks.forEach((times, person) => times.forEach(time => {
+      vertical(time, COLORS.people[person], 1, [6, 3]);
+      ctx.fillStyle = COLORS.people[person];
+      ctx.fillText(payload.annotators[person], x(time) + 3, 26 + 13 * person);
+    }));
+    works[current].items.forEach((item, k) => {
+      const time = agreedTime(works[current].items, k);
+      if (time !== null) vertical(time, COLORS.r, k === selected ? 2.5 : 1.5);
+    });
+  }
+  if (hover !== null) vertical(hover, "#98a2b3", 1);
+}
+
+function drawOverview() {
+  const { ctx, width, height } = prepare($("overview"));
+  const rec = payload.recordings[current], { t, ecg } = data(current);
+  const first = t[0], span = rules.window_end_s - first;
+  const x = time => (time - first) / span * width;
+  if (ecg) {
+    const yOf = yScale(rec.ecg.view, height, 1, false);
+    ctx.strokeStyle = COLORS.ecg; ctx.lineWidth = 1; ctx.beginPath();
+    for (let k = 0; k < t.length; k++) ctx.lineTo(x(t[k]), yOf(ecg[k]));
+    ctx.stroke();
+  }
+  const times = marking ? works[current].beats.map(b => b.r_time_s) : rec.flagged.map(f => f.r_time_s);
+  ctx.fillStyle = COLORS.r;
+  for (const time of times) ctx.fillRect(x(time) - 1, 0, 2, 9);
+  ctx.strokeStyle = "#5f6b7a"; ctx.setLineDash([4, 3]);
+  ctx.beginPath(); ctx.moveTo(x(rec.t_start_s), 0); ctx.lineTo(x(rec.t_start_s), height); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "rgba(43, 108, 176, 0.18)";
+  ctx.fillRect(x(viewStart), 0, Math.max(3, x(viewStart + viewSpan()) - x(viewStart)), height);
+}
+
+function cell(row, text, open) {
+  const td = row.insertCell();
+  td.textContent = text;
+  if (open) td.className = "open";
+}
+
+function fillTable() {
+  const list = $("list"), work = works[current];
+  list.replaceChildren();
+  const rows = marking ? work.beats : work.items;
+  rows.forEach((item, k) => {
+    const row = list.insertRow();
+    if (k === selected) row.className = "selected";
+    row.onclick = () => { select(k); refresh(); };
+    cell(row, String(k + 1));
+    cell(row, vn(item.r_time_s, 4));
+    if (marking) {
+      const marked = item.rise === "marked";
+      cell(row, marked ? vn(item.rise_start_s, 4) : "–");
+      cell(row, marked ? vn(item.rise_end_s, 4) : "–");
+      cell(row, { unmarked: "chưa đánh", marked: "đã đánh", undetermined: "không xác định" }[item.rise],
+           item.rise === "unmarked");
+    } else {
+      const flag = payload.recordings[current].flagged[k];
+      cell(row, flag.marked_by[0] && flag.marked_by[1] ? "cả hai"
+        : payload.annotators[flag.marked_by[0] ? 0 : 1]);
+      cell(row, flag.reason === "one_person" ? "chỉ một người đánh" : "cách R bên cạnh dưới 0,4 s");
+      const time = agreedTime(work.items, k);
+      const text = { r: item.same_beat_as === null ? "R thật" : `cùng nhịp với R số ${item.same_beat_as + 1}`,
+                     not_r: "không phải R", undecidable: "không phân định được" }[item.decision];
+      cell(row, isDecided(work.items, k) ? text : "chưa quyết", !isDecided(work.items, k));
+      cell(row, time === null ? "–" : vn(time, 4));
+    }
+  });
+}
+
+// The two signals only: also called at every move of the mouse.
+function drawSignals() {
+  drawLane("ecg");
+  if (marking) drawLane("ppg");
+  const start = payload.recordings[current].t_start_s;
+  $("where").textContent = `t₀ = ${vn(start, 3)} s; ${vn(msPerPixel(), 2)} ms mỗi điểm ảnh`
+    + (hover === null ? "" : `; con trỏ ${vn(hover, 4)} s`);
+}
+
+function refresh() {
+  const none = !payload.recordings.length;
+  if (!none) {
+    drawSignals();
+    drawOverview();
+    fillTable();
+    $("pick").selectedIndex = current;
+    if (marking) $("done").checked = works[current].done;
+  }
+  const left = unfinished(payload, works).length;
+  $("progress").textContent = none ? "Không có R nào phải xem lại."
+    : `${payload.recordings.length - left}/${payload.recordings.length} bản ghi đã xong`;
+  Array.from($("pick").options).forEach((option, k) => {
+    option.textContent = `${isFinished(payload, works[k]) ? "✓ " : ""}Bản ghi ${payload.recordings[k].number}`;
+  });
+}
+
+function say(result, text) {
+  // Two marks of one beat each kept as an R: refused at 15 ms, a reminder up to 0,4 s.
+  const { items } = works[current];
+  const near = marking ? null : closeTogether(items, rules.review_gap_s);
+  const same = marking ? null : closeTogether(items, rules.same_beat_s);
+  if (!result.error && near) {
+    const [a, b] = same || near;
+    text = `R số ${a + 1} và ${b + 1} cách nhau ${same ? "không quá 15 ms" : "dưới 0,4 s"}. `
+      + "Nếu là hai dấu của một nhịp thì chọn dấu sau rồi bấm \"Cùng nhịp\" (M).";
+  }
+  $("message").className = result.error || same ? "bad" : "";
+  $("message").textContent = result.error || text || "";
+  if (!result.error) unsaved = true;
+  refresh();
+  return !result.error;
+}
+
+function select(k) {
+  const rows = marking ? works[current].beats : works[current].items;
+  selected = k; riseStart = null;
+  if (rows[k]) centre(rows[k].r_time_s + (marking ? 0.25 : 0));
+}
+
+function open(k) {
+  if (!payload.recordings[k]) return;
+  current = k; selected = -1; riseStart = null; hover = null;
+  $("message").textContent = "";
+  if (marking) moveTo(payload.recordings[k].t_start_s - 0.1); else select(0);
+  refresh();
+}
+
+const timeAt = event => viewStart + event.offsetX / event.target.clientWidth * viewSpan();
+
+for (const name of ["ecg", "ppg"]) {
+  $(name).addEventListener("mousemove", event => { hover = timeAt(event); drawSignals(); });
+  $(name).addEventListener("mouseleave", () => { hover = null; drawSignals(); });
+  $(name).addEventListener("wheel", event => {
+    event.preventDefault();
+    moveTo(viewStart + Math.sign(event.deltaY || event.deltaX) * viewSpan() / 8);
+    refresh();
+  }, { passive: false });
+}
+$("ecg").addEventListener("click", event => {
+  const time = timeAt(event), rec = payload.recordings[current];
+  if (!marking) {
+    say(decide(works[current].items, selected, rec, rules, "r", time), "R thật ở vị trí vừa nhấp.");
+    return;
+  }
+  const result = addR(works[current], rec, rules, time);
+  if (!result.error) { selected = result.index; riseStart = null; }
+  say(result, "Nhấp đầu rồi cuối sườn tâm thu trên PPG, hay chọn \"không xác định\".");
+});
+$("ppg").addEventListener("click", event => {
+  const time = timeAt(event);
+  if (!works[current].beats[selected]) { say({ error: "Chọn một R trước khi đánh sườn." }); return; }
+  if (riseStart === null) { riseStart = time; say({}, `Đầu sườn của R số ${selected + 1}. Nhấp tiếp cuối sườn.`); return; }
+  const result = setRise(works[current], selected, rules, riseStart, time);
+  riseStart = null;
+  say(result, `Đã đánh sườn của R số ${selected + 1}.`);
+});
+$("overview").addEventListener("click", event => {
+  const { t } = data(current);
+  centre(t[0] + event.offsetX / event.target.clientWidth * (rules.window_end_s - t[0]));
+  refresh();
+});
+
+const actions = {
+  previous: () => open(current - 1),
+  next: () => open(current + 1),
+  flip: () => { works[current].ppg_flipped = !works[current].ppg_flipped;
+                say({}, works[current].ppg_flipped ? "PPG đang vẽ lật dấu." : "PPG vẽ đúng dấu của file."); },
+  undetermined: () => { riseStart = null;
+                        say(setUndetermined(works[current], selected), `R số ${selected + 1}: sườn không xác định.`); },
+  remove: () => { if (say(removeR(works[current], selected), "Đã xóa R.")) { selected = -1; riseStart = null; refresh(); } },
+  keep: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "r"), "R thật."),
+  merge: () => say(mergeWithPrevious(works[current].items, selected), "Gộp vào R thật ngay trước."),
+  notR: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "not_r"), "Không phải R."),
+  undecidable: () => say(decide(works[current].items, selected, payload.recordings[current], rules, "undecidable"),
+                         "Không phân định được."),
+  saveDraft: () => { save("nhap", draftFile(payload, works)); unsaved = false; },
+  openDraft: () => {
+    if (!unsaved || confirm("Bản nháp sẽ thay mọi dấu trên trang, kể cả phần chưa lưu. Vẫn mở?"))
+      $("draftFile").click();
+  },
+  export: () => {
+    const result = resultFile(payload, works, new Date().toISOString());
+    if (say(result, "Đã lưu file kết quả.")) { save(marking ? "nhan" : "xem_lai", result.file); unsaved = false; }
+  },
+};
+for (const [id, action] of Object.entries(actions)) $(id).onclick = action;
+$("pick").onchange = () => open($("pick").selectedIndex);
+$("zoom").onchange = $("gain").onchange = () => { moveTo(viewStart); refresh(); };
+$("done").onchange = () => { say(setDone(works[current], $("done").checked), "Đã ghi nhận."); };
+// The arrow keys move the signals again, not the list just used.
+for (const id of ["pick", "zoom", "gain", "done"])
+  $(id).addEventListener("change", event => event.target.blur());
+
+function save(kind, content) {
+  const owner = marking ? payload.annotator_id : "chung";
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(content, null, 2) + "\n"], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `paper1_${kind}_${payload.split}_${owner}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$("draftFile").onchange = async () => {
+  const file = $("draftFile").files[0];
+  if (!file) return;
+  let draft = null;
+  try { draft = JSON.parse(await file.text()); } catch { /* refused below */ }
+  const result = readDraft(payload, draft);
+  $("draftFile").value = "";
+  if (!result.error) { works = result.works; open(current); }
+  if (say(result, "Đã mở bản nháp.")) unsaved = false;
+};
+
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey || event.metaKey || event.altKey || !payload.recordings.length
+      || ["SELECT", "INPUT"].includes(document.activeElement?.tagName)) return;
+  const rows = marking ? works[current].beats : works[current].items;
+  const keys = {
+    ArrowLeft: () => { moveTo(viewStart - viewSpan() / 8); refresh(); },
+    ArrowRight: () => { moveTo(viewStart + viewSpan() / 8); refresh(); },
+    PageUp: () => { moveTo(viewStart - viewSpan() * 0.8); refresh(); },
+    PageDown: () => { moveTo(viewStart + viewSpan() * 0.8); refresh(); },
+    "[": () => { if (selected > 0) { select(selected - 1); refresh(); } },
+    "]": () => { if (selected + 1 < rows.length) { select(selected + 1); refresh(); } },
+    ...(marking ? { u: actions.undetermined, Delete: actions.remove }
+      : { r: actions.keep, m: actions.merge, n: actions.notR, k: actions.undecidable }),
+  };
+  const action = keys[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+  if (action) { event.preventDefault(); action(); }
+});
+window.addEventListener("resize", () => { if (payload.recordings.length) { moveTo(viewStart); refresh(); } });
+window.addEventListener("beforeunload", event => { if (unsaved) event.preventDefault(); });
+
+$("title").textContent = marking ? "Đánh dấu R và sườn tâm thu" : "Hai người cùng xem lại R";
+$("who").textContent = `Phần: ${payload.split === "tuning" ? "chỉnh" : "giữ lại"}. `
+  + (marking
+    ? `Người đánh dấu: ${payload.annotator_id}. ECG lọc theo P1, PPG lọc theo P2; không có kết quả của bộ tìm, PAT hay huyết áp.`
+    : `Hai bản đánh: ${payload.annotators.join(", ")}. Chỉ có ECG lọc theo P1; không có sườn đã đánh, kết quả của bộ tìm, PAT hay huyết áp.`);
+$("howto").textContent = marking
+  ? "Đánh mọi R từ vạch t₀ tới R thứ 10, hay tới 110 s: nhấp trên ECG để thêm R, rồi nhấp đầu và cuối "
+    + "sườn tâm thu sau R đó trên PPG. Không rõ sườn thì chọn \"không xác định\". Kéo hình bằng ← →, "
+    + "Page Up, Page Down hay con lăn; chọn R bằng [ ] hay bảng. Đóng trang là mất phần chưa lưu."
+  : "Chọn từng R trong bảng, nhấp trên ECG vào vị trí thống nhất của R thật, hay dùng một nút dưới hình. "
+    + "Không bỏ một R chỉ vì một người đánh. Vạch đứt là dấu của từng người, vạch đỏ là R đã thống nhất.";
+$("doneText").textContent = "Đã đánh mọi R từ t₀ tới R thứ 10 (hay tới 110 s) của bản ghi này";
+$("head").innerHTML = marking
+  ? "<tr><th>#</th><th>R (s)</th><th>Đầu sườn (s)</th><th>Cuối sườn (s)</th><th>Sườn</th></tr>"
+  : "<tr><th>#</th><th>R (s)</th><th>Ai đánh</th><th>Vì sao xem lại</th><th>Kết luận</th><th>Vị trí thống nhất (s)</th></tr>";
+for (const id of marking ? ["reviewActions"] : ["markActions", "ppg", "flip", "doneLabel"]) $(id).hidden = true;
+$("pick").append(...payload.recordings.map(() => document.createElement("option")));
+if (payload.recordings.length) open(0); else { for (const id of ["overview", "ecg", "ppg"]) $(id).hidden = true; refresh(); }
+</script>
+</body>
+</html>
