@@ -36,7 +36,7 @@ import sys
 import time
 from array import array
 from bisect import bisect_right
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -290,7 +290,10 @@ class SerialSource:
     is how another program (the session app) ends a recording, since Ctrl+C cannot
     be sent reliably to a child process on Windows; it is checked before every
     read, with or without bytes, and ends the session the same normal way
-    (session app spec section 3.2, L1; added 2026-11-27).
+    (session app spec section 3.2, L1; added 2026-11-27). So does a port that
+    stops answering while it is read, such as a pulled cable (``port_error``; added
+    2026-12-23): the bytes received so far are a recording with its manifest. A port
+    that never opened is still an error.
 
     With ``opener`` instead of ``port`` (``--wait-port-s``, cold boot) the port
     is opened by the first ``read``, after ``record`` has made its files, so
@@ -312,7 +315,7 @@ class SerialSource:
         self.port, self.name, self.clock = port, name, clock
         self.duration_s = duration_s
         self.opener = opener
-        self.stopped_by = None
+        self.stopped_by = self.port_error = None
         self.on_idle = None  # called after each read timeout with no bytes
         # With opener: how the port was waited for and opened (wait_open_serial).
         self.port_wait = None
@@ -340,7 +343,12 @@ class SerialSource:
                     self.stopped_by = "stop_file"
                     return b""
                 first = self.opener is not None and self.first_byte_after_open_s is None
-                chunk = self.port.read(1 if first else n)
+                try:  # only the read: a full disk under on_idle must still stop record
+                    chunk = self.port.read(1 if first else n)
+                except OSError as exc:  # pyserial's SerialException is an OSError
+                    self.stopped_by = "port_error"
+                    self.port_error = f"{type(exc).__name__}: {exc}"
+                    return b""
                 if chunk:
                     if self.first_byte_after_open_s is None:
                         self.first_byte_after_open_s = self.clock() - self.opened_at
@@ -366,6 +374,8 @@ class SerialSource:
                "duration_s": self.duration_s, "stopped_by": self.stopped_by,
                "stop_file": None if self.stop_file is None else str(self.stop_file),
                "pyserial": serial.__version__}
+        if self.port_error is not None:
+            out["port_error"] = self.port_error
         if self.port_wait is not None:
             out["port_wait"] = {**self.port_wait,
                                 "first_byte_after_open_s": self.first_byte_after_open_s}
@@ -574,6 +584,9 @@ def record(source, output, config_path, metadata_path, repo, source_name,
         decoded(decoder.finish())
     rx_sha256, t_rx_sha256 = rx.hexdigest(), t_rx.hexdigest()
     if notify is not None:
+        if getattr(source, "port_error", None) is not None:
+            notify(f"WARNING: the port was lost: {source.port_error}. The bytes received "
+                   "until then are kept")
         notify(f"Capture ended ({raw_size} bytes); decoding raw.bin from disk, keep this "
                "window open until 'Recording complete'")
     live_digest = digest.finish(decoder)
@@ -841,7 +854,8 @@ def main():
                                  **live, **ids)
             finally:
                 if source.port is not None:
-                    source.port.close()
+                    with suppress(OSError):  # a port that is gone may fail to close
+                        source.port.close()
         elif args.command == "record":
             with args.source_file.open("rb") as source:
                 summary = record(source, args.output, args.config, args.metadata,

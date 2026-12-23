@@ -28,7 +28,11 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from software._provenance import strict_json, text_file_sha256  # noqa: E402
-from software.device.session_index import check_session_indexes  # noqa: E402
+from software.device.session_index import (  # noqa: E402
+    check_session_indexes,
+    check_visit_folder,
+    participants,
+)
 from software.device.session_ingest import sha256_file  # noqa: E402
 from software.evaluation.rq1_analysis import (  # noqa: E402
     ADJUDICATION_COLUMNS,
@@ -78,17 +82,27 @@ def read_tables(paths, allow_empty=False):
     return rows
 
 
-def table_runs(tables):
-    """(recording, MCU session index, hash) of each table, from the provenance.json
-    beside it; tables without one (SYNTHETIC) are left out."""
+def table_runs(tables, rows_by_table):
+    """Whose table each one is (subject, session, recording, MCU session index) and
+    its hash, from the provenance.json beside it. The rows must say the same. Tables
+    without a provenance and SYNTHETIC ones are left out."""
     out = []
     for path in tables:
         prov_path = Path(path).with_name("provenance.json")
         if not prov_path.is_file():
             continue
         prov = json.loads(prov_path.read_text(encoding="utf-8"))
+        if prov.get("source_type") == "SYNTHETIC":
+            continue
         name = (prov.get("recording") or "").replace("\\", "/").rstrip("/").split("/")[-1]
-        out.append({"recording": name, "session_index": prov.get("session_index"),
+        run = {"subject_id": prov.get("subject_id"), "session_id": prov.get("session_id"),
+               "recording": name}
+        other = {tuple(r.get(k) for k in run) for r in rows_by_table[str(path)]} - {
+            tuple(run.values())}
+        if other:
+            raise ValueError(f"{path}: rows of {sorted(other, key=str)}, provenance.json "
+                             f"says {tuple(run.values())}")
+        out.append({**run, "session_index": prov.get("session_index"),
                     "table_sha256": sha256_file(path)})
     return out
 
@@ -288,15 +302,17 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
     if real and adjudication is None:
         raise ValueError("Real data need the session adjudication table "
                          "(--adjudication; SAP section 2)")
-    indexed = None
+    indexed = people = None
     if session_indexes:
         # On the raw session_id, before the adjudication: a missing or repeated
-        # table of one session stops the run.
-        indexes = [json.loads(Path(p).read_text(encoding="utf-8")) for p in session_indexes]
+        # table of one session stops the run, and so does an index older than the
+        # last correction of its cuff log.
+        indexes = [check_visit_folder(p) if real else
+                   json.loads(Path(p).read_text(encoding="utf-8")) for p in session_indexes]
         indexed = {"n": check_session_indexes(rows, indexes,
-                                              {sha256_file(p) for p in tables},
-                                              table_runs(tables)),
+                                              table_runs(tables, by_table) if real else None),
                    "sha256": {str(p): sha256_file(p) for p in session_indexes}}
+        people = participants(indexes)
     adjudicated = None
     if adjudication is not None:
         # The table is reviewed and frozen before results are released (SAP section
@@ -311,7 +327,7 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
                                                config["site_utc_offset"])
         adjudicated.update(sha256=digest, lock=str(lock_path),
                            locked_date=lock.get("locked_date"))
-    report = analyze(rows, config)
+    report = analyze(rows, config, people)
     report["session_adjudication"] = adjudicated
     report["session_indexes"] = indexed
     report["source_types"] = sources
@@ -348,7 +364,8 @@ def main():
     parser.add_argument("--adjudication-lock", type=Path, default=ADJUDICATION_LOCK,
                         help="Committed lock file with the SHA-256 of the adjudication CSV")
     parser.add_argument("--session-indexes", nargs="+", type=Path,
-                        help="session_index.json of every session (required for real data)")
+                        help="The newest session_index*.json of every visit folder "
+                             "(required for real data)")
     args = parser.parse_args()
     report = run(args.features, args.config, args.output, args.adjudication,
                  args.adjudication_lock, args.session_indexes)

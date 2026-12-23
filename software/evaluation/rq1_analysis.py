@@ -190,7 +190,9 @@ def _date(text, what):
 def apply_adjudication(rows, table, site_utc_offset):
     """Session identity from the adjudication table (SAP section 2, decided
     2026-11-27), applied before anything else. ``table``: rows of
-    ``ADJUDICATION_COLUMNS``, one per (subject_id, recording), decided by two
+    ``ADJUDICATION_COLUMNS``, one per (subject_id, raw_session_id, recording): the
+    app names the recordings of both sessions ``cal1``, ``meas1``, ... (session added
+    to the key 2026-12-23). Decided by two
     reviewers before any result was seen. ``keep`` leaves the session, ``remap``
     sets it to the other of S001/S002, ``extra_visit`` and ``quarantine`` take the
     recording out of every RQ1 model and endpoint (reported). Every non-SYNTHETIC
@@ -205,8 +207,8 @@ def apply_adjudication(rows, table, site_utc_offset):
         missing = [c for c in ADJUDICATION_COLUMNS if c not in e]
         if missing:
             raise ValueError(f"Adjudication row {n}: missing columns {missing}")
-        key = (e["subject_id"], e["recording"])
-        for column in ("subject_id", "recording", "evidence"):
+        key = (e["subject_id"], e["raw_session_id"], e["recording"])
+        for column in ("subject_id", "raw_session_id", "recording", "evidence"):
             if not str(e[column]).strip():
                 raise ValueError(f"Adjudication row {n}: {column} is empty")
         _date(e["visit_date_local"], f"Adjudication row {n}: visit_date_local")
@@ -233,7 +235,7 @@ def apply_adjudication(rows, table, site_utc_offset):
     pilots = {row.get("subject_id") for row in rows if flag01(row, "pilot")}
     kept, used, dropped = [], set(), {d: 0 for d in DISPOSITIONS}
     for row in rows:
-        key = (row.get("subject_id"), row.get("recording"))
+        key = (row.get("subject_id"), row.get("session_id"), row.get("recording"))
         e = entries.get(key)
         if e is None:
             if row.get("source_type") == "SYNTHETIC":
@@ -242,10 +244,6 @@ def apply_adjudication(rows, table, site_utc_offset):
             raise ValueError(f"Cuff {row.get('subject_id')}/{row.get('session_id')}/"
                              f"{row.get('event_id')}: recording {row.get('recording')!r} "
                              "is not in the session adjudication table")
-        if e["raw_session_id"] != row.get("session_id"):
-            raise ValueError(f"Recording {key}: the adjudication table says raw session "
-                             f"{e['raw_session_id']!r}, the feature table "
-                             f"{row.get('session_id')!r}")
         start = _start_time(row)
         if start is not None and start.astimezone(site).date() != _date(
                 e["visit_date_local"], "visit_date_local"):
@@ -258,12 +256,12 @@ def apply_adjudication(rows, table, site_utc_offset):
             kept.append({**row, "session_id": e["adjudicated_session_id"],
                          "raw_session_id": e["raw_session_id"],
                          **({"pilot": 1} if row.get("subject_id") in pilots else {})})
-    by_disposition = {d: sorted(f"{s}|{r}" for (s, r), e in entries.items()
+    by_disposition = {d: sorted("|".join(key) for key, e in entries.items()
                                 if e["disposition"] == d) for d in DISPOSITIONS}
     return kept, {"version": ADJUDICATION_VERSION, "recordings": by_disposition,
                   "rows_by_disposition": dropped,
-                  "entries_without_rows": sorted(f"{s}|{r}" for s, r in entries
-                                                 if (s, r) not in used)}
+                  "entries_without_rows": sorted("|".join(key) for key in entries
+                                                 if key not in used)}
 
 
 REPEAT_COLUMNS = ("repeat_of_event_id", "repeat_reason")
@@ -708,8 +706,10 @@ def check_delta_settings(config):
                              f"the cap, {cap} mmHg (SAP section 8)")
 
 
-def analyze(rows, config):
-    """Full SAP v1 analysis; returns a JSON-ready report."""
+def analyze(rows, config, people=None):
+    """Full SAP v1 analysis; returns a JSON-ready report. ``people``: what session 1
+    says of each subject (``session_index.participants``), for endpoint 16 and the
+    description of the subjects."""
     check_delta_settings(config)
     prep = prepare(rows, config)
     main = _core(prep, config)
@@ -723,7 +723,10 @@ def analyze(rows, config):
                             "section 9; the CIs do not hold their level"]
                            if n < MIN_ELIGIBLE else []),
               "counts": _counts(prep), "main": main, "secondary": {}}
-    report["secondary"] = _secondary(rows, prep, config, main)
+    report["secondary"] = _secondary(rows, prep, config, main, people)
+    report["participants"] = None if people is None else {
+        "all": _participants(people, prep["subjects"]),
+        "eligible": _participants(people, prep["eligible"])}
     return report
 
 
@@ -1083,7 +1086,25 @@ def _filtered(prep, config, drop, main_cuffs):
     return {**info, "main_cuffs": kept, "main_cuffs_change": kept - main_cuffs, **out}
 
 
-def _secondary(rows, prep, config, main):
+def _participants(people, subjects):
+    """Who the subjects are (SAP section 2, what is reported; decided 2026-12-23):
+    ranges and counts from the session-1 indexes, no value of a single person."""
+    known = {s: people[s] for s in subjects if s in people}
+    out = {"n": len(subjects), "without_record": sorted(set(subjects) - set(known))}
+    for name in ("age_years", "arm_circumference_cm"):
+        values = [float(p[name]) for p in known.values() if _finite(p.get(name))]
+        out[name] = {"n": len(values), "min": min(values), "median": float(np.median(values)),
+                     "max": max(values), "mean": float(np.mean(values)),
+                     "sd": _sd(values)} if values else None
+    for name in ("sex", "handedness", "cuff_size"):
+        values = [str(p.get(name)) for p in known.values()]
+        out[name] = {v: values.count(v) for v in sorted(set(values))}
+    out["interarm_diff"] = sum(p["interarm_diff"] is True for p in known.values())
+    out["interarm_not_known"] = sum(p["interarm_diff"] is None for p in known.values())
+    return out
+
+
+def _secondary(rows, prep, config, main, people=None):
     """Secondary endpoints of SAP section 3 (descriptive, not confirmatory)."""
     full, base = config["comparison"]["full"], config["comparison"]["base"]
     preds, _, failures = _fold_predictions(prep, config)
@@ -1172,6 +1193,19 @@ def _secondary(rows, prep, config, main):
         "readmitted_early": [s for s in back if outside[s]["days"] < low],
         "readmitted_late": [s for s in back if outside[s]["days"] >= low],
         **_rerun(rows, config, lambda r: True, main_cuffs, prep, window_check=False)}
+    # Endpoint 16 (decided 2026-12-23) leaves out the people whose two arms differed at
+    # screening; an unknown difference is no flag, the person stays and is counted.
+    if people is None:
+        out["16_without_interarm_diff"] = {"not_computed": "no session indexes given"}
+    else:
+        flagged = {s for s, p in people.items() if p["interarm_diff"] is True}
+        out["16_without_interarm_diff"] = {
+            "subjects_left_out": len(flagged & set(prep["subjects"])),
+            "eligible_left_out": len(flagged & set(prep["eligible"])),
+            "eligible_not_known": sum(people.get(s, {}).get("interarm_diff") is None
+                                      for s in prep["eligible"]),
+            **_rerun(rows, config, lambda r: r["subject_id"] not in flagged, main_cuffs,
+                     prep)}
     out["8_rq2b"] = {"not_computed": "RQ2b same- vs other-session is not part of v1"}
     return out
 

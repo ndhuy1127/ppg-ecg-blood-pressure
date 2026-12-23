@@ -1,4 +1,4 @@
-"""Session app (docs/protocol/session_app_spec_v0.md; ``session-app-v1``).
+"""Session app (docs/protocol/session_app_spec_v0.md; ``session-app-v2``).
 
 Three modes:
 
@@ -8,8 +8,9 @@ Three modes:
   (``packet_logger.py record --commands --stop-file``) runs as a child process and
   is the only writer of raw.bin; output under runs/session_app/.
 - Participant: opens only when the versioned config holds every participant value
-  (software/session_app/prep.py). Preparation (staff, visit, checklist, device
-  check), LED calibration on a calibration recording in session 1, measurement
+  (software/session_app/prep.py). Preparation (staff, visit, pilot or not, the
+  participant fields of session 1, checklist, device check), LED calibration on a
+  calibration recording in session 1, measurement
   recordings with the locked codes (sent again at every MCU restart and confirmed
   before any cuff), paced breathing sound, then the finalizer
   (software/session_app/after.py). Output under data/raw/SUB###/S00n/.
@@ -24,9 +25,9 @@ happens. Nothing is overwritten.
 """
 
 import argparse
-import csv
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -39,7 +40,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from software.device.session_ingest import CUFF_COLUMNS_V2  # noqa: E402
+from software.device.session_index import RECORDING  # noqa: E402
 from software.session_app import led as ledcal  # noqa: E402
 from software.session_app import prep  # noqa: E402
 from software.session_app.commands import CommandJournal, InboxWriter  # noqa: E402
@@ -53,11 +54,13 @@ from software.session_app.visit import (  # noqa: E402
     VisitError,
 )
 
-CONFIG = REPO / "configs/session_app/session_app_v1.json"
-TEMPLATE = REPO / "configs/session_app/session_metadata_template_v1.json"
+APP_VERSION = "session-app-v2"
+CONFIG = REPO / "configs/session_app/session_app_v2.json"
+TEMPLATE = REPO / prep.TEMPLATE
 RUNS = REPO / "runs/session_app"
 MAX_READ = 1 << 20          # bytes of raw.bin read per tick, so a backlog never blocks Tk
 CONSOLE_KEEP = 200          # logger console lines kept for the screen
+SILENT_S = 5.0              # no byte for this long: say so (a pulled cable)
 # Operator wording of the rule messages of software/session_app/visit.py (which
 # stay English, like the rest of the code and the journal).
 VIETNAMESE = (
@@ -78,6 +81,23 @@ VIETNAMESE = (
     (r"repeats only at M0, before M1 starts", "Chỉ đo lại M0, và phải trước khi bắt đầu M1."),
     (r"M1 comes after the (\S+) M0 attempts", r"M1 chỉ bắt đầu sau \1 lượt M0."),
     (r"M2 comes after M1", "M2 chỉ bắt đầu sau M1."),
+    (r"M1 comes before M2", "Đã bắt đầu M2 thì không làm M1 nữa."),
+    (r"rest at least (\S+) s between M1 and M2 \((\S+) s left\)",
+     r"Phải nghỉ ít nhất \1 s giữa M1 và M2 (còn \2 s)."),
+    (r"(\S+) is already done", r"\1 đã làm xong trong buổi này."),
+    (r"the R wave was not checked in this recording",
+     "Chưa xem sóng R của bản ghi này: nhìn hình ECG rồi bấm Sóng R hướng LÊN hoặc XUỐNG."),
+    (r"say whether the R wave points up", "Cần nói rõ sóng R hướng lên hay hướng xuống."),
+    (r"the R wave points down: check the arm leads, then look again",
+     "Sóng R hướng xuống: kiểm tra dây RA và LA có bị đổi chỗ không, rồi xem lại hình. Đã "
+     "kiểm dây mà sóng vẫn hướng xuống thì ghi lý do."),
+    (r"the left arm was already measured", "Tay trái đã được đo rồi."),
+    (r"the number read out for M2 has four digits",
+     "Số đọc cho M2 phải có bốn chữ số (1000 đến 9999)."),
+    (r"no M2 starting number was read out", "Chưa đọc số bắt đầu của M2."),
+    (r"the final number comes after the M2 cuff has deflated",
+     "Chỉ hỏi số cuối sau khi cuff của M2 đã xả xong."),
+    (r"the final number must be an integer", "Số cuối phải là số nguyên."),
     (r"the visit cap of (\S+) minutes is reached",
      r"Đã chạm trần \1 phút của buổi: không mở lượt mới."),
     (r"the locked LED codes are not confirmed in this MCU session",
@@ -97,8 +117,9 @@ VIETNAMESE = (
     (r"(\S+) is already repeated", r"\1 đã được đo lại rồi."),
     (r"(\S+) has a result \((\w+)\)",
      r"\1 đã có kết quả (\2), không đo lại với lý do no_result."),
-    (r"no motion was marked before the t0 of (\S+)",
-     r"Không có dấu cử động tới thiết bị trước t0 của \1, nên không đo lại vì cử động."),
+    (r"no motion was marked in the (\S+) s before the t0 of (\S+)",
+     r"Không có dấu cử động tới thiết bị trong \1 s trước t0 của \2, nên không đo lại vì "
+     r"cử động."),
     (r"at most (\S+) repeats per session", r"Mỗi buổi đo lại tối đa \1 lần."),
     (r"no open attempt", "Chưa có lượt nào đang mở: bấm Bắt đầu lượt trước."),
     (r"no t0 to withdraw", "Lượt đang mở chưa có t0 để bỏ."),
@@ -107,6 +128,11 @@ VIETNAMESE = (
     (r"mark (\S+) is still waiting for its event",
      r"Dấu \1 vẫn đang chờ sự kiện từ thiết bị: chờ vài giây rồi bấm lại."),
     (r"mark kind must be one of.*", "Loại dấu không hợp lệ."),
+    (r"phase must be one of.*", "Chọn pha: SCREEN (sàng lọc), M0, M1 hoặc M2."),
+    (r"status must be one of.*", "Chọn kết quả: valid, no_result hoặc device_error."),
+    (r"safety rule \(a\): reading (\S+) at (\S+)",
+     r"Số đo \1 ở lượt \2 chạm ngưỡng dừng buổi (tâm thu từ 180 hoặc tâm trương từ 110 mmHg)."),
+    (r"cuff device error at (\S+)", r"Máy cuff báo lỗi ở lượt \1."),
     (r"wait (\S+) s after a mark whose event was not seen",
      r"Chờ \1 s: dấu trước không thấy sự kiện từ thiết bị."),
     (r"LED readjustment only in a later session", "Chỉ chỉnh lại LED ở buổi sau."),
@@ -123,14 +149,115 @@ VIETNAMESE = (
     (r"invalid literal for int\(\).*", "Các ô số chỉ nhận số nguyên."),
 )
 EVENT_TYPES = ("ho", "nói", "chỉnh dây", "cử động khác", "khác")
+# Operator wording of ``Visit.reminders``; {value} is the attempt or the seconds.
+REMINDERS = {
+    "press_cuff_end": "cuff của {value} đã xả xong chưa? Bấm CUFF XẢ XONG",
+    "cuff_in_s": "bấm t0 rồi bấm máy cuff sau {value} s",
+    "rest_s_left": "nghỉ giữa hai lần bơm, còn {value} s",
+    "m2_rest_s_left": "nghỉ giữa M1 và M2, còn {value} s",
+    "check_r_wave": "nhìn hình ECG rồi bấm Sóng R hướng LÊN hoặc XUỐNG",
+    "m2_final_number": "hỏi số người tham gia tính ra rồi bấm Số cuối (M2)",
+    "visit_time_warning": "buổi đo sắp chạm trần thời gian",
+    "visit_cap_reached": "đã chạm trần thời gian: không mở lượt mới",
+}
+FIELD_NAMES = {"sbp_mmhg": "SBP", "dbp_mmhg": "DBP", "pulse_rate_bpm": "mạch",
+               "result_shown": "giờ ra kết quả (nút Máy đã ra kết quả)"}
+ARMS = {"right": "tay phải", "left": "tay trái"}
+SEX_LABELS = {"nam": "male", "nữ": "female"}
+HAND_LABELS = {"phải": "right", "trái": "left", "cả hai": "both"}
+
+
+# Messages of the finalizer (software/session_app/after.py) that ask the operator for
+# something; the technical ones pass unchanged.
+FINALIZER_VIETNAMESE = (
+    (r"(\S+) was written (\S+) s ago and its logger may still be closing it: wait until "
+     r"(\S+) s have passed",
+     r"\1 mới được ghi cách đây \2 s, có thể logger còn đang đóng file: chờ đủ \3 s rồi khai."),
+    (r"cannot read (.*): type 120/80 66, no_result or device_error",
+     r"Không đọc được \1: gõ như 120/80 66, no_result hoặc device_error."),
+    (r"cuff_log.csv is what the session journal says: nothing to rebuild",
+     "cuff_log.csv đã đúng như nhật ký buổi: không cần dựng lại."),
+    (r"(\S+ \(\S+\)): recording has no decode.json .*",
+     r"\1: bản ghi không có decode.json. Nếu logger đã tắt đột ngột, bấm Khai bản ghi bị ngắt."),
+    (r"the code of the person who records this is needed", "Cần mã của người ghi."),
+    (r"the app stopped before it wrote cuff_log.csv.*",
+     "Ứng dụng tắt trước khi viết cuff_log.csv: bấm Dựng lại nhật ký cuff trước."),
+    (r"cuff_log.csv was changed outside the app.*",
+     "cuff_log.csv khác với bản trong nhật ký buổi. Nếu file hỏng, bấm Dựng lại nhật ký cuff "
+     "rồi sửa bằng nút Sửa nhật ký cuff. Nếu đã sửa tay, dùng finalize_session.py correct "
+     "--hand-edit để ghi lại thay đổi."),
+    (r"(\S+) is 0 or 1", r"\1 chỉ nhận 0 hoặc 1."),
+    (r"cuff_log.csv is not locked.*",
+     "Nhật ký cuff chưa khóa, hoặc đã đổi sau khi khóa: làm bước 2 trước."),
+    (r"recordings fail their integrity check: (.*)",
+     r"File của bản ghi không khớp mã băm lúc ghi: \1. Không ingest; lấy lại bản gốc."),
+    (r"cuffs not ingested: (.*)", r"Có lượt cuff không ra khỏi bước ingest: \1."),
+    (r"backup copies differ: (.*)", r"Bản sao khác bản gốc: \1. Sao lưu lại sang ổ khác."),
+    (r"(\S+): DBP must be below SBP", r"\1: DBP phải nhỏ hơn SBP."),
+)
 
 
 def vietnamese(message):
-    """The operator wording of a rule message; unknown messages pass unchanged."""
-    for pattern, text in VIETNAMESE:
+    """The operator wording of a rule or finalizer message, or of several joined with
+    "; "; unknown messages pass unchanged."""
+    for pattern, text in (*VIETNAMESE, *FINALIZER_VIETNAMESE):
         if re.fullmatch(pattern, message):
             return re.sub(pattern, text, message)
-    return message
+    first, _, rest = message.partition("; ")
+    return f"{vietnamese(first)}; {vietnamese(rest)}" if rest else message
+
+
+def reminder_text(kind, value):
+    if kind == "cuff_in_s" and value < 0:
+        return f"trễ giờ bấm cuff {-value} s"
+    return REMINDERS[kind].format(value=value)
+
+
+def confirm_text(exc):
+    """The question for a label outside the usual range or without a value."""
+    lines = []
+    if exc.fields:
+        lines.append("Ngoài khoảng thường gặp: "
+                     + ", ".join(FIELD_NAMES[f] for f in exc.fields) + ".")
+    if exc.missing:
+        lines.append("Còn thiếu: " + ", ".join(FIELD_NAMES[f] for f in exc.missing) + ".")
+    return "\n".join([*lines, "", "Vẫn lưu đúng như đã nhập?"])
+
+
+def interarm_text(arms):
+    """What the operator tells the participant when the arms differ (protocol 4)."""
+    (right_sbp, right_dbp), (left_sbp, left_dbp) = arms["right"], arms["left"]
+    return (f"Tay phải {right_sbp}/{right_dbp}, tay trái {left_sbp}/{left_dbp} mmHg: tâm thu "
+            f"chênh {arms['sbp_difference_mmhg']} mmHg.\n\nBáo cả hai số cho người tham gia, "
+            "nói rõ đây chỉ là một lần đo, không phải chẩn đoán, và khuyên đi khám để được đo "
+            "lại khi thuận tiện.\n\nVẫn đo tiếp ở tay phải.")
+
+
+def rate_text(rates, config):
+    """(line, warning) of the measured ECG and PPG rates beside the study rates; the
+    warning is empty inside the tolerances (spec 5, a reminder only)."""
+    cfg, parts, off = config["live_rate"], [], []
+    for name, channels in (("ECG", (0xE1,)), ("PPG", (0xF1, 0xF2, 0xF3))):
+        nominal, tolerance = (cfg[f"{name.lower()}_{key}"]
+                              for key in ("sps", "tolerance_percent"))
+        percents = [100.0 * (rates[c] / nominal - 1.0) for c in channels if c in rates]
+        if percents:
+            worst = max(percents, key=abs)
+            parts.append(f"{name} {nominal * (1 + worst / 100):.2f} ({worst:+.2f} %)")
+            if abs(worst) > tolerance:
+                off.append(name)
+    return ("Tốc độ đo được (mẫu/s): " + "   ".join(parts) if parts else "",
+            f"TỐC ĐỘ LẤY MẪU LỆCH: {', '.join(off)}" if off else "")
+
+
+def participant_fields(texts):
+    """The participant fields as typed or chosen on the preparation screen; an empty
+    or unknown one stays None and ``prep.participant_record`` refuses it."""
+    return {"age_years": prep.whole(prep.decimal(texts["age"], "tuổi")),
+            "sex": SEX_LABELS.get(texts["sex"]),
+            "handedness": HAND_LABELS.get(texts["hand"]),
+            "arm_circumference_cm": prep.decimal(texts["arm"], "chu vi bắp tay"),
+            "cuff_size": texts["cuff"].strip()}
 
 
 def sha256_text(path):
@@ -311,18 +438,24 @@ class SessionCore:
         return time.monotonic() - self.started
 
     def flush(self):
+        """New journal lines go to the disk itself, not only to the system's cache:
+        after a power cut the finalizer rebuilds the cuff log from them."""
+        if self.written == len(self.visit.journal):
+            return
         for entry in self.visit.journal[self.written:]:
             self.journal_file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self.written = len(self.visit.journal)
         self.journal_file.flush()
+        os.fsync(self.journal_file.fileno())
 
     # -- recordings ------------------------------------------------------------------
     def attach(self, link, kind, lock=None):
         """Start following ``link`` (a new recording of ``kind`` cal or meas; demo
         and bring-up runs count as meas). ``lock``: the codes a measurement
         recording must confirm (None: not required)."""
-        self.link, self.kind = link, kind
-        self.live = LiveStream(clock=time.monotonic)
+        self.link, self.kind, self.last_data_s = link, kind, self.now()
+        self.live = LiveStream(clock=time.monotonic,
+                               rate_window_s=self.config["live_rate"]["window_s"])
         self.tracker = ledcal.LockTracker(lock) if lock is not None else None
         self.effective_lock = lock
         self.calibration = ledcal.Calibration() if kind == "cal" else None
@@ -340,14 +473,17 @@ class SessionCore:
 
     def tick(self):
         now = self.now()
-        for item in self.live.feed(self.link.read()):
+        data = self.link.read()
+        if data:
+            self.last_data_s = now
+        for item in self.live.feed(data):
             if item[0] == "session":
                 self.visit.device_session(item[1], now)
                 if self.tracker is not None:
                     self.tracker.new_session(item[1])
                 self.ping_line = self.ping_ok = None
             elif item[0] == "event":
-                key = self.visit.device_event(item[1], item[2], now)
+                key = self.visit.device_event(item[1], item[2], now, t_us=item[3])
                 if (item[1] == 1 and key is not None and self.readjust is None
                         and self.visit.session_number >= 2
                         and self.visit.attempt(key).phase == "M0"):
@@ -494,29 +630,26 @@ class SessionCore:
             if self.live.bytes == before:
                 break
 
-    def finish(self, pilot=0, timeout=180):
+    def finish(self):
         """Headless end: stop the source, drain, then write the cuff log and the
         exceptions (new files). The journal stays open until both are written."""
-        status = self.link.stop() if not self.link.demo else self.link.stop()
+        status = self.link.stop()
         self.drain()
-        return self.write_outputs(status, pilot)
+        return self.write_outputs(status)
 
-    def write_outputs(self, status, pilot=0):
+    def write_outputs(self, status):
+        from software.session_app import after
+
         self.visit._log("recording_stopped", self.now(), result=status,
                         recording=self.link.recording)
         self.flush()
-        rows = self.visit.cuff_log_rows(pilot=pilot)
-        with open(self.folder / "cuff_log.csv", "x", newline="", encoding="utf-8") as h:
-            writer = csv.DictWriter(h, fieldnames=CUFF_COLUMNS_V2, lineterminator="\n")
-            writer.writeheader()
-            writer.writerows(rows)
-        with open(self.folder / "exceptions.json", "x", encoding="utf-8") as h:
-            json.dump(self.visit.exceptions(), h, indent=2, ensure_ascii=False)
-        self.visit._log("outputs_written", self.now(), cuff_rows=len(rows))
+        # The journal keeps the text of the cuff log, so a later change is seen.
+        written = after.write_outputs(self.folder, self.visit)
+        self.visit._log("outputs_written", self.now(), **written)
         self.flush()
         self.journal_file.close()
         self.finished = True
-        return status, len(rows)
+        return status, written["cuff_rows"]
 
     def discard(self):
         """End a trial without keeping it: stop the source, then delete this run's
@@ -627,9 +760,10 @@ def start_session(mode, session="S001", m0_only=False, port=None, metadata=None,
 def start_participant(options, config=None):
     """Participant visit: gate, staff, visit folder, preparation journal entry,
     then the first recording (calibration in session 1, measurement with the
-    subject's lock in session 2). ``options``: subject, session, m0_only,
-    operator, monitor, board, build (index in the research list), room_temp_c,
-    answers (checklist), port."""
+    subject's lock in session 2). ``options``: subject, session, pilot (True or
+    False, no default), participant (fields of ``prep.participant_record``, session 1),
+    m0_only, operator, monitor, board, build (index in the research list),
+    room_temp_c, answers (checklist), port."""
     config = config or load_config()
     missing = prep.participant_missing(config, REPO)
     if missing:
@@ -642,6 +776,10 @@ def start_participant(options, config=None):
     record = prep.checklist_record(config, sha256_text(CONFIG), options["answers"])
     root = raw_root(config)
     subject, session = options["subject"], options["session"]
+    study = {"pilot": prep.pilot_choice(root, subject, session, options.get("pilot"))}
+    if session == "S001":
+        study["participant"] = prep.participant_record(config,
+                                                       options.get("participant") or {})
     gap = prep.gap_days(root, subject) if session == "S002" else None
     lock_source = None
     if session == "S002":
@@ -650,9 +788,9 @@ def start_participant(options, config=None):
     check_port(options["port"])
     folder = prep.allocate(root, subject, session, {
         "config_version": config["version"], "config_sha256": sha256_text(CONFIG),
-        "app": "session-app-v1"})
+        "app": APP_VERSION, **study})
     visit = Visit(subject, session, config, m0_only=options.get("m0_only", False),
-                  require_led_lock=True)
+                  require_led_lock=True, pilot=study["pilot"], require_ecg_check=True)
     core = SessionCore(visit, folder, "participant", config, builds, build)
     visit._log("preparation", core.now(), operator=options["operator"],
                monitor=options["monitor"], board=options["board"],
@@ -718,8 +856,12 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     root.configure(background={"demo": "#fff7d6", "bringup": "#eef3ff",
                                "participant": "#eaf7ea"}[core.mode])
     root.minsize(1366, 768)
-    left = ttk.Frame(root, padding=6)
+    # Two columns of controls: one was 911 px high, so on a 768 px screen the stop
+    # button lay below the edge. The stop button opens the second column.
+    left, second = ttk.Frame(root, padding=6), ttk.Frame(root, padding=6)
     left.pack(side="left", fill="y")
+    second.pack(side="left", fill="y")
+    column = {"frame": left}
     right = ttk.Frame(root, padding=6)
     right.pack(side="right", fill="both", expand=True)
     status = tk.StringVar()
@@ -754,11 +896,11 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         return run
 
     def section(text):
-        ttk.Label(left, text=text, font=("Segoe UI", 10, "bold")).pack(anchor="w",
-                                                                         pady=(8, 2))
+        ttk.Label(column["frame"], text=text, font=("Segoe UI", 10, "bold")).pack(
+            anchor="w", pady=(8, 2))
 
     def button(text, action, big=False, attempt=True):
-        b = ttk.Button(left, text=text, command=guarded(action))
+        b = ttk.Button(column["frame"], text=text, command=guarded(action))
         b.pack(fill="x", ipady=6 if big else 0)
         if attempt:
             attempt_buttons.append(b)
@@ -801,11 +943,29 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     # -- controls ----------------------------------------------------------------------
     section("Chuẩn bị")
     button("Bắt đầu nghỉ 10 phút", lambda: core.act("rest_started"), attempt=False)
+    button("Sóng R hướng LÊN", lambda: core.act("check_ecg", True), attempt=False)
+
+    def r_wave_down():
+        text = simpledialog.askstring(
+            "Sóng R hướng xuống", "Kiểm tra dây RA (cổ tay phải) và LA (cẳng tay trái) có bị "
+            "đổi chỗ không, cắm lại cho đúng rồi xem hình lần nữa.\n\nChỉ khi đã kiểm dây mà "
+            "sóng R vẫn hướng xuống thì ghi lý do ở đây:", parent=root)
+        if text:
+            core.act("check_ecg", False, reason=text)
+    button("Sóng R hướng XUỐNG…", r_wave_down, attempt=False)
     section("Lượt cuff")
     phase = tk.StringVar(value=SCREEN if visit.session_number == 1 else "M0")
     ttk.Combobox(left, textvariable=phase, values=(SCREEN, *PHASES), width=8,
                  state="readonly").pack(anchor="w")
     button("Bắt đầu lượt", lambda: core.open_attempt(phase.get()))
+
+    def no_left_arm():
+        text = simpledialog.askstring("Không đo tay trái", "Lý do người tham gia nêu (không "
+                                      "loại người đó):", parent=root)
+        if text:
+            core.act("skip_left_arm", reason=text)
+    if visit.session_number == 1:
+        button("Không đo tay trái (sàng lọc)", no_left_arm)
     parent, reason = tk.StringVar(), tk.StringVar(value=REPEAT_REASONS[0])
     row = ttk.Frame(left)
     row.pack(fill="x")
@@ -853,10 +1013,18 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     ttk.Label(left, textvariable=pace_text, font=("Segoe UI", 12, "bold")).pack(anchor="w")
 
     def m2():
-        number = simpledialog.askinteger("M2", "Số bắt đầu đã đọc:", parent=root)
+        number = simpledialog.askinteger("M2", "Số bắt đầu đã đọc (bốn chữ số):",
+                                         parent=root)
         if number is not None:
             core.mark("phase_M2", start_number=number)
     button("Đọc số bắt đầu (M2)", m2)
+
+    def m2_final():
+        text = simpledialog.askstring("Số cuối (M2)", "Số người tham gia nói ra (để trống "
+                                      "nếu không nói số nào):", parent=root)
+        if text is not None:
+            core.act("m2_final", int(text) if text.strip() else None)
+    button("Số cuối (M2)", m2_final, attempt=False)
 
     def event():
         kind = simpledialog.askstring("Sự kiện", f"Loại ({', '.join(EVENT_TYPES)}):",
@@ -865,18 +1033,34 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
             core.mark("event", event_type=kind)
     button("Sự kiện", event, attempt=False)
 
+    column["frame"] = second
+
+    def stop_now():
+        core.act("stop_visit")          # latched first, the reason follows
+        safety_procedure("Người vận hành dừng buổi.")
+    tk.Button(second, text="DỪNG BUỔI", command=guarded(stop_now), background="#b00020",
+              foreground="white", font=("Segoe UI", 12, "bold")).pack(fill="x", ipady=8)
     section("Nhãn từ máy cuff")
     result = tk.StringVar(value="valid")
     for value in ("valid", "no_result", "device_error"):
-        ttk.Radiobutton(left, text=value, value=value, variable=result).pack(anchor="w")
+        ttk.Radiobutton(second, text=value, value=value, variable=result).pack(anchor="w")
     fields = {}
     for key, text in (("sbp", "SBP"), ("dbp", "DBP"), ("pulse", "Mạch"),
                       ("note", "Ghi chú"), ("deviation", "Lý do lệch giờ")):
-        row = ttk.Frame(left)
+        row = ttk.Frame(second)
         row.pack(fill="x")
         ttk.Label(row, text=text, width=13).pack(side="left")
         fields[key] = tk.StringVar()
         ttk.Entry(row, textvariable=fields[key], width=10).pack(side="left")
+
+    # What is typed belongs to one attempt: cleared when it is saved, cancelled or
+    # closed by an MCU restart, so a number never moves to the next attempt.
+    typed_for = [None]
+
+    def clear_label():
+        result.set("valid")
+        for field in fields.values():
+            field.set("")
 
     def number(key):
         text = fields[key].get().strip()
@@ -900,15 +1084,19 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         try:
             actions = core.act("label", result.get(), **args)
         except NeedsConfirmation as exc:
-            if not messagebox.askyesno("Xác nhận", f"{exc}\nGiữ đúng số đã nhập?"):
+            if not messagebox.askyesno("Xác nhận", confirm_text(exc)):
                 return
             actions = core.act("label", result.get(), confirm=True, **args)
-        for field in fields.values():
-            field.set("")
+        clear_label()
         if "stop_visit" in actions:
-            safety_procedure(visit.stopped)
+            safety_procedure(vietnamese(visit.stopped))
         if "skip_maneuvers" in actions:
-            messagebox.showinfo("An toàn", "Trung bình M0 ≥ 140/90: không làm M1, M2.")
+            messagebox.showinfo(
+                "An toàn", "Trung bình các lần đo M0 đã từ 140/90 mmHg trở lên: buổi này không "
+                           "làm M1, M2 nữa, kể cả khi lần đo sau thấp hơn. Báo số đo cho người "
+                           "tham gia và khuyên đi khám.")
+        if "report_interarm" in actions:
+            messagebox.showinfo("Hai tay chênh nhau", interarm_text(visit.interarm()))
     button("Lưu nhãn", save_label, attempt=False)
 
     section("Sửa và dừng")
@@ -930,18 +1118,14 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         if inflated is None:
             return
         core.act("abort", reason=text, inflated=inflated)
+        clear_label()
     button("Hủy lượt (không nhãn)", abort, attempt=False)
     for name in ("M1", "M2"):
         button(f"Dừng nghiệm pháp {name}", with_reason(
             f"Dừng {name}", lambda r, n=name: (core.act("stop_maneuver", n, reason=r),
                                                stop_pace(f"{n} stopped"))), attempt=False)
 
-    def stop_now():
-        core.act("stop_visit")          # latched first, the reason follows
-        safety_procedure("Người vận hành dừng buổi.")
-    button("DỪNG BUỔI", stop_now, big=True, attempt=False)
-
-    readjust_button = ttk.Button(left, text="Chỉnh lại LED một lần (buổi sau)",
+    readjust_button = ttk.Button(second, text="Chỉnh lại LED một lần (buổi sau)",
                                  command=guarded(lambda: readjust()))
 
     def readjust():
@@ -1011,9 +1195,9 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         if on_finished is not None:
             on_finished(core)
 
-    ttk.Button(left, text="Bản ghi mới (sau khi logger dừng)",
+    ttk.Button(second, text="Bản ghi mới (sau khi logger dừng)",
                command=guarded(new_recording)).pack(fill="x", pady=(10, 0))
-    ttk.Button(left, text="Kết thúc ghi", command=guarded(finish)).pack(fill="x")
+    ttk.Button(second, text="Kết thúc ghi", command=guarded(finish)).pack(fill="x")
     root.protocol("WM_DELETE_WINDOW", guarded(finish))
     banner = tk.Label(right, text="", foreground="white", background="#b00020",
                       font=("Segoe UI", 12, "bold"))
@@ -1053,13 +1237,27 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
                         ax.set_ylim(*limits)
             canvas.draw_idle()
         attempt = visit.open_attempt
+        key = attempt.key if attempt else None
+        if key != typed_for[0]:
+            if typed_for[0] is not None:
+                clear_label()
+            typed_for[0] = key
         text = [f"{now / 60:5.1f} phút   lần bơm {visit.inflations()}/{visit.cap()}   "
                 f"bản ghi {core.link.recording} ({core.kind})   gói mất "
                 f"{sum(core.live.lost.values())}   LED {core.live.led}",
                 "lượt mở: " + (f"{attempt.key} {attempt.phase}"
+                               f"{' ' + ARMS[attempt.arm] if attempt.arm else ''}"
                                f"{' t0' if attempt.t0_s is not None else ''}"
                                f"{' cuff_end' if attempt.cuff_end_s is not None else ''}"
                                if attempt else "không")]
+        arms = visit.screening_arms_left()
+        if attempt is None and arms and not visit.stopped:
+            text.append(f"SÀNG LỌC: lượt tới quấn cuff ở {ARMS[arms[0]].upper()}")
+        silent = now - core.last_data_s
+        if core.link.alive() and silent > SILENT_S:
+            text.append(f"KHÔNG CÓ DỮ LIỆU MỚI từ {silent:.0f} s: kiểm tra cáp USB")
+        rate, rate_warning = rate_text(core.live.rates(), core.config)
+        text.extend(line for line in (rate, rate_warning) if line)
         if core.tracker is not None:
             text.append("MÃ LED KHÓA: " + ("ĐÃ XÁC NHẬN" if visit.led_ready
                                            else "đang chờ xác nhận (0xD3 + 0xD2)"))
@@ -1069,12 +1267,12 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         if core.live.status_seen:
             text.append(f"STATUS: {core.live.status_seen}")
         for kind, value in visit.reminders(now):
-            text.append(f"NHẮC: {kind} {value if value is not None else ''}")
+            text.append(f"NHẮC: {reminder_text(kind, value)}")
         if core.readjust and "decision" in core.readjust:
             text.append(f"Cửa sổ M0 đầu: {core.readjust['decision']} "
                         f"{core.readjust.get('over') or core.readjust.get('reason') or ''}")
         if visit.stopped:
-            text.append(f"BUỔI ĐÃ DỪNG: {visit.stopped}")
+            text.append(f"BUỔI ĐÃ DỪNG: {vietnamese(visit.stopped)}")
         text.extend(core.log_lines[-3:])
         status.set("\n".join(text))
         light = core.live.lights()
@@ -1163,8 +1361,35 @@ def build_prepare_screen(root, on_start):  # pragma: no cover - drawing only
     combo("Cổng thiết bị", "port", ports, ports[0] if ports else "")
     m0_only = tk.BooleanVar(value=False)
     ttk.Checkbutton(frame, text="Chỉ đo M0", variable=m0_only).pack(anchor="w")
+    # Pilot or not decides whether the person can enter the analysis: no default.
+    pilot = tk.StringVar(value="")
+    row = ttk.Frame(frame)
+    row.pack(fill="x", pady=2)
+    ttk.Label(row, text="Người này thuộc", width=28).pack(side="left")
+    pilot_buttons = [ttk.Radiobutton(row, text=text, value=value, variable=pilot)
+                     for text, value in (("Pilot", "1"), ("Thu chính", "0"))]
+    for b in pilot_buttons:
+        b.pack(side="left", padx=4)
+    person = ttk.LabelFrame(frame, text="Theo phiếu sàng lọc (chỉ buổi 1)", padding=6)
+    person.pack(anchor="w", pady=4)
+    typed = {name: tk.StringVar() for name in ("age", "sex", "hand", "arm", "cuff")}
+    for n, (text, name, choices) in enumerate((
+            ("Tuổi", "age", None), ("Giới tính", "sex", tuple(SEX_LABELS)),
+            ("Tay thuận", "hand", tuple(HAND_LABELS)),
+            ("Chu vi bắp tay phải (cm)", "arm", None), ("Cỡ vòng bít", "cuff", None))):
+        ttk.Label(person, text=text).grid(row=0, column=n, padx=4, sticky="w")
+        if choices:
+            ttk.Combobox(person, textvariable=typed[name], values=choices, width=10,
+                         state="readonly").grid(row=1, column=n, padx=4)
+        else:
+            ttk.Entry(person, textvariable=typed[name], width=14).grid(row=1, column=n,
+                                                                       padx=4)
     info = tk.StringVar()
     ttk.Label(frame, textvariable=info, foreground="#a33", wraplength=900).pack(anchor="w")
+    problem = prep.approval_problem(config)
+    if problem:
+        ttk.Label(frame, text=f"Mục 1 của danh sách kiểm tra chưa đánh Đạt được: {problem}.",
+                  foreground="#a33", wraplength=900).pack(anchor="w")
     ttk.Label(frame, text=f"Giờ máy: {datetime.now().astimezone().isoformat()}  "
                           "(so với đồng hồ chuẩn)").pack(anchor="w", pady=(6, 0))
     ttk.Label(frame, text="Danh sách kiểm tra (mỗi mục: Đạt, hoặc Không áp dụng + lý do)",
@@ -1182,12 +1407,23 @@ def build_prepare_screen(root, on_start):  # pragma: no cover - drawing only
 
     def describe(*_):
         subject, session = values["subject"].get(), values["session"].get()
+        later = session == "S002"
+        for b in pilot_buttons:
+            b.configure(state="disabled" if later else "normal")
+        pilot.set("")
+        for child in person.winfo_children():
+            if not isinstance(child, ttk.Label):
+                child.configure(state="disabled" if later else (
+                    "readonly" if isinstance(child, ttk.Combobox) else "normal"))
         try:
-            if session == "S002":
+            if later:
+                first = prep.visit_info(raw, subject, "S001") or {}
+                pilot.set({True: "1", False: "0"}.get(first.get("pilot"), ""))
                 gap = prep.gap_days(raw, subject)
                 lock, path, _ = prep.session1_lock(raw, subject)
-                info.set(f"Buổi 2: cách buổi 1 {gap:.1f} ngày (7–28 ngày theo protocol). "
-                         f"Mã LED khóa từ {path.parent.name}: {lock}")
+                size = (first.get("participant") or {}).get("cuff_size", "chưa ghi")
+                info.set(f"Buổi 2: cách buổi 1 {gap} ngày (7–28 ngày theo protocol). Cỡ vòng "
+                         f"bít buổi 1: {size}. Mã LED khóa từ {path.parent.name}: {lock}")
             elif prep.visit_info(raw, subject, session):
                 info.set("Buổi này đã có: chỉ mở được ở chế độ khôi phục.")
             else:
@@ -1207,15 +1443,16 @@ def build_prepare_screen(root, on_start):  # pragma: no cover - drawing only
                 ticks.append(("not_applicable", why.get()))
             else:
                 ticks.append(None)
-        room = values["room"].get().strip()
-        options = {"operator": values["operator"].get(), "monitor": values["monitor"].get(),
-                   "subject": values["subject"].get().strip().upper(),
-                   "session": values["session"].get(), "board": values["board"].get(),
-                   "build": values["build"].get().split(":")[0] or "0",
-                   "room_temp_c": float(room) if room else None, "answers": ticks,
-                   "port": values["port"].get(), "m0_only": m0_only.get()}
         try:
-            on_start(options)
+            on_start({
+                "operator": values["operator"].get(), "monitor": values["monitor"].get(),
+                "subject": values["subject"].get().strip().upper(),
+                "session": values["session"].get(), "board": values["board"].get(),
+                "build": values["build"].get().split(":")[0] or "0",
+                "room_temp_c": prep.decimal(values["room"].get(), "nhiệt độ phòng"),
+                "answers": ticks, "port": values["port"].get(), "m0_only": m0_only.get(),
+                "pilot": {"1": True, "0": False}.get(pilot.get()),
+                "participant": participant_fields({k: v.get() for k, v in typed.items()})})
         except (ValueError, OSError, prep.PrepError) as exc:
             messagebox.showwarning("Chưa bắt đầu được", str(exc))
             return
@@ -1224,16 +1461,110 @@ def build_prepare_screen(root, on_start):  # pragma: no cover - drawing only
                                                                    ipadx=20, ipady=6)
 
 
-def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - drawing only
-    """Finalize a visit: check, lock, ingest and report, backup."""
+CORRECTION_LABELS = {
+    "status": "Kết quả (valid, no_result, device_error)", "sbp_mmhg": "SBP (mmHg)",
+    "dbp_mmhg": "DBP (mmHg)", "pulse_rate_bpm": "Mạch (lần/phút)", "note": "Ghi chú",
+    "device_session_id": "SESSION_ID của MCU", "t0_event_ordinal": "Số thứ tự sự kiện t0",
+    "cuff_end_event_ordinal": "Số thứ tự sự kiện cuff xả xong",
+    "phase_mark_event_ordinal": "Số thứ tự mốc pha", "pilot": "Pilot (1) hay thu chính (0)",
+    "led_readjusted": "Đã chỉnh lại LED (0 hoặc 1)", "participant.age_years": "Tuổi",
+    "participant.sex": "Giới tính (male, female)",
+    "participant.handedness": "Tay thuận (right, left, both)",
+    "participant.arm_circumference_cm": "Chu vi bắp tay phải (cm)",
+    "participant.cuff_size": "Cỡ vòng bít"}
+WHOLE_VISIT = "Cả buổi"
+
+
+def correction_values(visit_dir):
+    """What the correction window offers: {attempt or ``WHOLE_VISIT``: {column: text
+    as it stands}}."""
+    from software.session_app import after
+
+    rows, facts = after.read_rows(Path(visit_dir) / after.CUFF_LOG), after.visit_facts(visit_dir)
+    out = {f"{r['event_id']} {r['phase']}": {c: r[c] for c in after.ROW_COLUMNS} for r in rows}
+    whole = {"pilot": {True: "1", False: "0"}.get(facts["pilot"], "")}
+    if rows:
+        whole["led_readjusted"] = rows[0]["led_readjusted"]
+    whole.update({f"{after.PARTICIPANT}{k}": str(v)
+                  for k, v in (facts["participant"] or {}).items()})
+    return {**out, WHOLE_VISIT: whole}
+
+
+def build_correction_window(top, visit_dir, config, on_done):
+    """Change values of one attempt, or of the whole visit, with a reason and a code
+    (spec 10.3); the changed fields alone are recorded."""
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import messagebox, ttk
+
+    from software.session_app import after
+
+    values = correction_values(visit_dir)
+    top.title("Sửa nhật ký cuff")
+    frame = ttk.Frame(top, padding=12)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, wraplength=520, justify="left", text=(
+        "Chọn lượt cần sửa rồi gõ giá trị đúng theo phiếu giấy. Giá trị cũ, giá trị mới, lý "
+        "do và mã người sửa đều được ghi vào nhật ký buổi. Sửa xong phải chạy lại bước 3 "
+        "và 4.")).pack(anchor="w", pady=(0, 8))
+    choice = tk.StringVar(value=next(iter(values)))
+    box = ttk.Combobox(frame, textvariable=choice, values=tuple(values), state="readonly")
+    box.pack(anchor="w")
+    grid = ttk.Frame(frame)
+    grid.pack(fill="x", pady=8)
+    fields = {}
+
+    def show(*_):
+        for child in grid.winfo_children():
+            child.destroy()
+        fields.clear()
+        for n, (column, text) in enumerate(values[choice.get()].items()):
+            ttk.Label(grid, text=CORRECTION_LABELS[column]).grid(row=n, column=0, sticky="w")
+            fields[column] = tk.StringVar(value=text)
+            ttk.Entry(grid, textvariable=fields[column], width=30).grid(row=n, column=1)
+    choice.trace_add("write", show)
+    show()
+    reason, by = tk.StringVar(), tk.StringVar()
+    for text, variable, choices in (("Lý do", reason, None), ("Mã người sửa", by, tuple(
+            config["participant"]["staff"]))):
+        row = ttk.Frame(frame)
+        row.pack(fill="x")
+        ttk.Label(row, text=text, width=16).pack(side="left")
+        if choices is None:
+            ttk.Entry(row, textvariable=variable, width=50).pack(side="left")
+        else:
+            ttk.Combobox(row, textvariable=variable, values=choices, width=16).pack(side="left")
+
+    def save():
+        event = choice.get().split()[0] if choice.get() != WHOLE_VISIT else "*"
+        changes = [{"event_id": event, "column": c, "new": v.get().strip()}
+                   for c, v in fields.items() if v.get().strip() != values[choice.get()][c]]
+        if not changes:
+            messagebox.showinfo("Không có gì đổi", "Chưa sửa giá trị nào.", parent=top)
+            return
+        try:
+            after.correct_cuff_log(visit_dir, reason.get(), by.get(), changes, config)
+        except (ValueError, OSError) as exc:
+            messagebox.showwarning("Chưa sửa được", vietnamese(str(exc)), parent=top)
+            return
+        top.destroy()
+        on_done(f"Đã sửa {len(changes)} giá trị và khóa lại. Chạy lại bước 3 và 4.")
+    save_button = ttk.Button(frame, text="Lưu và khóa lại", command=save)
+    save_button.pack(anchor="w", pady=(8, 0))
+    return {"choice": choice, "fields": fields, "reason": reason, "by": by,
+            "save": save_button}
+
+
+def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - drawing only
+    """Finalize a visit: check, lock, ingest and report, backup; and what comes before
+    when something went wrong (spec 10.3)."""
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
 
     from software.session_app import after
 
     config = config or load_config()
     interim = interim_root(config)
-    device_config = REPO / "configs/data/device_session_v2.json"
+    device_config = REPO / prep.INGEST_CONFIG
     root.title(f"Sau buổi đo {Path(visit_dir).parent.name} {Path(visit_dir).name}")
     frame = ttk.Frame(root, padding=16)
     frame.pack(fill="both", expand=True)
@@ -1249,9 +1580,26 @@ def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - draw
 
     def refresh_state():
         s = after.status(visit_dir, interim)
-        state.set(f"Bản ghi: {s['recordings']}\nNhật ký cuff khóa: {s['cuff_log_locked']}   "
-                  f"Index: {s['indexed']}   Sao lưu đã kiểm: {s['backed_up']}   "
-                  f"BUỔI ĐÃ ĐÓNG: {s['closed']}")
+        yes = {True: "có", False: "chưa"}
+        lost = [n for n, p in s["recordings"].items() if p == after.INTERRUPTED]
+        lines = ["Bản ghi: " + ", ".join(
+            f"{n} ({'đủ' if p is None else 'không có manifest' if n in lost else p})"
+            for n, p in s["recordings"].items()),
+            f"Nhật ký cuff đã khóa: {yes[s['cuff_log_locked']]}   Ingest và chỉ mục khớp nhật "
+            f"ký: {yes[s['indexed']]}   Sao lưu đã kiểm: {yes[s['backed_up']]}   Số giá trị đã "
+            f"sửa: {s['corrections']}",
+            f"BUỔI ĐÃ ĐÓNG: {yes[s['closed']].upper()}"]
+        if not s["cuff_log"]:
+            lines.append("Chưa có cuff_log.csv (ứng dụng tắt giữa buổi): bấm Dựng lại nhật ký "
+                         "cuff.")
+        if s["changed_outside"]:
+            lines.append("cuff_log.csv khác với bản trong nhật ký buổi: file hỏng thì bấm Dựng "
+                         "lại nhật ký cuff.")
+        undeclared = [n for n in lost if n not in s["interrupted"]]
+        if undeclared:
+            lines.append(f"{', '.join(undeclared)} không có manifest: nếu logger đã tắt hẳn, "
+                         "bấm Khai bản ghi bị ngắt.")
+        state.set("\n".join(lines))
 
     def run(label, work):
         if busy["thread"] is not None and busy["thread"].is_alive():
@@ -1262,6 +1610,8 @@ def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - draw
         def body():
             try:
                 result["ok"] = work()
+            except (ValueError, OSError) as exc:
+                result["error"] = vietnamese(str(exc))
             except Exception as exc:  # noqa: BLE001 - shown to the operator
                 result["error"] = f"{type(exc).__name__}: {exc}"
         show(f"--- {label} ---")
@@ -1294,6 +1644,73 @@ def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - draw
             return
         run("Sao lưu", lambda: after.backup(visit_dir, interim, target)["verified"])
 
+    def signed(title, question):
+        """(reason, code) typed by the operator, or None."""
+        reason = simpledialog.askstring(title, question, parent=root)
+        if not reason:
+            return None
+        by = simpledialog.askstring(title, "Mã của bạn (trong danh sách người trực):",
+                                    parent=root)
+        return (reason, by) if by else None
+
+    def interrupted():
+        declared = after.interrupted(visit_dir)
+        names = [n for n in after.without_manifest(visit_dir) if n not in declared]
+        if not names:
+            messagebox.showinfo("Bản ghi bị ngắt", "Không có bản ghi nào cần khai.",
+                                parent=root)
+            return
+        answer = signed("Bản ghi bị ngắt", f"{', '.join(names)} không có manifest. Khai rồi "
+                        "thì nhãn của nó vẫn giữ, tín hiệu của nó không dùng.\n\nVì sao bản "
+                        "ghi bị ngắt?")
+        if answer:
+            run("Khai bản ghi bị ngắt", lambda: [after.declare_interrupted(
+                visit_dir, n, *answer)["recording"] for n in names])
+
+    def rebuild():
+        left = None if after.journaled_text(visit_dir) else after.left_open(visit_dir, config)
+        paper = by = None
+        if left is not None:
+            text = simpledialog.askstring(
+                "Dựng lại nhật ký cuff", f"Lượt {left.key} ({left.phase}) còn mở khi ứng dụng "
+                "tắt. Phiếu giấy ghi gì?\n\nGõ 120/80 66 (tâm thu/tâm trương mạch), no_result "
+                "hoặc device_error. Để trống nếu phiếu không ghi kết quả.", parent=root)
+            if text is None:
+                return
+            if text.strip():
+                paper = after.paper_answer(text)
+            else:
+                pumped = messagebox.askyesnocancel(
+                    "Dựng lại nhật ký cuff", "Cuff đã bơm ở lượt đó chưa?", parent=root)
+                if pumped is None:
+                    return
+                paper = {"abort": "ứng dụng tắt giữa lượt, phiếu không ghi kết quả",
+                         "inflated": pumped}
+            by = simpledialog.askstring("Dựng lại nhật ký cuff", "Mã người đọc phiếu giấy:",
+                                        parent=root)
+        run("Dựng lại nhật ký cuff", lambda: after.rebuild(visit_dir, config, paper, by)[
+            "cuff_rows"])
+
+    def correct():
+        def done(text):
+            show(text)
+            refresh_state()
+        build_correction_window(tk.Toplevel(root), visit_dir, config, done)
+
+    def asked(action):
+        def go():
+            try:
+                action()
+            except (ValueError, OSError) as exc:
+                messagebox.showwarning("Không làm được", vietnamese(str(exc)), parent=root)
+        return go
+
+    row = ttk.LabelFrame(frame, text="Khi có sự cố hoặc cần sửa", padding=4)
+    row.pack(anchor="w", pady=(8, 0))
+    for text, action in (("Khai bản ghi bị ngắt…", interrupted),
+                         ("Dựng lại nhật ký cuff…", rebuild),
+                         ("Sửa nhật ký cuff…", correct)):
+        ttk.Button(row, text=text, command=asked(action)).pack(side="left", padx=4)
     row = ttk.Frame(frame)
     row.pack(anchor="w", pady=8)
     for text, action in (("1. Kiểm tra", lambda: run("Kiểm tra", check)),
@@ -1315,8 +1732,8 @@ def build_sessions_window(root):  # pragma: no cover - drawing only
     config = load_config()
     window = tk.Toplevel(root)
     window.title("Danh sách buổi đo")
-    columns = ("subject_id", "session_id", "created_utc", "recordings", "inflations", "valid",
-               "no_result", "device_error", "stopped", "led_readjusted", "indexed",
+    columns = ("subject_id", "session_id", "pilot", "created_utc", "recordings", "inflations",
+               "valid", "no_result", "device_error", "stopped", "led_readjusted", "indexed",
                "backed_up", "gap_days")
     tree = ttk.Treeview(window, columns=columns, show="headings", height=20)
     for c in columns:
@@ -1372,7 +1789,7 @@ def still_writing(visit_dir, wait_s=3.0):
     def sizes():
         return {rec.name: (rec / "raw.bin").stat().st_size
                 for rec in Path(visit_dir).iterdir()
-                if rec.is_dir() and prep.RECORDING.fullmatch(rec.name)
+                if rec.is_dir() and RECORDING.fullmatch(rec.name)
                 and (rec / "raw.bin").exists()
                 and not (rec / "session_manifest.json").exists()}
     before = sizes()
@@ -1389,7 +1806,7 @@ def recover(visit_dir):
     restart for that visit (decided 2026-11-29)."""
     asked = []
     for rec in sorted(Path(visit_dir).iterdir()):
-        if rec.is_dir() and prep.RECORDING.fullmatch(rec.name) and \
+        if rec.is_dir() and RECORDING.fullmatch(rec.name) and \
                 not (rec / "session_manifest.json").exists():
             stop = Path(visit_dir) / f"stop_{rec.name}"
             if not stop.exists():

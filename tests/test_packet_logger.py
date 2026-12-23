@@ -988,6 +988,47 @@ def test_stop_file_ends_the_recording_normally(tmp_path):
         packet_logger.SerialSource(FakePort([]), 5.0, "COM9", stop_file=stop)
 
 
+def test_a_lost_port_ends_the_recording_with_its_manifest(tmp_path):
+    """The USB cable pulled (added 2026-12-23): what was received stays a recording."""
+    import serial
+
+    generated = tmp_path / "generated"
+    simulate(SIM_CONFIG, "valid", generated)
+    stream = (generated / "stream.bin").read_bytes()
+    metadata = generated / "session_metadata.json"
+
+    def pulled(read):
+        if read == 4:
+            raise serial.SerialException("ClearCommError failed (device removed)")
+
+    source = packet_logger.SerialSource(WatchedPort([stream[:900]], pulled), 60.0, "COM9",
+                                        clock=fake_clock(0.01))
+    lines = []
+    manifest = record(source, tmp_path / "rec", LOGGER_CONFIG, metadata, ROOT, "COM9",
+                      notify=lines.append)
+    assert (tmp_path / "rec" / "raw.bin").read_bytes() == stream[:900]
+    assert manifest["source"]["stopped_by"] == "port_error"
+    assert "device removed" in manifest["source"]["port_error"]
+    assert any("the port was lost" in line for line in lines)
+    assert (tmp_path / "rec" / "session_manifest.json").exists()
+    # Only a failing read of the port ends it that way: any other error (a full
+    # disk while a command is journaled, a port that never opened) still stops it.
+    source = packet_logger.SerialSource(FakePort([]), 60.0, "COM9", clock=fake_clock(0.01))
+
+    def full_disk():
+        raise OSError("No space left on device")
+    source.on_idle = full_disk
+    with pytest.raises(OSError, match="No space left"):
+        source.read(10)
+    assert source.stopped_by is None
+
+    def never_opened():
+        raise OSError("COM9 did not open within 5 s")
+    source = packet_logger.SerialSource(None, 60.0, "COM9", opener=never_opened)
+    with pytest.raises(OSError, match="did not open"):
+        source.read(10)
+
+
 def test_raw_bin_can_be_read_while_it_grows(tmp_path):
     # Session app spec 3.2, L2: each chunk is flushed, so a second reader sees it
     # while the logger still holds raw.bin open ("xb").

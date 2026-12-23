@@ -50,6 +50,42 @@ def test_chunking_does_not_change_the_buffers(device_bytes):
     assert whole.led == {"red": 40, "ir": 44, "green_led3": 18, "green_led4": 18}
 
 
+def test_measured_rates_come_from_the_device_clock():
+    """The demo stream has the rates of its spec, lost packets change nothing, a new
+    sample chain starts the window again."""
+    from dataclasses import replace
+
+    from software.data_io.packet_wire import encode_packet
+
+    device = FakeDevice(duration_s=45.0)
+    items = StreamDecoder(supported_versions=(2,)).feed(device.read(46.0))
+    packets = [i.packet for i in items]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in packets
+                       if p.t_anchor_us < device.start_us + 15e6))
+    assert live.rates() == {}                          # under two thirds of the window
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for n, p in enumerate(packets) if n % 7))
+    rates = live.rates()
+    assert set(rates) == {0xE1, 0xF1, 0xF2, 0xF3}
+    assert rates[0xE1] == pytest.approx(512.0, rel=1e-3)
+    assert rates[0xF1] == pytest.approx(200.0, rel=2e-2)
+    # The ECG clock 0.5 % fast on the device clock: seen in the rate.
+    start = device.start_us
+    fast = [replace(p, t_anchor_us=int(start + (p.t_anchor_us - start) / 1.005))
+            if p.channel_id == 0xE1 else p for p in packets]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in fast))
+    assert live.rates()[0xE1] == pytest.approx(rates[0xE1] * 1.005, rel=1e-4)
+    # Bit 5 (re-anchored index) 10 s before the end: no rate until it covers 20 s.
+    late = next(p for p in packets
+                if p.channel_id == 0xE1 and p.t_anchor_us > start + 35e6)
+    chained = [replace(p, status=p.status | 1 << 5) if p is late else p for p in packets]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in chained))
+    assert 0xE1 not in live.rates() and 0xF1 in live.rates()
+
+
 def test_lost_packets_are_counted(device_bytes):
     first, _, _, _ = device_bytes
     items = StreamDecoder(supported_versions=(2,)).feed(first)

@@ -4,9 +4,21 @@
 again; nothing in a recording is changed.
 
 Places: the visit folder ``<raw>/SUB###/S00n/`` keeps the recordings, the session
-journal, the locked ``cuff_log.csv``, ``exceptions.json``, ``session_index.json``
-and the backup receipts; ingest outputs, the report and the printable form go to
-new folders under ``<interim>/SUB###/S00n/``.
+journal, the locked ``cuff_log.csv``, ``exceptions.json``, the session indexes and
+the backup receipts; ingest outputs, the report and the printable form go to new
+folders under ``<interim>/SUB###/S00n/``.
+
+Before the steps, when needed (decided 2026-12-23, spec 10.3):
+- ``rebuild``: the app died before it wrote ``cuff_log.csv``, or the file was lost or
+  damaged later; it comes from the journal alone, with what the paper form says of an
+  attempt left open;
+- ``declare_interrupted``: a recording has no manifest because its logger was killed
+  or the computer went down. Its cuffs stay in the log with their labels; its signal
+  is not used;
+- ``correct_cuff_log``: one or more values of the log changed, each with its old and
+  new value, the reason and the code of who corrects. The journal holds the text of
+  every version, so a change made outside the app is seen and refused until it is
+  recorded. Then steps 2 to 6 run again: a new ingest folder, a new index revision.
 
 Steps:
 1. ``verify``: every recording has its manifest and its hashes match;
@@ -15,9 +27,11 @@ Steps:
    session, and no (recording, MCU session, ordinal) is used twice;
 3. ``ingest``: ``scripts/device_session.py`` (device_session_v2.json) for every
    recording and every MCU session in its decode.json, calibration and
-   zero-cuff runs included; every cuff of the log comes out exactly once;
-4. ``index``: ``session_index.json`` from the visit identity and the recordings'
-   inventory, so a visit or MCU session without a cuff is indexed too;
+   zero-cuff runs included, and a label-only table for the cuffs of an interrupted
+   recording; every cuff of the log comes out exactly once;
+4. ``index``: ``session_index.json`` (then ``session_index_2.json``, ...) from the
+   visit identity and the recordings' inventory, so a visit or MCU session without a
+   cuff is indexed too;
 5. ``report``: an HTML report and an A4 form (sections A and C) from the same
    locked cuff log;
 6. ``backup``: copy the visit folder and its interim folder to a new folder on
@@ -29,16 +43,43 @@ Steps:
 import csv
 import hashlib
 import html
+import io
 import json
+import re
 import shutil
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-JOURNAL = "session_journal.jsonl"
-CUFF_LOG = "cuff_log.csv"
-INDEX = "session_index.json"
+from software.device.session_index import (
+    CUFF_LOG,
+    JOURNAL,
+    SessionIndexError,
+    check_visit_folder,
+    corrections,
+    current_index,
+    index_name,
+    index_revision,
+    journal_lines,
+    locked_sha,
+    read_journal,
+    recordings,
+    without_manifest,
+)
+
 BACKUPS = "backups"
+EXCEPTIONS = "exceptions.json"
 CODES = {"t0_event_ordinal": 1, "cuff_end_event_ordinal": 2, "phase_mark_event_ordinal": 4}
+# What a correction may change: what was read or typed on one row (event links
+# included), and the values of the whole visit (event_id "*"). The attempts, their
+# phases and repeat links come from the visit rules and are never edited.
+ROW_COLUMNS = ("status", "sbp_mmhg", "dbp_mmhg", "pulse_rate_bpm", "note",
+               "device_session_id", *CODES)
+VISIT_COLUMNS = ("pilot", "led_readjusted")
+PARTICIPANT = "participant."       # visit value of a participant field, session 1
+# A logger may still be decoding raw.bin (no file grows then): a recording counts as
+# interrupted only this long after its last write.
+IDLE_S = 600
 
 
 class FinalizeError(ValueError):
@@ -57,15 +98,6 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def recordings(visit):
-    """Recording folders of the visit (``cal*``, ``meas*``) in name order."""
-    from software.session_app.prep import RECORDING
-
-    return sorted((p for p in Path(visit).iterdir()
-                   if p.is_dir() and RECORDING.fullmatch(p.name)),
-                  key=lambda p: (p.name[:3], int(p.name.lstrip("calmeas") or 0)))
-
-
 def interim_dir(interim_root, visit):
     visit = Path(visit)
     return Path(interim_root) / visit.parent.name / visit.name
@@ -77,13 +109,13 @@ INTERRUPTED = "no_manifest"
 
 def verify(visit):
     """{recording name: None, ``INTERRUPTED`` or the integrity problem}. A
-    recording without a manifest (the logger stopped abnormally) is kept, listed
-    as interrupted and not ingested; any other failure stops the finalizer."""
+    recording without a readable manifest (the logger stopped abnormally) is kept,
+    listed as interrupted and not ingested; any other failure stops the finalizer."""
     from software.device.session_ingest import IngestError, verify_recording
 
-    out = {}
+    out, open_ended = {}, without_manifest(visit)
     for rec in recordings(visit):
-        if not (rec / "session_manifest.json").exists():
+        if rec.name in open_ended:
             out[rec.name] = INTERRUPTED
             continue
         try:
@@ -94,15 +126,143 @@ def verify(visit):
     return out
 
 
+def interrupted(visit):
+    """The recordings without a manifest that the journal declares interrupted."""
+    declared = {e["recording"] for e in read_journal(visit)
+                if e.get("type") == "recording_interrupted"}
+    return [name for name in without_manifest(visit) if name in declared]
+
+
+def declare_interrupted(visit, recording, reason, by, idle_s=IDLE_S):
+    """Journal that ``recording`` ended without a manifest and will not get one.
+    Its bytes are kept. Refused while its logger may still be closing it."""
+    visit = Path(visit)
+    _signed(reason, by)
+    if recording not in without_manifest(visit):
+        raise FinalizeError(f"{recording} is not a recording without a manifest")
+    if not (visit / recording / "session_metadata.json").is_file():
+        raise FinalizeError(f"{recording} has no session_metadata.json")
+    files = [*(visit / recording).iterdir(), visit / f"logger_console_{recording}.txt"]
+    idle = time.time() - max(p.stat().st_mtime for p in files if p.is_file())
+    if idle < idle_s:
+        raise FinalizeError(f"{recording} was written {idle:.0f} s ago and its logger may "
+                            f"still be closing it: wait until {idle_s} s have passed")
+    return append_journal(visit, {"type": "recording_interrupted", "recording": recording,
+                                  "reason": reason, "by": by})
+
+
+def recording_start_utc(visit, recording):
+    """When a recording began, from the visit clock of the journal (its zero is the
+    creation of visit.json, to within a second)."""
+    info = json.loads((Path(visit) / "visit.json").read_text(encoding="utf-8"))
+    for e in read_journal(visit):
+        if e.get("type") == "recording_started" and e.get("recording") == recording:
+            return (datetime.fromisoformat(info["created_utc"])
+                    + timedelta(seconds=e["t_s"])).isoformat()
+    raise FinalizeError(f"the session journal does not say when {recording} began")
+
+
 # 2 ----------------------------------------------------------------------------------
 def read_rows(cuff_log):
     with open(cuff_log, newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
 
 
+def cuff_log_text(rows):
+    """The canonical text of a cuff log: cuff-log-v2, LF, UTF-8."""
+    from software.device.session_ingest import CUFF_COLUMNS_V2
+
+    out = io.StringIO(newline="")
+    writer = csv.DictWriter(out, fieldnames=CUFF_COLUMNS_V2, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def text_sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def write_outputs(folder, ledger, text=None):
+    """``cuff_log.csv`` (``text``, or the rows of the visit rules) and
+    ``exceptions.json`` of a visit. A file already there with other content, cut by a
+    crash or edited, is kept under another name. Returns the fields of the
+    ``outputs_written`` journal line, the text of the log among them."""
+    text = cuff_log_text(ledger.cuff_log_rows()) if text is None else text
+    for name, content in ((CUFF_LOG, text), (EXCEPTIONS, json.dumps(
+            ledger.exceptions(), indent=2, ensure_ascii=False))):
+        path, data = Path(folder) / name, content.encode("utf-8")
+        if path.exists():
+            if path.read_bytes() == data:
+                continue
+            path.rename(path.with_name(f"{name}.{stamp()}.old"))
+        with open(path, "xb") as handle:
+            handle.write(data)
+    return {"cuff_rows": len(_parse(text)), "sha256": text_sha(text), "text": text}
+
+
+def paper_answer(text):
+    """What the paper form has for an attempt, as typed: ``120/80 66`` (SBP/DBP and
+    pulse, the pulse optional), ``no_result`` or ``device_error``."""
+    text = str(text).strip()
+    if text in ("no_result", "device_error"):
+        return {"status": text}
+    match = re.fullmatch(r"(\d{2,3})\s*/\s*(\d{2,3})(?:\s+(\d{2,3}))?", text)
+    if not match:
+        raise FinalizeError(f"cannot read {text!r}: type 120/80 66, no_result or device_error")
+    sbp, dbp, pulse = (None if v is None else int(v) for v in match.groups())
+    return {"status": "valid", "sbp": sbp, "dbp": dbp, "pulse": pulse}
+
+
+def left_open(visit, config):
+    """The attempt that was open when the app died, or None."""
+    from software.session_app.visit import Visit
+
+    return Visit.from_journal(read_journal(visit), config).open_attempt
+
+
+def rebuild(visit, config, paper=None, by=None):
+    """Make the outputs of the visit what its journal says (``write_outputs``): the
+    last journaled text of the cuff log, or, when the app died before it wrote one,
+    the visit rules replayed on the journal. When an attempt was still open then,
+    ``paper`` says what the paper form has for it: ``{"status", "sbp", "dbp",
+    "pulse", "note"}``, or ``{"abort": reason, "inflated": bool}`` when it has no
+    result; ``by`` is the code of who read the form. Those lines join the journal
+    first, marked ``paper_form``."""
+    from software.session_app.visit import Visit
+
+    visit, entries = Path(visit), read_journal(visit)
+    ledger, known, path = Visit.from_journal(entries, config), journaled_text(visit), \
+        visit / CUFF_LOG
+    if known is not None and path.is_file() and path.read_bytes() == known.encode("utf-8"):
+        raise FinalizeError("cuff_log.csv is what the session journal says: nothing to "
+                            "rebuild")
+    left = ledger.open_attempt if known is None else None
+    if left is not None:
+        if paper is None:
+            raise FinalizeError(f"{left.key} ({left.phase}) was still open when the app "
+                                "stopped: say what the paper form has for it")
+        _signed("paper form", by)
+        now = max(e["t_s"] for e in entries if e.get("t_s") is not None)
+        if "abort" in paper:
+            ledger.abort(now, paper["abort"], paper["inflated"])
+        else:
+            ledger.label(now=now, confirm=True, deviation_reason=(
+                "the app stopped during this attempt" if left.needs_deviation_reason
+                else None), **paper)
+        for entry in ledger.journal[len(entries):]:
+            append_journal(visit, {**entry, "paper_form": by})
+    elif paper is not None:
+        raise FinalizeError("no attempt was open when the app stopped")
+    fields = write_outputs(visit, ledger, known)
+    return append_journal(visit, {"type": "outputs_written", "rebuilt": True, **fields})
+
+
 def reconcile(visit, rows):
     """Problems of the cuff-log rows against the decode.json of their recordings
-    (empty when every ordinal checks out)."""
+    (empty when every ordinal checks out). A recording declared interrupted has no
+    decode.json: only the reuse of an ordinal is checked there."""
+    lost = interrupted(visit)
     decodes, problems, used = {}, [], {}
     for row in rows:
         name = row["recording"]
@@ -112,23 +272,26 @@ def reconcile(visit, rows):
                              if path.is_file() else None)
         decode = decodes[name]
         where = f"{row['event_id']} ({name})"
-        if decode is None:
-            problems.append(f"{where}: recording has no decode.json")
-            continue
-        session = next((s for s in decode["sessions"]
-                        if str(s["session_id"]) == row["device_session_id"]), None)
-        if session is None:
-            problems.append(f"{where}: MCU session {row['device_session_id']} not in "
-                            "decode.json")
-            continue
-        events = {e["event_ordinal"]: e["data"][0] for e in session["events"]}
+        events = None
+        if name not in lost:
+            if decode is None:
+                problems.append(f"{where}: recording has no decode.json (declare it "
+                                "interrupted if its logger was killed)")
+                continue
+            session = next((s for s in decode["sessions"]
+                            if str(s["session_id"]) == row["device_session_id"]), None)
+            if session is None:
+                problems.append(f"{where}: MCU session {row['device_session_id']} not in "
+                                "decode.json")
+                continue
+            events = {e["event_ordinal"]: e["data"][0] for e in session["events"]}
         for column, code in CODES.items():
             if not row[column]:
                 if column == "t0_event_ordinal":
                     problems.append(f"{where}: no t0 ordinal")
                 continue
             ordinal = int(row[column])
-            if events.get(ordinal) != code:
+            if events is not None and events.get(ordinal) != code:
                 problems.append(f"{where}: {column} {ordinal} is not an event of code "
                                 f"{code} (found {events.get(ordinal)})")
             key = (name, row["device_session_id"], ordinal)
@@ -139,61 +302,184 @@ def reconcile(visit, rows):
 
 
 def append_journal(visit, entry):
-    """One line appended to the session journal (the app's own journal file)."""
-    entry = {"t_utc": datetime.now(timezone.utc).isoformat(), **entry}
-    with open(Path(visit) / JOURNAL, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    return entry
+    """One line appended to the session journal (the app's own journal file). When
+    the app died while writing its last line, a ``journal_reopened`` line comes
+    first, so that the broken one is known for what it is (``read_journal``)."""
+    path = Path(visit) / JOURNAL
+    read_journal(visit)                # any other damage stops here
+    now = {"t_utc": datetime.now(timezone.utc).isoformat()}
+    lines, before = [{**now, **entry}], journal_lines(visit)
+    unfinished = path.is_file() and path.read_bytes()[-1:] not in (b"", b"\n")
+    if unfinished or (before and before[-1][1] is None):
+        lines.insert(0, {**now, "type": "journal_reopened"})
+    with open(path, "a", encoding="utf-8", newline="\n") as handle:
+        handle.write(("\n" if unfinished else "")
+                     + "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in lines))
+    return lines[-1]
+
+
+def _signed(reason, by):
+    if not str(reason or "").strip():
+        raise FinalizeError("a reason is needed")
+    if not str(by or "").strip():
+        raise FinalizeError("the code of the person who records this is needed")
+
+
+def journaled_text(visit):
+    """The cuff log as the journal last recorded it, or None (a log written before
+    the journal kept its text)."""
+    found = [e["text"] for e in read_journal(visit) if "text" in e and e.get("type") in (
+        "outputs_written", "cuff_log_corrected", "cuff_log_locked")]
+    return found[-1] if found else None
 
 
 def lock_cuff_log(visit):
-    """Journal the SHA-256 of the cuff log after a clean reconcile; returns it.
-    Locking the same content again changes nothing; other content after a lock
-    needs ``correct_cuff_log`` (old and new hash and the reason in the journal)."""
+    """Journal the SHA-256 and the text of the cuff log after a clean reconcile;
+    returns the hash. Locking the same content again changes nothing. Content that
+    is not what the journal last recorded is refused: ``correct_cuff_log`` records
+    a change with its reason."""
     path = Path(visit) / CUFF_LOG
-    problems = reconcile(visit, read_rows(path))
-    if problems:
-        raise FinalizeError("; ".join(problems))
-    digest, earlier = sha256_file(path), locked_sha(visit)
-    if earlier == digest:
-        return digest
-    if earlier is not None:
-        raise FinalizeError("cuff_log.csv changed after it was locked: record the "
-                            "correction (correct_cuff_log) with its reason")
-    append_journal(visit, {"type": "cuff_log_locked", "sha256": digest})
-    return digest
-
-
-def correct_cuff_log(visit, reason):
-    """A hand correction of a locked cuff log (spec 7): journal the old and new
-    hash with the reason, then lock the new content."""
-    if not str(reason).strip():
-        raise FinalizeError("a correction needs its reason")
-    path = Path(visit) / CUFF_LOG
-    problems = reconcile(visit, read_rows(path))
-    if problems:
-        raise FinalizeError("; ".join(problems))
+    known = journaled_text(visit)
+    if known is None and any(e.get("type") == "visit_created" for e in read_journal(visit)):
+        raise FinalizeError("the app stopped before it wrote cuff_log.csv: rebuild it from "
+                            "the journal first")
     digest = sha256_file(path)
-    append_journal(visit, {"type": "cuff_log_corrected", "old_sha256": locked_sha(visit),
-                           "new_sha256": digest, "reason": reason})
-    append_journal(visit, {"type": "cuff_log_locked", "sha256": digest})
+    if known is not None and text_sha(known) != digest:
+        raise FinalizeError("cuff_log.csv was changed outside the app: record the change "
+                            "with its reason, or rebuild the file from the journal")
+    problems = reconcile(visit, read_rows(path))
+    if problems:
+        raise FinalizeError("; ".join(problems))
+    if locked_sha(visit) != digest:
+        append_journal(visit, {"type": "cuff_log_locked", "sha256": digest,
+                               "text": path.read_bytes().decode("utf-8")})
     return digest
 
 
-def locked_sha(visit):
-    """SHA-256 of the cuff log as locked in the journal, or None."""
-    path = Path(visit) / JOURNAL
-    if not path.is_file():
-        return None
-    found = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if entry.get("type") == "cuff_log_locked":
-            found = entry["sha256"]
-    return found
+def visit_facts(visit):
+    """What the session index says of the visit besides its cuffs: pilot, the
+    participant fields and the inter-arm result (session 1), after corrections."""
+    from software.session_app.prep import VISIT_FILE
+
+    info = json.loads((Path(visit) / VISIT_FILE).read_text(encoding="utf-8"))
+    facts = {"pilot": info.get("pilot"), "participant": info.get("participant")}
+    for c in corrections(visit):
+        if c["event_id"] == "*" and c["column"] == "pilot":
+            facts["pilot"] = c["new"] == "1"
+        elif c["event_id"] == "*" and c["column"].startswith(PARTICIPANT):
+            name = c["column"][len(PARTICIPANT):]
+            facts["participant"] = {**facts["participant"], name: c["new"]}
+    entries = read_journal(visit)
+    arms = [e for e in entries if e.get("type") == "interarm"]
+    skipped = [e["reason"] for e in entries if e.get("type") == "left_arm_skipped"]
+    facts["interarm"] = {k: arms[-1][k] for k in ("right", "left", "sbp_difference_mmhg",
+                                                  "interarm_diff")} if arms else None
+    facts["left_arm_skipped"] = skipped[-1] if skipped else None
+    return facts
+
+
+def correct_cuff_log(visit, reason, by, changes=None, config=None):
+    """Change values of the cuff log (spec 7 and 10.3) and lock the result.
+
+    ``changes``: dicts with ``event_id``, ``column`` (``ROW_COLUMNS``) and ``new``;
+    ``event_id`` "*" for a value of the whole visit (``VISIT_COLUMNS``, or
+    ``participant.<field>`` in session 1, checked against ``config``). Without
+    ``changes`` the file was edited by hand and the differences from the journaled
+    text are the changes. The whole new log must pass the checks of the ingest and
+    ``reconcile``. The journal gets every old and new value, the reason, the code
+    ``by`` and the new text, then the lock. Returns the new hash."""
+    from software.device.session_ingest import read_cuff_log
+    from software.session_app.prep import decimal, whole
+
+    visit, path = Path(visit), Path(visit) / CUFF_LOG
+    _signed(reason, by)
+    known = journaled_text(visit)
+    text = path.read_bytes().decode("utf-8")
+    if changes is None:
+        if known is None:
+            raise FinalizeError("the journal has no earlier text of cuff_log.csv to compare "
+                                "with")
+        rows, edited = _parse(known), _parse(text)
+        if [list(r) for r in rows] != [list(r) for r in edited] or \
+                [r["event_id"] for r in rows] != [r["event_id"] for r in edited]:
+            raise FinalizeError("the edited file has other rows or columns than the journaled "
+                                "one: attempts are never added, removed or reordered")
+        listed = [{"event_id": r["event_id"], "column": c, "new": n[c]}
+                  for r, n in zip(rows, edited) for c in r if r[c] != n[c]]
+        # A visit value is the same on every row: one change, not one per row.
+        same = {c["column"]: c["new"] for c in listed if c["column"] in VISIT_COLUMNS}
+        changes = [c for c in listed if c["column"] not in VISIT_COLUMNS] + [
+            {"event_id": "*", "column": k, "new": v} for k, v in same.items()]
+    else:
+        if known is not None and known != text:
+            raise FinalizeError("cuff_log.csv was changed outside the app: record the change "
+                                "with its reason, or rebuild the file from the journal")
+        rows, edited = _parse(text), None
+    facts, done = visit_facts(visit), []
+    for change in changes:
+        event, column, value = (change[k] for k in ("event_id", "column", "new"))
+        if event == "*" and column.startswith(PARTICIPANT):
+            if column.endswith(("_years", "_cm")):   # typed as text
+                value = decimal(value, column)
+                value = whole(value) if column.endswith("_years") else value
+            old = _participant_value(facts, column[len(PARTICIPANT):], value, config)
+        elif event == "*" and column in VISIT_COLUMNS:
+            value = str(value)
+            if value not in ("0", "1"):
+                raise FinalizeError(f"{column} is 0 or 1")
+            old = rows[0][column] if rows else None
+            if column == "pilot" and old is None:
+                old = {True: "1", False: "0"}.get(facts["pilot"])
+            for row in rows:
+                row[column] = value
+        elif column in ROW_COLUMNS and any(r["event_id"] == event for r in rows):
+            value = str(value)
+            row = next(r for r in rows if r["event_id"] == event)
+            old, row[column] = row[column], value
+        else:
+            raise FinalizeError(f"{column} of {event} cannot be corrected here")
+        if old != value:
+            done.append({"event_id": event, "column": column, "old": old, "new": value})
+    if edited is not None and rows != edited:
+        raise FinalizeError(f"{', '.join(VISIT_COLUMNS)} must be the same on every row")
+    new_text = cuff_log_text(rows)
+    if not done:
+        if new_text != text:           # rewritten by another program, no value changed
+            path.write_bytes(new_text.encode("utf-8"))
+        return lock_cuff_log(visit)
+    trial = path.with_name(CUFF_LOG + ".new")
+    trial.write_bytes(new_text.encode("utf-8"))
+    try:
+        for name in sorted({r["recording"] for r in rows}):
+            read_cuff_log(trial, name)
+        problems = reconcile(visit, rows)
+        if problems:
+            raise FinalizeError("; ".join(problems))
+        trial.replace(path)
+    finally:
+        trial.unlink(missing_ok=True)
+    digest = sha256_file(path)
+    append_journal(visit, {"type": "cuff_log_corrected", "old_sha256": text_sha(known or text),
+                           "new_sha256": digest, "reason": reason, "by": by,
+                           "changes": done, "text": new_text})
+    append_journal(visit, {"type": "cuff_log_locked", "sha256": digest, "text": new_text})
+    return digest
+
+
+def _parse(text):
+    return list(csv.DictReader(io.StringIO(text, newline="")))
+
+
+def _participant_value(facts, name, value, config):
+    """The old value of a participant field; the new one must pass the checks of the
+    preparation screen."""
+    from software.session_app import prep
+
+    record = facts["participant"]
+    if record is None or name not in record:
+        raise FinalizeError(f"this visit has no participant field {name!r}")
+    facts["participant"] = prep.participant_record(config, {**record, name: value})
+    return record[name]
 
 
 # 3 ----------------------------------------------------------------------------------
@@ -205,7 +491,8 @@ def runs_of(rec):
 
 def ingest(visit, interim_root, config_path, now=None):
     """Run device_session for every recording with a verified manifest and every
-    MCU session; returns the output folders. The cuff log must be locked."""
+    MCU session, and a label-only table for each interrupted recording with a cuff;
+    returns the output folders. The cuff log must be locked."""
     from scripts import device_session
 
     visit = Path(visit)
@@ -217,11 +504,16 @@ def ingest(visit, interim_root, config_path, now=None):
     if broken:
         raise FinalizeError(f"recordings fail their integrity check: {broken}")
     base = interim_dir(interim_root, visit) / f"ingest_{stamp(now)}"
-    outs = []
+    outs, with_cuff = [], {r["recording"] for r in read_rows(cuff_log)}
     for name, problem in checked.items():
-        if problem is not None:
-            continue
         rec = visit / name
+        if problem is not None:
+            if name in with_cuff:
+                out = base / f"{name}_interrupted"
+                device_session.run_interrupted(rec, cuff_log, config_path, out,
+                                               recording_start_utc(visit, name))
+                outs.append(out)
+            continue
         for k, _ in runs_of(rec):
             out = base / f"{name}_s{k}"
             device_session.run(rec, cuff_log, config_path, out, session_index=k)
@@ -241,7 +533,8 @@ def ingest(visit, interim_root, config_path, now=None):
 
 # 4 ----------------------------------------------------------------------------------
 def index(visit, outs):
-    """Write ``session_index.json`` (new file) for the visit."""
+    """Write the session index of the visit: ``session_index.json``, or the next
+    revision beside the earlier ones, which stay."""
     from software.device.session_index import build_session_index
 
     visit = Path(visit)
@@ -256,10 +549,13 @@ def index(visit, outs):
     broken = {n: p for n, p in checked.items() if p not in (None, INTERRUPTED)}
     if broken:
         raise FinalizeError(f"recordings fail their integrity check: {broken}")
-    good = [visit / n for n, p in checked.items() if p is None]
-    expected = [(rec.name, k) for rec in good for k, _ in runs_of(rec)]
-    sources = {json.loads((rec / "session_metadata.json").read_text(
-        encoding="utf-8"))["source_type"] for rec in good}
+    with_cuff = {r["recording"] for r in read_rows(cuff_log)}
+    expected = [(n, k) for n, p in checked.items() if p is None
+                for k, _ in runs_of(visit / n)] + [
+        (n, None) for n in interrupted(visit) if n in with_cuff]
+    sources = {json.loads((visit / n / "session_metadata.json").read_text(
+        encoding="utf-8"))["source_type"] for n in checked
+        if (visit / n / "session_metadata.json").is_file()}
     if len(sources) != 1:
         raise FinalizeError(f"recordings of one visit with sources {sorted(sources)}")
     result = build_session_index([r["event_id"] for r in read_rows(cuff_log)],
@@ -267,29 +563,22 @@ def index(visit, outs):
                                  # As the feature table writes them (null -> "").
                                  identity=(info["subject_id"] or "", info["session_id"] or "",
                                            sources.pop()),
-                                 expected_runs=expected)
+                                 expected_runs=expected, facts={
+                                     **visit_facts(visit), "corrections": corrections(visit),
+                                     "interrupted_recordings": without_manifest(visit)})
+    before = current_index(visit)
+    result["revision"] = 1 if before is None else index_revision(before) + 1
+    result["replaces"] = None if before is None else {"file": before.name,
+                                                      "sha256": sha256_file(before)}
     result["created_utc"] = datetime.now(timezone.utc).isoformat()
     result["ingest_dirs"] = [str(Path(o)) for o in outs]
-    result["interrupted_recordings"] = sorted(n for n, p in checked.items()
-                                              if p == INTERRUPTED)
-    with open(visit / INDEX, "x", encoding="utf-8") as handle:
-        json.dump(result, handle, indent=2, sort_keys=True)
+    with open(visit / index_name(result["revision"]), "x", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2, sort_keys=True, ensure_ascii=False)
         handle.write("\n")
     return result
 
 
 # 5 ----------------------------------------------------------------------------------
-def _journal_entries(visit):
-    path = Path(visit) / JOURNAL
-    out = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-        try:
-            out.append(json.loads(line))
-        except ValueError:
-            out.append({"type": "unreadable_line"})
-    return out
-
-
 def _table(headers, rows):
     head = "".join(f"<th>{html.escape(str(h))}</th>" for h in headers)
     body = "".join("<tr>" + "".join(f"<td>{html.escape('' if v is None else str(v))}</td>"
@@ -308,7 +597,7 @@ def report(visit, interim_root, outs, now=None):
     visit = Path(visit)
     info = json.loads((visit / "visit.json").read_text(encoding="utf-8"))
     rows = read_rows(visit / CUFF_LOG)
-    entries = _journal_entries(visit)
+    entries = read_journal(visit)
     folder = interim_dir(interim_root, visit) / f"report_{stamp(now)}"
     folder.mkdir(parents=True)
     features = []
@@ -337,6 +626,12 @@ def report(visit, interim_root, outs, now=None):
                     [(r["event_id"], r["phase"], r["status"], r["sbp_mmhg"], r["dbp_mmhg"],
                       r["safety_stop"], r["repeat_of_event_id"], r["repeat_reason"])
                      for r in rows]),
+             "<h2>Sửa sau buổi</h2>",
+             _table(("Lượt", "Cột", "Giá trị cũ", "Giá trị mới", "Lý do", "Người sửa (mã)"),
+                    [[c[k] for k in ("event_id", "column", "old", "new", "reason", "by")]
+                     for c in corrections(visit)]),
+             "<p>Bản ghi bị ngắt, chỉ giữ nhãn: "
+             f"{html.escape(', '.join(interrupted(visit)) or 'không có')}.</p>",
              "<h2>Tính được và cờ (chỉ mô tả, không loại khỏi phân tích chính)</h2>",
              _table(("Lượt ingest", "Lượt", "Cờ"),
                     [(name, r.get("event_id"), r.get("flags")) for name, r in features]),
@@ -346,21 +641,27 @@ def report(visit, interim_root, outs, now=None):
                         {k: v for k, v in e.items() if k not in ("type", "key")},
                         ensure_ascii=False)[:200]) for e in attempts])]
     (folder / "report.html").write_text("\n".join(parts), encoding="utf-8")
-    form = form_html(info, entries, rows)
+    form = form_html(info, entries, rows, visit_facts(visit))
     (folder / "form_A4.html").write_text(form, encoding="utf-8")
     return folder
 
 
-def form_html(info, entries, rows):
+def form_html(info, entries, rows, facts):
     """The paper form (session record form sections A and C), filled for signing."""
     start = next((e for e in entries if e.get("type") == "preparation"), {})
+    person = facts["participant"] or {}
     a = [("Mã người tham gia", info["subject_id"]), ("Buổi", info["session_id"]),
          ("Ngày tạo buổi (UTC)", info.get("created_utc")),
          ("Người vận hành (mã)", start.get("operator")),
          ("Người theo dõi (mã)", start.get("monitor")),
          ("Nhiệt độ phòng (°C)", start.get("room_temp_c")),
          ("Mã bo", start.get("board")), ("Firmware", start.get("firmware")),
-         ("Config ứng dụng", start.get("config_version"))]
+         ("Config ứng dụng", start.get("config_version")),
+         ("Pilot hay thu chính", {True: "pilot", False: "thu chính"}.get(facts["pilot"])),
+         *((text, person[name]) for name, text in (
+             ("age_years", "Tuổi"), ("sex", "Giới tính"), ("handedness", "Tay thuận"),
+             ("arm_circumference_cm", "Chu vi bắp tay phải (cm)"),
+             ("cuff_size", "Cỡ vòng bít")) if name in person)]
     c = [(r["event_id"], r["phase"], r["status"], r["sbp_mmhg"], r["dbp_mmhg"],
           r["pulse_rate_bpm"], r["repeat_of_event_id"], r["repeat_reason"],
           r["safety_stop"], r["note"]) for r in rows]
@@ -434,12 +735,21 @@ def status(visit, interim_root=None):
                 for p in sorted((visit / BACKUPS).glob("*.json"))] if (
         visit / BACKUPS).is_dir() else []
     verified = [r for r in receipts if r.get("verified")]
-    log, index = visit / CUFF_LOG, visit / INDEX
-    # Closed only when a verified backup holds the current index (taken after the
-    # ingest and the report, not before).
-    current = sha256_file(index) if index.is_file() else None
-    closed = current is not None and any(r["files"].get(f"raw/{INDEX}") == current
-                                         for r in verified)
-    return {"recordings": verify(visit), "cuff_log": log.is_file(),
-            "cuff_log_locked": log.is_file() and locked_sha(visit) == sha256_file(log),
-            "indexed": index.is_file(), "backed_up": bool(verified), "closed": closed}
+    log, newest, known = visit / CUFF_LOG, current_index(visit), journaled_text(visit)
+    digest = sha256_file(log) if log.is_file() else None
+    # Indexed: the newest index describes the visit as it stands, so a correction asks
+    # for a new ingest. Closed: a verified backup, taken after that ingest, holds it.
+    try:
+        indexed = newest is not None and check_visit_folder(newest) is not None
+    except SessionIndexError:
+        indexed = False
+    closed = indexed and any(r["files"].get(f"raw/{newest.name}") == sha256_file(newest)
+                             for r in verified)
+    return {"recordings": verify(visit), "interrupted": interrupted(visit),
+            "cuff_log": digest is not None,
+            "changed_outside": None not in (digest, known) and digest != text_sha(known),
+            "cuff_log_locked": digest is not None and digest == locked_sha(visit),
+            "indexed": indexed,
+            "index": newest.name if newest is not None else None,
+            "corrections": len(corrections(visit)),
+            "backed_up": bool(verified), "closed": closed}

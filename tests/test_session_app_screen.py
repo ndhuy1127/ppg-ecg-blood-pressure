@@ -1,16 +1,21 @@
 """Screens of the session app without the window (SYNTHETIC demo device)."""
 
+import ast
 import json
+import re
+import time
 from pathlib import Path
 
 import pytest
 
 from scripts import session_app
 from software.device import session_ingest as si
-from software.session_app.visit import Visit, VisitError
+from software.session_app import prep
+from software.session_app.visit import NeedsConfirmation, Visit, VisitError
+from tests.device_fixtures import cuff_row, latency_files, write_cuff_log
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = json.loads((ROOT / "configs/session_app/session_app_v1.json").read_text(
+CONFIG = json.loads((ROOT / "configs/session_app/session_app_v2.json").read_text(
     encoding="utf-8"))
 
 
@@ -18,7 +23,7 @@ class ClockedDemo(session_app.DemoLink):
     """The demo link with a clock the test sets."""
 
     def __init__(self, folder, name="demo"):
-        super().__init__(folder, minutes=12, name=name)
+        super().__init__(folder, minutes=5, name=name)
         self.t = 0.0
 
     def now(self):
@@ -51,6 +56,11 @@ def cuff(core, t, **kw):
     run_to(core, t + 50)
 
 
+def valid(core, sbp, dbp):
+    core.act("result_shown")
+    return core.act("label", "valid", sbp=sbp, dbp=dbp, pulse=66)
+
+
 def test_a_short_session_writes_journal_and_a_cuff_log_the_ingest_reads(core, tmp_path):
     run_to(core, 1.0)
     assert core.visit.device_session_id == 1
@@ -63,13 +73,16 @@ def test_a_short_session_writes_journal_and_a_cuff_log_the_ingest_reads(core, tm
     run_to(core, 3.0)
     core.cuff_end()
     run_to(core, 60.0)
-    assert core.act("label", "valid", sbp=121, dbp=79) == []
+    assert valid(core, 121, 79) == []
+    # The device time of the events reaches the visit (motion window, SAP section 2).
+    first = core.visit.attempt("E01")
+    assert 0 < first.t0_us - first.motion_us <= 60_000_000
     run_to(core, 100.0)
     with pytest.raises(VisitError, match="rest at least"):
         core.open_attempt("M0", repeat_of="E01", repeat_reason="observed_motion")
     run_to(core, 200.0)
     cuff(core, 200.0, repeat_of="E01", repeat_reason="observed_motion")
-    core.act("label", "valid", sbp=118, dbp=77)
+    valid(core, 118, 77)
     status, rows = core.finish()
     assert status == "demo stopped" and rows == 2
     cuffs = si.read_cuff_log(tmp_path / "cuff_log.csv", "demo")
@@ -91,31 +104,88 @@ def test_a_short_session_writes_journal_and_a_cuff_log_the_ingest_reads(core, tm
 def test_one_visit_clock_and_journal_across_recordings(core, tmp_path):
     run_to(core, 1.0)
     cuff(core, 1.0)
-    core.act("label", "valid", sbp=120, dbp=80)
+    valid(core, 120, 80)
     first = core.link.recording
     core.link.stop()
     core.attach(ClockedDemo(tmp_path, name="demo2"), "meas")
     run_to(core, 200.0)                         # the rest counts across recordings
     cuff(core, 200.0)
-    core.act("label", "valid", sbp=119, dbp=79)
-    rows = core.visit.cuff_log_rows(pilot=0)
+    valid(core, 119, 79)
+    rows = core.visit.cuff_log_rows()
     assert [r["recording"] for r in rows] == [first, "demo2"]
     assert core.recordings == ["demo", "demo2"]
 
 
-def test_the_window_builds(core):
+def widgets(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from widgets(child)
+
+
+@pytest.fixture
+def root():
+    """A hidden Tk window; the test is skipped only where there is no display."""
     tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    root.withdraw()
-    try:
-        session_app.build_window(core, root)
-        for _ in range(3):
-            root.update()
-    finally:
-        root.destroy()
+    for attempt in range(5):
+        try:
+            window = tk.Tk()
+            break
+        except tk.TclError as exc:
+            if "display" in str(exc):
+                pytest.skip(str(exc))
+            # Windows now and then fails to read the Tcl files while other tests run.
+            if attempt == 4:
+                raise
+            time.sleep(0.2)
+    window.withdraw()
+    yield window
+    window.destroy()
+
+
+def test_the_window_builds_and_the_stop_button_fits_a_small_screen(core, root):
+    session_app.build_window(core, root)
+    for _ in range(3):
+        root.update()
+    # 1366 x 768 is the smallest screen (spec section 3); about 70 px go to the
+    # title bar and the task bar.
+    columns = [w for w in root.winfo_children() if w.pack_info()["side"] == "left"]
+    assert len(columns) == 2
+    assert max(w.winfo_reqheight() for w in columns) <= 768 - 70
+    assert sum(w.winfo_reqwidth() for w in root.winfo_children()) <= 1366
+    stop = next(w for w in columns[1].winfo_children() if "text" in w.keys())
+    assert stop.cget("text") == "DỪNG BUỔI"
+
+
+def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
+    from tkinter import messagebox, simpledialog
+
+    monkeypatch.setattr(simpledialog, "askstring", lambda *a, **k: "cuff tuột")
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **k: False)
+
+    def redraw():                      # the window redraws every 50 ms
+        root.after(120, root.quit)
+        root.mainloop()
+    session_app.build_window(core, root)
+    found = {str(w.cget("text")): w for w in widgets(root) if "text" in w.keys()}
+    entry = {name: found[name].master.winfo_children()[1] for name in ("SBP", "Mạch")}
+    core.open_attempt("M0")
+    root.update()
+    entry["SBP"].insert(0, "118")
+    entry["Mạch"].insert(0, "66")
+    found["Hủy lượt (không nhãn)"].invoke()
+    assert core.visit.open_attempt is None
+    assert [e.get() for e in entry.values()] == ["", ""]
+    # Closed by an MCU restart: the next redraw clears them.
+    core.open_attempt("M0")
+    redraw()
+    entry["SBP"].insert(0, "121")
+    redraw()
+    assert entry["SBP"].get() == "121"
+    core.visit.device_session(1, 1.0)
+    core.visit.device_session(2, 2.0)
+    assert core.visit.open_attempt is None
+    redraw()
+    assert entry["SBP"].get() == ""
 
 
 def test_start_session_checks_the_choices(tmp_path):
@@ -142,26 +212,27 @@ def test_participant_start_is_refused_while_values_are_missing():
         session_app.start_participant({"operator": "A", "monitor": "B"})
 
 
-def test_the_start_screen_builds_and_starts_a_demo(tmp_path, monkeypatch):
-    tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    root.withdraw()
+def test_the_start_screen_builds_and_starts_a_demo(tmp_path, root, monkeypatch):
     monkeypatch.setattr(session_app, "SETTINGS", tmp_path / "settings.json")
     chosen = []
-    try:
-        frame = session_app.build_start_screen(root, chosen.append)
-        root.update()
-        buttons = [w for row in frame.winfo_children() for w in
-                   ([row] + list(row.winfo_children()))
-                   if "text" in w.keys() and str(w.cget("text")) == "Bắt đầu"]
-        buttons[0].invoke()
-        assert chosen == [{"mode": "demo", "session": "S001", "m0_only": False}]
-        assert json.loads((tmp_path / "settings.json").read_text())["mode"] == "demo"
-    finally:
-        root.destroy()
+    frame = session_app.build_start_screen(root, chosen.append)
+    root.update()
+    buttons = [w for row in frame.winfo_children() for w in
+               ([row] + list(row.winfo_children()))
+               if "text" in w.keys() and str(w.cget("text")) == "Bắt đầu"]
+    buttons[0].invoke()
+    assert chosen == [{"mode": "demo", "session": "S001", "m0_only": False}]
+    assert json.loads((tmp_path / "settings.json").read_text())["mode"] == "demo"
+
+
+def refusals():
+    """Every message of ``Visit._refuse``, with X for each value put into it."""
+    tree = ast.parse((ROOT / "software/session_app/visit.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "_refuse":
+            text = node.args[1]
+            parts = text.values if isinstance(text, ast.JoinedStr) else [text]
+            yield "".join(p.value if isinstance(p, ast.Constant) else "X" for p in parts)
 
 
 def test_rule_messages_have_operator_wording():
@@ -174,13 +245,63 @@ def test_rule_messages_have_operator_wording():
     assert session_app.vietnamese("rest at least 120 s between inflations (40 s so far)") \
         == "Phải nghỉ ít nhất 120 s giữa hai lần bơm (mới được 40 s)."
     assert session_app.vietnamese("something new") == "something new"
-    import re
+    texts = list(refusals())
+    assert len(texts) > 40
+    assert [t for t in texts if session_app.vietnamese(t) == t] == []
+    assert session_app.vietnamese("rest at least 300 s between M1 and M2 (40 s left)") \
+        == "Phải nghỉ ít nhất 300 s giữa M1 và M2 (còn 40 s)."
+    # The reason of an automatic stop, shown in the stop dialog.
+    v.label("valid", 60.0, sbp=182, dbp=100)
+    assert session_app.vietnamese(v.stopped).startswith("Số đo 182/100 ở lượt E01 chạm")
+    w = Visit("SYN_DEMO", "S002", CONFIG)
+    w.open("M0", 0.0)
+    w.label("device_error", 60.0)
+    assert session_app.vietnamese(w.stopped) == "Máy cuff báo lỗi ở lượt E01."
+
+
+def test_reminders_and_questions_are_in_the_operator_language():
     source = (ROOT / "software/session_app/visit.py").read_text(encoding="utf-8")
-    refusals = re.findall(r'_refuse\(now, f?"([^"]+)"\)', source)
-    assert refusals
-    for text in refusals:
-        sample = re.sub(r"\{[^}]+\}", "X", text)
-        assert session_app.vietnamese(sample) != sample or "must be one of" in sample, sample
+    kinds = set(re.findall(r'out\.append\(\("(\w+)"', source))
+    assert kinds == set(session_app.REMINDERS)
+    assert session_app.reminder_text("cuff_in_s", -12) == "trễ giờ bấm cuff 12 s"
+    assert "còn 90 s" in session_app.reminder_text("m2_rest_s_left", 90)
+    text = session_app.confirm_text(NeedsConfirmation(["sbp_mmhg"],
+                                                      ["pulse_rate_bpm", "result_shown"]))
+    assert "Ngoài khoảng thường gặp: SBP." in text
+    assert "Còn thiếu: mạch, giờ ra kết quả" in text
+    assert "Ngoài khoảng" not in session_app.confirm_text(NeedsConfirmation([], ["pulse_rate_bpm"]))
+    v = Visit("SYN_DEMO", "S001", CONFIG)
+    for n, (sbp, dbp) in enumerate(((131, 80), (119, 78))):
+        v.open("SCREEN", 200.0 * n)
+        v.label("valid", 200.0 * n + 60, sbp=sbp, dbp=dbp)
+    text = session_app.interarm_text(v.interarm())
+    assert "Tay phải 131/80, tay trái 119/78 mmHg: tâm thu chênh 12 mmHg" in text
+    assert "không phải chẩn đoán" in text
+
+
+def test_measured_rates_warn_outside_the_tolerances_only():
+    line, warning = session_app.rate_text({0xE1: 512.03, 0xF1: 199.5, 0xF2: 200.4}, CONFIG)
+    assert line == "Tốc độ đo được (mẫu/s): ECG 512.03 (+0.01 %)   PPG 199.50 (-0.25 %)"
+    assert warning == ""
+    _, warning = session_app.rate_text({0xE1: 512.6, 0xF1: 193.0}, CONFIG)
+    assert warning == "TỐC ĐỘ LẤY MẪU LỆCH: ECG, PPG"
+    assert session_app.rate_text({}, CONFIG) == ("", "")
+
+
+def test_typed_participant_fields():
+    texts = {"age": "23", "sex": "nữ", "hand": "cả hai", "arm": "27,5", "cuff": " M "}
+    fields = session_app.participant_fields(texts)
+    assert prep.participant_record(CONFIG, fields) == {
+        "age_years": 23, "sex": "female", "handedness": "both",
+        "arm_circumference_cm": 27.5, "cuff_size": "M"}
+    for change, message in (({"age": "17"}, "tuổi"), ({"age": "23,5"}, "tuổi"),
+                            ({"age": "hai ba"}, "tuổi phải là một số"), ({"age": ""}, "tuổi"),
+                            ({"sex": ""}, "giới tính"), ({"hand": ""}, "tay thuận"),
+                            ({"arm": "275"}, "chu vi"), ({"arm": ""}, "chu vi"),
+                            ({"cuff": " "}, "cỡ vòng bít")):
+        with pytest.raises(prep.PrepError, match=message):
+            prep.participant_record(CONFIG, session_app.participant_fields(
+                {**texts, **change}))
 
 
 def test_a_busy_port_is_reported_before_anything_starts(tmp_path, monkeypatch):
@@ -212,6 +333,20 @@ def test_a_trial_can_be_dropped_but_only_under_runs_session_app(tmp_path):
     assert not folder.exists()
 
 
+def test_finalizer_messages_reach_the_operator_in_vietnamese():
+    for message, start in (
+            ("a reason is needed", "Cần ghi lý do"),
+            ("E01 (meas1): recording has no decode.json (declare it interrupted if its logger "
+             "was killed); E02 (meas1): recording has no decode.json (declare it interrupted if "
+             "its logger was killed)", "E01 (meas1): bản ghi không có decode.json"),
+            ("cuff_log.csv was changed outside the app: record the change with its reason, or "
+             "rebuild the file from the journal", "cuff_log.csv khác với bản"),
+            ("E01: DBP must be below SBP", "E01: DBP phải nhỏ hơn SBP")):
+        text = session_app.vietnamese(message)
+        assert text.startswith(start) and "recording" not in text and "change" not in text
+    assert session_app.vietnamese("something new; twice") == "something new; twice"
+
+
 def test_recovery_asks_open_recordings_to_stop(tmp_path):
     (tmp_path / "meas1").mkdir()
     (tmp_path / "meas2").mkdir()
@@ -220,30 +355,30 @@ def test_recovery_asks_open_recordings_to_stop(tmp_path):
     assert (tmp_path / "stop_meas1").exists() and not (tmp_path / "stop_meas2").exists()
 
 
-def test_other_screens_build(tmp_path, core):
-    tk = pytest.importorskip("tkinter")
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    root.withdraw()
-    try:
-        session_app.build_prepare_screen(tk.Toplevel(root), lambda options: None)
-        visit = tmp_path / "SUB001" / "S001"
-        visit.mkdir(parents=True)
-        (visit / "visit.json").write_text(json.dumps({"subject_id": "SUB001",
-                                                      "session_id": "S001"}))
-        session_app.build_after_screen(tk.Toplevel(root), visit, CONFIG)
-        session_app.build_sessions_window(root)
-        # The recording window with the calibration panel of a calibration recording.
-        cal = ClockedCore(Visit("SYN_DEMO", "S001", CONFIG), tmp_path / "c", "demo", CONFIG) \
-            if (tmp_path / "c").mkdir() is None else None
-        cal.attach(ClockedDemo(tmp_path / "c"), "cal")
-        session_app.build_window(cal, tk.Toplevel(root))
-        for _ in range(3):
-            root.update()
-    finally:
-        root.destroy()
+def test_other_screens_build(tmp_path, core, root):
+    from tkinter import Toplevel
+
+    session_app.build_prepare_screen(Toplevel(root), lambda options: None)
+    visit = tmp_path / "SUB001" / "S001"
+    visit.mkdir(parents=True)
+    (visit / "visit.json").write_text(json.dumps({"subject_id": "SUB001",
+                                                  "session_id": "S001"}))
+    session_app.build_after_screen(Toplevel(root), visit, CONFIG)
+    write_cuff_log(visit / "cuff_log.csv", [cuff_row("E01", "M0", 0, recording="meas1")],
+                   v2=True)
+    messages = []
+    box = session_app.build_correction_window(Toplevel(root), visit, CONFIG, messages.append)
+    assert box["choice"].get() == "E01 M0" and box["fields"]["sbp_mmhg"].get() == "120"
+    box["choice"].set(session_app.WHOLE_VISIT)
+    assert list(box["fields"]) == ["pilot", "led_readjusted"]
+    session_app.build_sessions_window(root)
+    # The recording window with the calibration panel of a calibration recording.
+    (tmp_path / "c").mkdir()
+    cal = ClockedCore(Visit("SYN_DEMO", "S001", CONFIG), tmp_path / "c", "demo", CONFIG)
+    cal.attach(ClockedDemo(tmp_path / "c"), "cal")
+    session_app.build_window(cal, Toplevel(root))
+    for _ in range(3):
+        root.update()
 
 
 def test_stop_reason_and_readjust_go_through_act(core):
@@ -280,8 +415,6 @@ def test_calibration_scores_only_a_frozen_window_after_the_sent_codes(tmp_path):
 
 def test_participant_start_creates_the_visit_and_a_calibration_recording(tmp_path,
                                                                         monkeypatch):
-    from software.session_app import prep
-
     fw = tmp_path / "fw.json"
     build = {"env": "esp32s3_devkitc_all_real_fifo", "app_version": "e35208a",
              "elf_sha256": "3a" * 32, "idf_version": "5.5.3",
@@ -290,7 +423,8 @@ def test_participant_start_creates_the_visit_and_a_calibration_recording(tmp_pat
     cfg = json.loads(json.dumps(CONFIG))
     cfg["participant"].update(approved_protocol_version="v0.3", staff=["NV1", "NV2"],
                               cuff_device_model="Model X", spo2_adc_rge=3, boards=["B01"],
-                              research_firmware=str(fw))
+                              research_firmware=str(fw),
+                              ethics_approval={"number": "12/QD", "date": "2026-12-01"})
     cfg["paths"] = {"raw_root": str(tmp_path / "raw"), "interim_root": str(tmp_path / "i")}
     started = []
 
@@ -306,15 +440,34 @@ def test_participant_start_creates_the_visit_and_a_calibration_recording(tmp_pat
 
     monkeypatch.setattr(session_app, "check_port", lambda port: None)
     monkeypatch.setattr(session_app, "LoggerLink", FakeLogger)
+    with pytest.raises(ValueError, match="độ trễ L của ECG"):   # no PAT without L
+        session_app.start_participant({}, cfg)
+    template, ingest = latency_files(tmp_path)
+    monkeypatch.setattr(prep, "TEMPLATE", template)
+    monkeypatch.setattr(prep, "INGEST_CONFIG", ingest)
+    monkeypatch.setattr(session_app, "TEMPLATE", template)
     answers = ["met"] * len(prep.checklist(cfg))
     options = {"operator": "NV1", "monitor": "NV2", "subject": "SUB001", "session": "S001",
                "board": "B01", "build": 0, "room_temp_c": 25.0, "answers": answers,
                "port": "COM4"}
-    core = session_app.start_participant(options, cfg)
     folder = tmp_path / "raw" / "SUB001" / "S001"
-    assert core.folder == folder and (folder / "visit.json").is_file()
+    person = {"age_years": 23, "sex": "male", "handedness": "right",
+              "arm_circumference_cm": 28.0, "cuff_size": "M"}
+    # Pilot or not, and the participant fields, are asked for before anything is made.
+    with pytest.raises(prep.PrepError, match="pilot hay thu chính"):
+        session_app.start_participant({**options, "participant": person}, cfg)
+    with pytest.raises(prep.PrepError, match="tuổi"):
+        session_app.start_participant({**options, "pilot": True}, cfg)
+    assert not folder.exists()
+    options.update(pilot=True, participant=person)
+    core = session_app.start_participant(options, cfg)
+    assert core.folder == folder
+    info = json.loads((folder / "visit.json").read_text(encoding="utf-8"))
+    assert info["pilot"] is True and info["participant"] == person
+    assert info["app"] == cfg["version"] == "session-app-v2"
     name, meta, subject, session = started[0]
     assert name == "cal1" and meta["ppg_led_lock"] is None and subject == "SUB001"
+    assert meta["channels"]["0xE1"]["latency_l_us"] == 32_900
     assert meta["firmware_version"] == "e35208a" and meta["device_id"] == "B01"
     journal = [json.loads(line) for line in
                (folder / "session_journal.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -322,5 +475,14 @@ def test_participant_start_creates_the_visit_and_a_calibration_recording(tmp_pat
     assert prep_entry["operator"] == "NV1" and len(prep_entry["checklist"]["items"]) == \
         len(answers)
     assert core.visit.require_led_lock and core.kind == "cal"
+    assert core.visit.pilot and core.visit.require_ecg_check
     with pytest.raises(prep.PrepError, match="khôi phục"):
         session_app.start_participant(options, cfg)          # the same visit again
+    # Session 2 keeps the choice of session 1.
+    raw = tmp_path / "raw"
+    assert prep.pilot_choice(raw, "SUB001", "S002", True) is True
+    for wrong in (False, None):
+        with pytest.raises(prep.PrepError, match="ở buổi 1 ghi là pilot"):
+            prep.pilot_choice(raw, "SUB001", "S002", wrong)
+    with pytest.raises(prep.PrepError, match="chưa có buổi 1"):
+        prep.pilot_choice(raw, "SUB002", "S002", True)

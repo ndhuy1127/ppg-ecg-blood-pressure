@@ -289,10 +289,11 @@ def test_device_feature_table_has_every_model_column():
 
 def _real(rows):
     """Rows as the device feature table gives them: cuff-log-v2 columns, session 2
-    14 days after session 1 (inside the 7-28 days of SAP section 2)."""
+    14 days after session 1 (inside the 7-28 days of SAP section 2), and the recording
+    names of the app, the same in every visit."""
     return [{**r, "source_type": "DEVICE", "led_readjusted": 0, "pilot": 0,
              "repeat_of_event_id": "", "repeat_reason": "",
-             "recording": f"{r['subject_id']}_{r['session_id']}_rec",
+             "recording": "meas1",
              "session_start_utc": ("2026-12-01T08:00:00+00:00" if r["session_id"] == "S001"
                                    else "2026-12-15T08:00:00+00:00")}
             for r in rows]
@@ -300,16 +301,16 @@ def _real(rows):
 
 def _adjudication(rows, override=None):
     """One ``keep`` entry per recording of ``rows`` (two reviewers, one date);
-    ``override`` maps (subject, recording) to changed fields."""
+    ``override`` maps (subject, raw session, recording) to changed fields."""
     out = {}
     for r in rows:
-        key = (r["subject_id"], r["recording"])
+        key = (r["subject_id"], r["session_id"], r["recording"])
         # The local date at the site (UTC+07:00) of the recording start.
         local = (datetime.fromisoformat(r["session_start_utc"])
                  .astimezone(timezone(timedelta(hours=7))).date().isoformat())
         out.setdefault(key, {
-            "subject_id": key[0], "recording": key[1], "raw_session_id": r["session_id"],
-            "adjudicated_session_id": r["session_id"], "visit_date_local": local,
+            "subject_id": key[0], "recording": key[2], "raw_session_id": key[1],
+            "adjudicated_session_id": key[1], "visit_date_local": local,
             "disposition": "keep",
             "reason": "", "evidence": "appointment log", "reviewer_1": "R1",
             "reviewer_2": "R2", "decided_date": "2027-05-20",
@@ -328,19 +329,49 @@ def _adjudication_file(path, rows, override=None):
     return path
 
 
-def _index_files(folder, rows):
-    """One session_index.json per (subject, session) of ``rows``."""
-    folder.mkdir(parents=True, exist_ok=True)
-    events = {}
+def _visits(folder, rows):
+    """The visit folders of ``rows`` as the finalizer leaves them: an empty table of the
+    calibration recording ``cal1`` and the table of ``meas1``, each with its provenance,
+    the locked cuff log, and the session index. Returns (tables, indexes)."""
+    from software.device.session_ingest import sha256_file
+
+    visits, tables, indexes = {}, [], []
     for r in rows:
-        events.setdefault((r["subject_id"], r["session_id"]), []).append(r["event_id"])
-    paths = []
-    for (subject, session), ids in sorted(events.items()):
-        path = folder / f"{subject}_{session}_index.json"
-        path.write_text(json.dumps({"version": "session-index-v1", "subject_id": subject,
-                                    "session_id": session, "event_ids": sorted(ids)}))
-        paths.append(path)
-    return paths
+        visits.setdefault((r["subject_id"], r["session_id"]), []).append(r)
+    for (subject, session), own in sorted(visits.items()):
+        visit, ingests = folder / subject / session, []
+        for name, part in (("cal1", []), ("meas1", own)):
+            path = visit / "ingest" / name / "cuff_features.csv"
+            path.parent.mkdir(parents=True)
+            _write(path, part or [dict.fromkeys(own[0], "")])
+            if not part:               # the header alone: every such file is the same
+                path.write_text(path.read_text().splitlines()[0] + "\n")
+            _provenance(path, recording=name, session_index=0, subject_id=subject,
+                        session_id=session)
+            tables.append(path)
+            ingests.append({"recording": name, "session_index": 0,
+                            "table_sha256": sha256_file(path)})
+        log = visit / "cuff_log.csv"
+        log.write_text(f"{subject},{session}\n")
+        (visit / "session_journal.jsonl").write_text(json.dumps(
+            {"type": "cuff_log_locked", "sha256": sha256_file(log)}) + "\n")
+        for name in ("cal1", "meas1"):
+            (visit / name).mkdir()
+            (visit / name / "session_manifest.json").write_text("{}")
+        n = int(subject[-2:])
+        person = {} if session != "S001" else {
+            "participant": {"age_years": 20 + n, "sex": ("male", "female")[n % 2],
+                            "handedness": "right", "arm_circumference_cm": 25.0 + n,
+                            "cuff_size": "M"},
+            "interarm": None if n == 2 else {"interarm_diff": n == 5},
+            "left_arm_skipped": "declined" if n == 2 else None}
+        indexes.append(visit / "session_index.json")
+        indexes[-1].write_text(json.dumps({
+            "version": "session-index-v2", "subject_id": subject, "session_id": session,
+            "event_ids": sorted(r["event_id"] for r in own), "ingests": ingests,
+            "cuff_log_sha256": sha256_file(log), "pilot": False, "corrections": [],
+            "interrupted_recordings": [], **person}))
+    return tables, indexes
 
 
 def _write(path, rows):
@@ -667,43 +698,75 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
             run_rq1_analysis.run([path], config_path, folder / "out")
         assert not (folder / "out").exists()
     good = tmp_path / "good"
-    good.mkdir()
     rows = _real(table(8, n=8))
-    path = _write(good / "cuff_features.csv", rows)
-    _provenance(path)
+    tables, indexes = _visits(good, rows)
     adjudication = _adjudication_file(good / "adjudication.csv", rows)
-    indexes = _index_files(good, rows)
     # Real data also need the session adjudication table (SAP section 2).
     with pytest.raises(ValueError, match="adjudication table"):
-        run_rq1_analysis.run([path], config_path, good / "out", session_indexes=indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", session_indexes=indexes)
     from software.device.session_ingest import sha256_file as digest
 
     # Real data need the session indexes, then the adjudication table.
     with pytest.raises(ValueError, match="session index of every session"):
-        run_rq1_analysis.run([path], config_path, good / "out", adjudication)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication)
     lock = good / "lock.json"
     lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
                                 "sha256": "0" * 64, "locked_date": "2027-05-20"}))
     # The table must match the SHA-256 of the committed lock.
     with pytest.raises(ValueError, match="differs from the locked"):
-        run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock, indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
     lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
                                 "sha256": digest(adjudication),
                                 "locked_date": "2027-05-20"}))
     # A missing cuff in one session index stops the run.
-    broken = json.loads(indexes[0].read_text())
+    whole = indexes[0].read_text()
+    broken = json.loads(whole)
     broken["event_ids"].append("E09")
     indexes[0].write_text(json.dumps(broken))
     with pytest.raises(ValueError, match="missing \\['E09'\\]"):
-        run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock, indexes)
-    indexes = _index_files(good / "fixed", rows)
-    report = run_rq1_analysis.run([path], config_path, good / "out", adjudication, lock,
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+    indexes[0].write_text(whole)
+    # So does the missing table of a calibration recording without a cuff, although
+    # fifteen other visits have the same empty file (added 2026-12-23).
+    with pytest.raises(ValueError, match="run cal1#0 given 0 times"):
+        run_rq1_analysis.run(tables[1:], config_path, good / "out", adjudication, lock,
+                             indexes)
+    # And a table whose rows are of another visit than its provenance says.
+    text = (tables[1].parent / "provenance.json").read_text()
+    _provenance(tables[1], recording="meas1", session_index=0, subject_id="SYN_00",
+                session_id="S002")
+    with pytest.raises(ValueError, match="provenance.json says"):
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+    (tables[1].parent / "provenance.json").write_text(text)
+    # A cuff log corrected after the ingest.
+    log = indexes[3].parent / "cuff_log.csv"
+    kept = log.read_text()
+    log.write_text(kept + "corrected\n")
+    with pytest.raises(ValueError, match="ingest the visit again"):
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+    log.write_text(kept)
+    report = run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock,
                                   indexes)
     assert report["session_indexes"]["n"] == 16
     assert report["session_adjudication"]["rows_by_disposition"]["keep"] == len(rows)
     assert len(report["session_adjudication"]["sha256"]) == 64
-    entry = report["provenance"]["feature_provenance"][str(path)]
+    entry = report["provenance"]["feature_provenance"][str(tables[1])]
     assert entry["git_dirty"] is False and len(entry["provenance_sha256"]) == 64
+    # Who the subjects are, from the session-1 indexes, and endpoint 16.
+    people = report["participants"]
+    assert people["all"] == people["eligible"]
+    assert people["all"]["age_years"] == {"n": 8, "min": 20.0, "median": 23.5, "max": 27.0,
+                                          "mean": 23.5, "sd": pytest.approx(6 ** 0.5)}
+    assert people["all"]["sex"] == {"female": 4, "male": 4}
+    assert people["all"]["cuff_size"] == {"M": 8} and people["all"]["without_record"] == []
+    assert (people["all"]["interarm_diff"], people["all"]["interarm_not_known"]) == (1, 1)
+    sixteen = report["secondary"]["16_without_interarm_diff"]
+    assert (sixteen["subjects_left_out"], sixteen["eligible_left_out"],
+            sixteen["eligible_not_known"], sixteen["eligible_subjects"]) == (1, 1, 1, 7)
+    # The same as the analysis of a study those people were never in.
+    alone = ra.analyze([r for r in rows if r["subject_id"] != "SYN_05"], {**FAST})
+    assert sixteen["targets"]["SBP"]["contrasts"] == \
+        alone["main"]["targets"]["SBP"]["contrasts"]
 
 
 def test_commit_text_sha256_reads_the_committed_file():
@@ -1227,31 +1290,30 @@ def test_session_adjudication_maps_and_drops_recordings():
     for r in rows:
         if (r["subject_id"], r["session_id"]) == ("SYN_01", "S002"):
             r["session_id"] = "S003"  # a typo in the session metadata
-    extra = [{**r, "session_id": "S003", "recording": "SYN_02_S003_rec",
+    extra = [{**r, "session_id": "S003",
               "session_start_utc": "2026-12-20T08:00:00+00:00"}
              for r in rows if (r["subject_id"], r["session_id"]) == ("SYN_02", "S002")]
     rows += extra
     with pytest.raises(ValueError, match="only S001 and S002"):
         ra.prepare(rows, FAST)
     table_rows = _adjudication(rows, {
-        ("SYN_01", "SYN_01_S002_rec"): {"adjudicated_session_id": "S002",
-                                        "disposition": "remap", "reason": "typo"},
-        ("SYN_02", "SYN_02_S003_rec"): {"adjudicated_session_id": "",
-                                        "disposition": "extra_visit",
-                                        "reason": "visit after an aborted S002"},
-        ("SYN_03", "SYN_03_S002_rec"): {"adjudicated_session_id": "",
-                                        "disposition": "quarantine",
-                                        "reason": "identity unclear"}})
+        ("SYN_01", "S003", "meas1"): {"adjudicated_session_id": "S002",
+                                      "disposition": "remap", "reason": "typo"},
+        ("SYN_02", "S003", "meas1"): {"adjudicated_session_id": "",
+                                      "disposition": "extra_visit",
+                                      "reason": "visit after an aborted S002"},
+        ("SYN_03", "S002", "meas1"): {"adjudicated_session_id": "",
+                                      "disposition": "quarantine",
+                                      "reason": "identity unclear"}})
     table_rows.append({**table_rows[0], "recording": "unused_rec"})
     kept, info = ra.apply_adjudication(rows, table_rows, "+07:00")
     assert info["rows_by_disposition"] == {"keep": 6 * 8 - 4 - 4, "remap": 4,
                                            "extra_visit": 4, "quarantine": 4}
-    assert info["recordings"]["remap"] == ["SYN_01|SYN_01_S002_rec"]
-    assert info["entries_without_rows"] == ["SYN_00|unused_rec"]
+    assert info["recordings"]["remap"] == ["SYN_01|S003|meas1"]
+    assert info["entries_without_rows"] == ["SYN_00|S001|unused_rec"]
     assert len(kept) == 6 * 8 - 4
     assert rows[8]["session_id"] in ("S001", "S002", "S003")  # inputs untouched
-    assert all(r["session_id"] == "S003" for r in rows
-               if r["recording"] == "SYN_01_S002_rec")
+    assert sum(r["session_id"] == "S003" for r in rows) == 8
     prep = ra.prepare(kept, FAST)
     # The remapped S002 counts; the quarantined one is gone, so SYN_03 has no S002.
     assert "SYN_01" in prep["eligible"]
@@ -1267,21 +1329,25 @@ def test_session_adjudication_maps_and_drops_recordings():
     ({"disposition": "quarantine", "adjudicated_session_id": ""}, "needs a reason"),
     ({"disposition": "drop"}, "disposition must be"),
     ({"decided_date": "20/05/2027"}, "YYYY-MM-DD"),
-    ({"raw_session_id": "S002", "adjudicated_session_id": "S002"}, "raw session"),
+    ({"raw_session_id": "S002", "adjudicated_session_id": "S002"}, "appears twice"),
+    ({"raw_session_id": "S003", "adjudicated_session_id": "S003"},
+     "Cuff SYN_00/S001/E01: recording 'meas1' is not in the session adjudication table"),
+    ({"raw_session_id": ""}, "raw_session_id is empty"),
     ({"evidence": " "}, "evidence is empty"),
     ({"visit_date_local": "2026-12-02"}, "the adjudication table says 2026-12-02"),
     ({"visit_date_local": ""}, "visit_date_local must be"),
 ])
 def test_session_adjudication_is_strict(override, message):
     rows = _real(table(22, n=2))
-    entries = _adjudication(rows, {("SYN_00", "SYN_00_S001_rec"): override})
+    entries = _adjudication(rows, {("SYN_00", "S001", "meas1"): override})
     with pytest.raises(ValueError, match=message):
         ra.apply_adjudication(rows, entries, "+07:00")
 
 
 def test_session_adjudication_needs_every_real_recording():
     rows = _real(table(22, n=2))
-    entries = [e for e in _adjudication(rows) if e["recording"] != "SYN_01_S002_rec"]
+    entries = [e for e in _adjudication(rows)
+               if (e["subject_id"], e["raw_session_id"]) != ("SYN_01", "S002")]
     with pytest.raises(ValueError, match="not in the session adjudication table"):
         ra.apply_adjudication(rows, entries, "+07:00")
     with pytest.raises(ValueError, match="appears twice"):
@@ -1297,12 +1363,12 @@ def test_pilot_on_a_dropped_visit_still_marks_the_subject():
     """Review 2026-11-27: pilot status is per subject, so it survives when the
     recording that carries it is an extra visit taken out of the analysis."""
     rows = _real(table(23, n=4, sbp_pat=1.0))
-    extra = [{**r, "session_id": "S003", "recording": "SYN_01_S003_rec", "pilot": 1,
+    extra = [{**r, "session_id": "S003", "pilot": 1,
               "session_start_utc": "2026-12-20T08:00:00+00:00"}
              for r in rows if (r["subject_id"], r["session_id"]) == ("SYN_01", "S002")]
     entries = _adjudication(rows + extra, {
-        ("SYN_01", "SYN_01_S003_rec"): {"adjudicated_session_id": "",
-                                        "disposition": "extra_visit", "reason": "x"}})
+        ("SYN_01", "S003", "meas1"): {"adjudicated_session_id": "",
+                                      "disposition": "extra_visit", "reason": "x"}})
     kept, _ = ra.apply_adjudication(rows + extra, entries, "+07:00")
     assert ra.prepare(kept, FAST)["excluded"] == {"SYN_01": "pilot"}
 

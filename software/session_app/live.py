@@ -29,7 +29,7 @@ from software.data_io.packet_wire import (
 from software.device.features import ECG_VALID_ETAGS
 
 ACC_CHANNELS = (0xA1, 0xA2, 0xA3)
-MCU_OVERFLOW = 1 << 1
+FIFO_OVERFLOW, MCU_OVERFLOW, REANCHORED = 1 << 0, 1 << 1, 1 << 5
 # Descriptive lights (spec 6.1, 10.1 point 17; never block, never a repeat reason):
 # ECG lead-off from the signal (|raw| >= 35 mV, decided 2026-11-24; 18-bit signed
 # codes over +/- 50 mV at VREF 1 V and gain 20), PPG saturation when more than 5 %
@@ -92,8 +92,11 @@ def y_limits(y, margin=0.1):
 class LiveStream:
     """Decode bytes as they come; keep the last ``window_s`` of each channel."""
 
-    def __init__(self, window_s=10.0, clock=time.monotonic):
-        self.window_s = window_s
+    def __init__(self, window_s=10.0, clock=time.monotonic, rate_window_s=30.0):
+        self.window_s, self.rate_window_s = window_s, rate_window_s
+        # Per ECG and PPG channel, the packets of the last ``rate_window_s`` as
+        # (samples counted by the device at the packet end, its time in us).
+        self.rate_marks = {}
         # The logger's DC windows (contiguous samples with the current LED codes)
         # for the LED procedure; it never prints here (no DC lines).
         self.monitor = LiveMonitor(notify=lambda text: None, clock=clock,
@@ -134,6 +137,7 @@ class LiveStream:
             if packet.session_id != self.session_id:
                 self.session_id = packet.session_id
                 self.last_seq.clear()
+                self.rate_marks.clear()
                 self.identity = self.max30101_registers = None
                 out.append(("session", packet.session_id))
             channel = packet.channel_id
@@ -169,8 +173,34 @@ class LiveStream:
                 fs = packet.fs_nominal_mhz / 1000.0
                 buffer = self._buffer(channel, fs, len(values))
                 buffer.extend(ecg_display(values) if channel == ECG_CHANNEL else values)
+                if channel not in ACC_CHANNELS:
+                    self._mark_rate(packet, len(values))
                 if channel in PPG_CHANNELS:
                     self._log_ppg(packet, values)
+        return out
+
+    def _mark_rate(self, packet, count):
+        """One more packet for ``rates``. A new sample chain (bit 5, or an index that
+        goes back) starts the window again; a packet after a FIFO overflow (bit 0) has
+        no usable time (packet_logger.md, step 6)."""
+        marks = self.rate_marks.setdefault(packet.channel_id, deque())
+        if packet.status & REANCHORED or (marks and packet.first_sample_index < marks[-1][0]):
+            marks.clear()
+        if packet.status & FIFO_OVERFLOW:
+            return
+        marks.append((packet.first_sample_index + count, int(packet.t_anchor_us)))
+        while marks[-1][1] - marks[0][1] > self.rate_window_s * 1e6:
+            marks.popleft()
+
+    def rates(self):
+        """{channel: samples per second on the device clock} over the last window; a
+        channel comes in once its packets cover two thirds of the window. Packets lost
+        on the way to the PC do not change it: the device counted their samples."""
+        out = {}
+        for channel, marks in self.rate_marks.items():
+            span_s = (marks[-1][1] - marks[0][1]) / 1e6 if marks else 0.0
+            if span_s >= self.rate_window_s * 2 / 3:
+                out[channel] = (marks[-1][0] - marks[0][0]) / span_s
         return out
 
     def _log_ppg(self, packet, values):
