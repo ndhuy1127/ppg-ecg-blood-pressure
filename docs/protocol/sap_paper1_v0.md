@@ -1,6 +1,6 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: bản 2026-12-22, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
+> **Trạng thái: bản 2026-12-23, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
 > (OSF) ở Cổng B (27/12/2026), **trước khi mở biến huyết áp** của bất kỳ bộ nào
 > ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
@@ -41,6 +41,9 @@
 >   cách gộp tiêu chí 1, số nhịp tối thiểu của tiêu chí 2 và 3; bản ghi của P11), 6 (hàm mất mát của
 >   Ridge), 7 (cách rút bootstrap, luồng con và thứ tự rút, cách tìm biên), 8 (lặp lại khi trượt xác
 >   nhận; cách báo khi chỉ mô tả), 12 (bản sửa sau khóa là file riêng, theo từng bộ).
+> - **Sửa 2026-12-23 (chốt):** mục 2 (nhật ký mở nhãn ghi trước khi đọc nhãn), 5 (vị trí thống nhất
+>   khi xem lại R, sườn của R chuẩn gộp từ nhiều dấu, làm rõ hai số báo thêm ở điểm 4), 12 (hai dòng
+>   bắt buộc trong file bản sửa).
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -175,9 +178,11 @@ bài 1 mục 5.1 có chỗ nào khác quy tắc này thì theo SAP.
   (mục 3.1). Bộ đọc nhận danh sách nhóm phát triển và từ chối mã khác khi chưa có bản kê Cổng B
   (dưới đây). Danh sách chỉ nhận từ file có SHA-256 khớp giá trị đăng ký (mục 3.1; phần chỉnh và
   phần giữ lại ở mục 5), không nhận danh sách truyền thẳng; giai đoạn của bộ đọc đặt một lần lúc tạo
-  và không đổi được sau đó (sửa 2026-12-20). Với người khác chỉ chạy kiểm toàn vẹn tự động (mở được
-  file, số mẫu, tần số, tên cột) và chỉ in số đếm đạt / không đạt; nhật ký và thông báo lỗi không
-  chứa giá trị tín hiệu;
+  và không đổi được sau đó (sửa 2026-12-20). Từ Cổng B trở đi (chạy thử, pha đếm, pha phân tích) bộ
+  đọc chỉ nhận danh sách của **cả** nhóm phát triển: với danh sách một phần, những người còn lại của
+  nhóm sẽ bị tính là người được chấm (chốt 2026-12-23). Với người khác chỉ chạy kiểm toàn vẹn tự động
+  (mở được file, số mẫu, tần số, tên cột) và chỉ in số đếm đạt / không đạt; nhật ký và thông báo lỗi
+  không chứa giá trị tín hiệu;
 - **từ bản kê Cổng B tới bản kê Cổng C (thêm 2026-12-10):** người ngoài nhóm phát triển chỉ được đọc
   trong tiến trình chạy thử tự động của Cổng C. Tiến trình đó chỉ xuất số đếm theo trạng thái (người,
   hàng, cờ, loại lỗi) và thời gian chạy; không xuất, lưu hay hiển thị dạng sóng, PAT, đặc trưng hay
@@ -205,10 +210,11 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
 
 **Yêu cầu với code (chốt 2026-12-10):**
 
-- Bộ đọc mặc định ở chế độ che nhãn: chỉ phân tích các cột có trong danh sách cho phép, không đọc
-  cột huyết áp vào bộ nhớ. Danh sách cho phép áp ngay lúc phân tích cú pháp và cả trong thông báo
-  lỗi, nhật ký (chốt 2026-12-08); test dùng giá trị cấm tổng hợp, kể cả dòng hỏng và nội dung của
-  ngoại lệ.
+- Bộ đọc mặc định ở chế độ che nhãn: chỉ tách ra các cột có trong danh sách cho phép; ô của cột
+  huyết áp không được tách ra, đổi thành số, giữ lại hay xuất ra. Dòng văn bản thô của file chỉ tồn
+  tại trong lúc tách cột (ghi rõ 2026-12-23). Danh sách cho phép áp ngay lúc phân tích cú pháp và cả
+  trong thông báo lỗi, nhật ký (chốt 2026-12-08); test dùng giá trị cấm tổng hợp, kể cả dòng hỏng và
+  nội dung của ngoại lệ.
 - Quy tắc lần cuff hợp lệ (mục 3.1) chỉ chạy trong lần mở nhãn, sau lần chạy thử của Cổng C. Số
   người đếm trước đó là cận trên của bước lọc này. Lần mở nhãn có hai pha (sửa 2026-12-10). Pha
   đếm áp quy tắc này và chỉ xuất số người và số hàng chấm theo người (chia theo ngày; với CAS-BP
@@ -230,7 +236,8 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   SHA-256 của bản kê Cổng B và của phụ lục CAS-BP nếu có, danh sách bản sửa sau khóa áp dụng cho bộ
   đó (rỗng khi không có) và config có hiệu lực (mục 12; thêm 2026-12-22), commit khóa code và SHA-256
   của file khóa môi trường (phiên bản Python và thư viện); SHA-256 của nó đăng OSF trước khi mở nhãn.
-  Khi mở nhãn, code tính lại các SHA-256 trên file đang dùng và kiểm commit đang chạy, cây làm việc
+  Lúc mở nhãn phải nhập cả SHA-256 của bản kê Cổng B đã đăng ký; khác giá trị ghi trong bản kê Cổng C
+  thì từ chối (chốt 2026-12-23). Khi mở nhãn, code tính lại các SHA-256 trên file đang dùng và kiểm commit đang chạy, cây làm việc
   sạch, thư viện đang cài khớp file khóa môi trường; lệch thì từ chối. Commit khóa chỉ là tổ tiên
   của HEAD thì chưa đủ, vì nội dung có thể đã bị sửa sau đó. Test chặn mọi trường hợp khác.
 - **Cách tính SHA-256 (chốt 2026-12-20).** File theo dõi trong Git (SAP, config, code, file khóa môi
@@ -244,7 +251,9 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
 - Một lần chạy chỉ nạp một bộ; test chặn nạp hai nguồn trong cùng một tiến trình.
 - Lần chạy thử dùng nhãn tổng hợp sinh từ seed, không hoán vị nhãn thật (hoán vị cần đọc nhãn
   thật).
-- Mỗi lần mở nhãn ghi nhật ký: commit, thời điểm, SHA-256 của đầu vào và config.
+- Mỗi lần mở nhãn ghi nhật ký: commit, thời điểm, SHA-256 của đầu vào và config. Dòng nhật ký ghi ra
+  đĩa trước khi đọc nhãn và file nhật ký chỉ nối thêm, nên lần chạy hỏng giữa chừng vẫn để lại dấu
+  (chốt 2026-12-23).
 - **Hai file của lần mở nhãn (chốt 2026-12-17).** Cả hai là JSON UTF-8, xuống dòng LF, khóa sắp
   xếp, một file mỗi bộ dữ liệu. SHA-256 tính trên đúng các byte của file đã ghi; không cần sinh lại
   file để khớp hash.
@@ -280,10 +289,12 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
     theo D+7, D+14, D+21). CAS-BP thêm `shared_cuff_pairs`: danh sách `[d, i, j]`, d là chỉ số ngày
     trong `scored_rows_by_day` (0, 1, 2), 1 ≤ i < j ≤ số hàng chấm của ngày đó, i, j là thứ tự của hàng
     còn chấm được trong ngày theo thời gian của lượt (mục 3.3); không trùng, sắp tăng, rỗng khi không
-    có cặp nào; và ở mức file, `shared_cuff_assumed` (`true` khi cấu trúc dùng chung là giả định theo
-    mục 3.3, không thì `false`; thêm 2026-12-22). Code ghi file kiểm trước khi ghi: fold khớp
-    `outer_folds`, mọi chỉ số trong khoảng, cặp tạo lại đúng cấu trúc cuff dùng chung của các hàng còn
-    chấm được.
+    có cặp nào; j luôn bằng i + 1, vì nhãn là trung bình cuff trước và cuff sau của lượt nên hai hàng
+    chỉ có thể chung lần cuff nằm giữa chúng (ghi rõ 2026-12-23). Ở mức file có `shared_cuff_assumed`
+    (`true` khi cấu trúc dùng chung là giả định theo mục 3.3, không thì `false`; thêm 2026-12-22).
+    Code ghi file kiểm trước khi ghi: fold khớp `outer_folds`, mọi chỉ số trong khoảng, cặp tạo lại
+    đúng cấu trúc cuff dùng chung của các hàng còn chấm được. Lúc đọc file để mô phỏng hay phân tích,
+    code kiểm lại fold, chỉ số và dạng của các cặp (chốt 2026-12-23).
   - *Tên khóa của file mức quyết định (chốt 2026-12-20).* Mức và ngưỡng ghi dạng chuỗi thập phân như
     trong SAP (ví dụ `"0.025"`, `"0.01125"`) để so khớp lưới không qua số thực; tỷ lệ không lưu, chỉ
     lưu số lượt và tính lại.
@@ -326,7 +337,8 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
       (`"0.025"`, α′ hay `null`), `holm_levels` (`[α / 2, α]` hay `null`). Phần không chạy được vì lý
       do trong `reason_code` để `null`.
   - Trước khi chạy pha phân tích, một người đối chiếu SHA-256 sẽ nhập với bản đã đăng OSF và ghi
-    kết quả đối chiếu vào nhật ký. Pha phân tích tính lại SHA-256 của file mức quyết định và so với
+    kết quả đối chiếu vào nhật ký: ai đối chiếu, ngày nào (không trước ngày lập bản ghi cho phép mở
+    nhãn), giá trị đọc trên OSF (ghi rõ 2026-12-23). Pha phân tích tính lại SHA-256 của file mức quyết định và so với
     giá trị nhập lúc chạy (ghi giá trị đó vào nhật ký); kiểm bộ dữ liệu, SHA-256 của file đếm
     và của bản kê Cổng C ghi trong file khớp các file đang dùng (cả hai bắt buộc), và mức khớp
     `status`. Thêm (sửa 2026-12-20): `git_commit` khớp commit khóa code của bản kê Cổng C;
@@ -677,7 +689,10 @@ phát, không phải giá trị khóa.
   3. *Đúng một kết quả:* trên phần chỉnh, cấu hình đầu tiên theo thứ tự ưu tiên đạt mọi tiêu chí (mặc
      định đứng đầu) được chọn; chỉ cấu hình đó được kiểm **một lần** trên phần giữ lại. Trượt thì
      không thử cấu hình khác, kể cả khi còn cấu hình khác đạt trên phần chỉnh, và làm theo điều 5. Mọi
-     cấu hình đã thử ghi vào nhật ký kèm kết quả tổng hợp.
+     cấu hình đã thử ghi vào nhật ký kèm kết quả tổng hợp. Ngay trước khi chấm phần giữ lại, code ghi
+     cạnh danh sách mẫu của phần đó một file nêu cấu hình được kiểm và SHA-256 của mọi đầu vào và của
+     code. Đã có file này thì chỉ được chạy lại đúng lần kiểm đó, ví dụ sau khi máy dừng giữa chừng;
+     cấu hình, bản đánh dấu hay code khác thì code từ chối (thêm 2026-12-23).
   4. *Hạn:* SHA-256 của file cấu hình tín hiệu (cấu hình được chọn, hay cấu hình theo điều 5) đăng OSF
      **trước lần chạy thử đầu tiên trên người được chấm** (kế hoạch bài 1, Tuần 17), vì lần chạy thử
      xuất số người và trạng thái (mục 2) có thể ảnh hưởng tới việc chọn; bản kê khóa của Cổng C dẫn
@@ -718,7 +733,7 @@ phát, không phải giá trị khóa.
   | P9 | N_min | 10 | cố định | cho từng đặc trưng PPG và số R của P11; PAT cần thêm 2k nhịp theo P8 |
   | P10 | Cửa sổ Aurora-BP | [50; 110) s tính từ đầu file | cố định | xem dưới |
   | P11 | Hướng PPG | quy tắc dưới | cố định | |
-  | P12 | Cột `t` | đơn điệu tăng, mọi bước (hiệu hai giá trị liền nhau như đã đọc, không làm tròn) trong [1,98; 2,02] ms, kể cả hai đầu; `t` tính bằng giây, so hai đầu với dung sai tuyệt đối 10⁻⁹ s (chỉ sai số dấu phẩy động, không đổi khoảng; sửa 2026-12-20) | cố định | kiểm trên cả file, kể cả ngoài cửa sổ P10. Bản ghi trượt: "t bất thường", không tính PAT và đặc trưng PPG (sửa 2026-12-20: trục thời gian hỏng làm sai cả thời gian lên, độ rộng và nhịp tim); báo riêng số bản ghi. Chỉ kiểm cột `t`; độ lệch đồng hồ ECG–PPG không kiểm được (giả định, mục này) |
+  | P12 | Cột `t` | đơn điệu tăng, mọi bước (hiệu hai giá trị liền nhau như đã đọc, không làm tròn) trong [1,98; 2,02] ms, kể cả hai đầu; `t` tính bằng giây, so hai đầu với dung sai tuyệt đối 10⁻⁹ s (chỉ sai số dấu phẩy động, không đổi khoảng; sửa 2026-12-20). Thời gian tính từ mẫu đầu và bước trung vị (dùng để đổi giây ra số mẫu) làm tròn tới 10⁻⁹ s, để mẫu ở đúng 110 s không lọt vào cửa sổ và 0,4 s là đúng 200 mẫu (thêm 2026-12-23) | cố định | kiểm trên cả file, kể cả ngoài cửa sổ P10. Bản ghi trượt: "t bất thường", không tính PAT và đặc trưng PPG (sửa 2026-12-20: trục thời gian hỏng làm sai cả thời gian lên, độ rộng và nhịp tim); báo riêng số bản ghi. Chỉ kiểm cột `t`; độ lệch đồng hồ ECG–PPG không kiểm được (giả định, mục này) |
   | P13 | Mép cửa sổ | `edge_s` = 0,1 s (mặc định `fiducials.SignalConfig`), tính từ mẫu đầu và mẫu cuối của đoạn đã cắt (chốt 2026-12-20) | cố định | R cách đầu hay cuối đoạn dưới 0,1 s bị bỏ (`fiducials.r_peaks`, sau khi áp thời gian trơ); chân sóng gán `edge` theo foot v1 mục 3 (chân sóng trong 0,1 s đầu, hay sườn chạm cuối đoạn). Nhịp PPG của đặc trưng chỉ dùng PPG thiếu giao điểm hay đỉnh trước khi hết đoạn thì thiếu đặc trưng đó |
 
   *P10.* Tài liệu Aurora-BP ghi bản ghi bắt đầu *khoảng* 2 phút trước lần đo, nhưng chưa rõ điều đó áp
@@ -795,8 +810,11 @@ phát, không phải giá trị khóa.
   4. báo thêm, không dùng để chọn: tỷ lệ nhịp đồng thuận trên toàn mẫu; tỷ lệ `ok` trên nhịp bất đồng
      và trên nhịp cả hai người cho "không xác định"; cận xấu nhất của tiêu chí 2 khi coi mọi `ok`
      trên nhịp bất đồng và trên nhịp cả hai người cho "không xác định" là sai; số R tự động thừa
-     (không ghép được với R chuẩn nào, trừ chỗ không phân định được) từ R chuẩn đầu tới R chuẩn cuối
-     của mỗi bản ghi; tỷ lệ người có cả mốc lẫn hàng chấm đủ N_min nhịp.
+     (không ghép được với R chuẩn nào, trừ R cách một dấu không phân định được ≤ 15 ms) từ R chuẩn đầu
+     tới R chuẩn cuối của mỗi bản ghi; tỷ lệ người có cả mốc lẫn hàng chấm đủ N_min nhịp, trên mọi
+     người của mẫu (đủ là có ít nhất N_min PAT sau MAD và đủ bốn đặc trưng PPG; làm rõ 2026-12-23);
+     tỷ lệ người có bản ghi đúng hướng ở cả hai lần khám, trên những người có bản ghi ở cả hai lần
+     khám trong mẫu (thêm 2026-12-23).
 
   *Mẫu nhịp và đánh dấu (viết lại 2026-12-22).* Mẫu khóa trước khi chạy bộ tìm và không lọc theo `ok`
   hay chất lượng bản ghi. Làm trên phần chỉnh trước, rồi phần giữ lại.
@@ -816,8 +834,9 @@ phát, không phải giá trị khóa.
   - *Đánh dấu:* hai người đánh độc lập, không thấy đầu ra của bộ tìm, PAT hay huyết áp. Mỗi người đánh
     **mọi** R từ t₀ tới R thứ 10 (hay tới 110 s), để R bộ tìm bỏ sót vẫn có trong mẫu; và, trên PPG đã
     lọc theo P2, khoảng sườn tâm thu sau mỗi R hoặc "không xác định". Công cụ hiển thị không thô hơn
-    1 ms mỗi điểm ảnh theo chiều ngang và không tự kéo vạch về đỉnh. Đánh dấu một lần; P2 cố định nên
-    đổi cấu hình không đánh dấu lại.
+    1 ms mỗi điểm ảnh theo chiều ngang và không tự kéo vạch về đỉnh. Trang chỉ hiện số thứ tự của bản
+    ghi, xếp theo t₀, không hiện mã người hay lần khám (thêm 2026-12-23). Đánh dấu một lần; P2 cố định
+    nên đổi cấu hình không đánh dấu lại.
   - *R chuẩn* (cho cả ba tiêu chí; mỗi nhịp tim nhiều nhất một R chuẩn): khóa hai bản đánh độc lập
     (SHA-256 vào nhật ký chỉnh), rồi ghép một–một các R của hai người cách nhau ≤ 15 ms: nhiều cặp
     nhất, rồi tổng độ lệch nhỏ nhất, còn hòa thì ưu tiên cặp sớm hơn. Mỗi cặp cho một R ở trung
@@ -825,12 +844,16 @@ phát, không phải giá trị khóa.
     của bộ tìm, PAT hay huyết áp: các R chưa ghép được, và mọi hai R liền nhau cách dưới 0,4 s (thời
     gian trơ của P3; có thể là hai dấu trên cùng một QRS). Mỗi R được xem lại có một trong ba kết
     luận: *R thật* (một vị trí thống nhất; hai dấu của cùng một nhịp gộp thành một), *không phải R*,
-    hay *không phân định được* (không là R chuẩn). Không bỏ một R chỉ vì một người đánh, vì như vậy
-    sẽ che nhịp khó. Danh sách R chuẩn khóa trước khi chạy bộ tìm trên mẫu của phần đó; mỗi bản ghi
-    dùng 10 R chuẩn đầu tiên từ t₀. Báo số R theo từng kết luận.
+    hay *không phân định được* (không là R chuẩn). Vị trí thống nhất phải cách mọi R không thuộc diện
+    xem lại ít nhất 0,4 s; hai vị trí thống nhất cách nhau ≤ 15 ms là cùng một nhịp nên phải gộp (chốt
+    2026-12-23). Không bỏ một R chỉ vì một người đánh, vì như vậy sẽ che nhịp khó. Danh sách R chuẩn
+    khóa trước khi chạy bộ tìm trên mẫu của phần đó; mỗi bản ghi dùng 10 R chuẩn đầu tiên từ t₀. Báo
+    số R theo từng kết luận.
   - *Sườn đồng thuận* (tiêu chí 2, 3): hai khoảng của cùng một R chuẩn chồng nhau ít nhất 50 % độ dài
-    khoảng ngắn hơn; khoảng đồng thuận là phần giao. Sườn không xem lại sau khi đánh độc lập. Nhịp chỉ
-    một người xác định (kể cả R thật chỉ một người đánh), hay hai khoảng không chồng đủ, là "bất đồng".
+    khoảng ngắn hơn; khoảng đồng thuận là phần giao. R chuẩn gộp từ nhiều dấu của cùng một người thì
+    sườn của người đó là sườn đi với dấu gần vị trí thống nhất nhất, hòa thì dấu sớm hơn (chốt
+    2026-12-23). Sườn không xem lại sau khi đánh độc lập. Nhịp chỉ một người xác định (kể cả R thật chỉ
+    một người đánh), hay hai khoảng không chồng đủ, là "bất đồng".
     Nhịp bất đồng và nhịp cả hai người cho "không xác định" không vào mẫu số của tiêu chí 2–3, được báo
     ở điểm 4.
   - *CAS-BP (chốt 2026-12-22):* cùng cách làm, trừ các điểm sau. Mỗi người hai bản ghi, như giao
@@ -1361,6 +1384,10 @@ phát, không phải giá trị khóa.
   Git, `docs/protocol/sap_paper1_amendment_NN.md` (NN đếm từ 01), ghi ngày, lý do, mục bị đổi, câu cũ
   và câu mới; đăng OSF trước khi chạy code dùng thay đổi đó. Đổi giá trị trong config thì kèm một file
   config mới, không ghi đè file cũ.
+  - Mỗi file bản sửa có đúng một dòng bắt đầu bằng `Bộ dữ liệu áp dụng:` (giá trị `Aurora-BP`, `CAS-BP`
+    hay `cả hai`) và đúng một dòng bắt đầu bằng `Config kèm theo:` (giá trị `không`, hay đường dẫn trong
+    repo của file config mới). Code đọc hai dòng này để tự lập danh sách bản sửa của từng bộ; thiếu
+    dòng, giá trị khác hay số NN nhảy cách thì từ chối (chốt 2026-12-23).
   - Mỗi bản sửa ghi bộ dữ liệu áp dụng (Aurora-BP, CAS-BP hay cả hai) và chỉ thay đúng những câu,
     giá trị nó nêu. Quy tắc có hiệu lực với một bộ là SAP đã khóa cộng các bản sửa áp dụng cho bộ
     đó, theo thứ tự số; cùng một câu hay giá trị thì bản sau thay bản trước. Config có hiệu lực với
