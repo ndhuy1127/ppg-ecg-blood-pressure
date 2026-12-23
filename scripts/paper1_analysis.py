@@ -158,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--rows-output",
         required=True,
         type=outside_git,
-        help="predictions of single rows with their ids; keep it with the data",
+        help="new .csv: predictions of single rows with ids; keep it with the data",
     )
     analyze.add_argument(
         "--deviations", help="JSON with the deviations from the SAP written by hand"

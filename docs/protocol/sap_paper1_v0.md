@@ -1411,9 +1411,9 @@ phát, không phải giá trị khóa.
   ra đó rồi xét đầu ra kia ở 2,5 %; không thì dừng. Tương ứng xấp xỉ với các bước CI 97,5 % rồi
   95 % của SAP v1; sát ngưỡng thì theo p (mục 7). Bảng báo CI ở mức thật đã dùng: Holm dừng ở bước 1
   thì cả hai đầu ra báo CI 97,5 %; giao thức nghe tim và bộ chỉ báo mô tả (dưới đây) báo CI 95 % (sửa
-  2026-12-10, 2026-12-22). Hai p_IU bằng nhau, như khi cả hai p_bt ở mức nhỏ nhất 1 / 10 001, thì không đầu
-  ra nào đứng trước: tuyên bố không đổi, cả hai đầu ra báo CI 97,5 % (thêm 2026-12-24). Khi kiểm sai lầm
-  loại I đổi mức thành α′ (mục 7), các mức của Holm đổi theo; CI mô tả vẫn là 95 %.
+  2026-12-10, 2026-12-22). Hai p_IU bằng nhau, như khi cả hai đều ở mức nhỏ nhất 1 / 10 001 của p_bt, thì
+  không đầu ra nào đứng trước: tuyên bố không đổi, cả hai đầu ra báo CI 97,5 % (thêm 2026-12-24). Khi
+  kiểm sai lầm loại I đổi mức thành α′ (mục 7), các mức của Holm đổi theo; CI mô tả vẫn là 95 %.
 - **Aurora-BP (chốt 2026-12-08):** họ kiểm định của Aurora-BP là giao thức dao động kế; p_IU,Aurora
   là p_IU của giao thức này. Giao thức nghe tim không vào họ nào.
 - **Lặp lại ở cả hai bộ** cho một đầu ra: p_lặp = max(p_IU,Aurora; p_IU,CAS), dùng p_IU **trước**
