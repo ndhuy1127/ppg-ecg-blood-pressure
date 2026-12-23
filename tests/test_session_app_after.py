@@ -13,7 +13,9 @@ import pytest
 from scripts import device_session
 from software.session_app import after, breathing, prep, sessions
 from software.session_app.visit import Visit
-from software.device.session_index import check_visit_folder, read_journal
+from software.device.session_index import (
+    check_visit_folder, correction_counts, read_journal,
+)
 from software.device.synthetic_session import SessionSpec
 from tests.device_fixtures import (
     cuff_row, latency_files, make_recording, write_cuff_log,
@@ -341,10 +343,10 @@ PERSON = {"age_years": 23, "sex": "female", "handedness": "right",
           "arm_circumference_cm": 27.0, "cuff_size": "M"}
 
 
-@pytest.fixture
-def small(tmp_path):
+def short_visit(tmp_path, repeat=False):
     """A visit of two short recordings with one cuff each, its journal written by the
-    visit rules (ids null: a SYNTHETIC v0 recording has no study identity)."""
+    visit rules (ids null: a SYNTHETIC v0 recording has no study identity). ``repeat``:
+    the second cuff repeats the first, before which a motion was seen."""
     folder = tmp_path / "raw" / "SUB009" / "S001"
     folder.mkdir(parents=True)
     for n in (1, 2):
@@ -361,13 +363,27 @@ def small(tmp_path):
     for n, t in ((1, 400.0), (2, 580.0)):                      # second cuff on plan
         v.recording_started(f"meas{n}", t)
         v.device_session(1, t)
-        v.open("M0", t + 55)
+        again = repeat and n == 2
+        v.open("M0", t + 55, **({"repeat_of": "E01", "repeat_reason": "observed_motion"}
+                                if again else {}))
+        if repeat and n == 1:
+            v.send_mark("motion", t + 56)
+            v.device_event(4, 7, t + 57)
         v.device_event(1, 0, t + 62)
         v.result_shown(t + 100)
-        v.label("valid", t + 110, sbp=120, dbp=80, pulse=66)
-    (folder / "session_journal.jsonl").write_text("".join(
-        json.dumps(e) + "\n" for e in v.journal), encoding="utf-8")
+        v.label("valid", t + 110, sbp=110 if again else 120, dbp=80, pulse=66)
+    write_journal(folder, v.journal)
     return tmp_path, folder, v
+
+
+def write_journal(folder, entries):
+    (folder / "session_journal.jsonl").write_text("".join(
+        json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+
+
+@pytest.fixture
+def small(tmp_path):
+    return short_visit(tmp_path)
 
 
 def finish(base, folder, seconds=0):
@@ -392,10 +408,14 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
     assert after.status(folder)["closed"]
     log = folder / "cuff_log.csv"
     before = log.read_bytes()
-    for reason, by in ((" ", "NV1"), ("typo", "")):
+    # Two people: one corrects, another compares with the paper form.
+    for reason, by, second in ((" ", "NV1", "NV2"), ("typo", "", "NV2"), ("typo", "NV1", ""),
+                               ("typo", "NV1", None), ("typo", "NV1", "nv1 ")):
         with pytest.raises(after.FinalizeError, match="needed"):
-            after.correct_cuff_log(folder, reason, by, [])
-    after.correct_cuff_log(folder, "gõ nhầm, phiếu ghi 124/82", "NV1", [
+            after.correct_cuff_log(folder, reason, by, second, [
+                {"event_id": "E02", "column": "sbp_mmhg", "new": 124}], CONFIG)
+    assert log.read_bytes() == before and after.corrections(folder) == []
+    after.correct_cuff_log(folder, "gõ nhầm, phiếu ghi 124/82", "NV1", "NV2", [
         {"event_id": "E02", "column": "sbp_mmhg", "new": 124},
         {"event_id": "E02", "column": "dbp_mmhg", "new": 82},
         {"event_id": "E02", "column": "note", "new": ""},          # no change: not listed
@@ -405,6 +425,10 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
             for c in after.corrections(folder)] == [
         ("E02", "sbp_mmhg", "120", "124", "NV1"), ("E02", "dbp_mmhg", "80", "82", "NV1"),
         ("*", "participant.age_years", 23, 24, "NV1"), ("*", "pilot", "0", "1", "NV1")]
+    # The visit had been ingested by then; no label moved to another attempt.
+    assert {(c["checked_by"], c["index_revision"]) for c in after.corrections(folder)} == {
+        ("NV2", 1)}
+    assert after.label_changes(folder) == []
     rows = after.read_rows(log)
     assert [(r["sbp_mmhg"], r["pilot"]) for r in rows] == [("120", "1"), ("124", "1")]
     state = after.status(folder)
@@ -429,7 +453,7 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
     texts = [e["text"].encode() for e in read_journal(folder) if e["type"] == "outputs_written"]
     assert texts == [before]
     # A participant field is not in the cuff log: the index is out of date all the same.
-    digest = after.correct_cuff_log(folder, "đo lại chu vi", "NV1", [
+    digest = after.correct_cuff_log(folder, "đo lại chu vi", "NV1", "NV2", [
         {"event_id": "*", "column": "participant.arm_circumference_cm", "new": "27,5"}], CONFIG)
     assert digest == after.sha256_file(log) == second["cuff_log_sha256"]
     state = after.status(folder)
@@ -473,9 +497,15 @@ def test_session_2_sees_a_corrected_pilot_answer(tmp_path):
     write_cuff_log(folder / "cuff_log.csv", [], v2=True)
     (folder / "session_journal.jsonl").write_text('{"type": "visit_started"}\n', "utf-8")
     assert prep.pilot_choice(raw, "SUB001", "S002", False) is False
-    after.correct_cuff_log(folder, "bấm nhầm khi chuẩn bị", "NV1", [
-        {"event_id": "*", "column": "pilot", "new": "1"}], CONFIG)
-    assert [(c["old"], c["new"]) for c in after.corrections(folder)] == [("0", "1")]
+    assert prep.session1_facts(raw, "SUB002") is None
+    after.correct_cuff_log(folder, "bấm nhầm khi chuẩn bị", "NV1", "NV2", [
+        {"event_id": "*", "column": "pilot", "new": "1"},
+        {"event_id": "*", "column": "participant.cuff_size", "new": "L"}], CONFIG)
+    assert [(c["old"], c["new"]) for c in after.corrections(folder)] == [("0", "1"),
+                                                                         ("M", "L")]
+    # The preparation screen of session 2 shows these, the check below asks for them.
+    first = prep.session1_facts(raw, "SUB001")
+    assert first["pilot"] is True and first["participant"]["cuff_size"] == "L"
     assert prep.pilot_choice(raw, "SUB001", "S002", True) is True
     with pytest.raises(prep.PrepError, match="ghi là pilot"):
         prep.pilot_choice(raw, "SUB001", "S002", False)
@@ -500,7 +530,7 @@ def test_changes_that_a_correction_refuses(small):
              "chu vi"),
             ({"event_id": "*", "column": "participant.name", "new": "x"}, "no participant field")):
         with pytest.raises(ValueError, match=message):
-            after.correct_cuff_log(folder, "x", "NV1", [change], CONFIG)
+            after.correct_cuff_log(folder, "x", "NV1", "NV2", [change], CONFIG)
         assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == before
 
 
@@ -512,13 +542,13 @@ def test_a_change_made_outside_the_app_is_seen_and_recorded(small):
     # Before the first lock too: a deleted row, then a changed value.
     log.write_bytes(b"\n".join(text.split(b"\n")[:-2]) + b"\n")
     for step in (lambda: after.lock_cuff_log(folder), lambda: after.correct_cuff_log(
-            folder, "x", "NV1", [{"event_id": "E01", "column": "note", "new": "n"}])):
+            folder, "x", "NV1", "NV2", [{"event_id": "E01", "column": "note", "new": "n"}])):
         with pytest.raises(after.FinalizeError, match="changed outside the app"):
             step()
     with pytest.raises(after.FinalizeError, match="never added, removed"):
-        after.correct_cuff_log(folder, "x", "NV1")
+        after.correct_cuff_log(folder, "x", "NV1", "NV2")
     log.write_bytes(text.replace(b",120,", b",121,", 1))
-    digest = after.correct_cuff_log(folder, "phiếu ghi 121", "NV2")
+    digest = after.correct_cuff_log(folder, "phiếu ghi 121", "NV2", "NV1")
     assert after.locked_sha(folder) == digest == after.sha256_file(log)
     assert [(c["event_id"], c["column"], c["old"], c["new"]) for c in
             after.corrections(folder)] == [("E01", "sbp_mmhg", "120", "121")]
@@ -529,10 +559,10 @@ def test_a_change_made_outside_the_app_is_seen_and_recorded(small):
     cells[list(csv.reader([first]))[0].index("pilot")] = "1"
     log.write_text("\n".join([first, ",".join(cells), third]) + "\n", encoding="utf-8")
     with pytest.raises(after.FinalizeError, match="same on every row"):
-        after.correct_cuff_log(folder, "x", "NV1")
+        after.correct_cuff_log(folder, "x", "NV1", "NV2")
     # A spreadsheet program rewrote the line ends, no value changed: restored.
     log.write_bytes(good.replace(b"\n", b"\r\n"))
-    assert after.correct_cuff_log(folder, "saved by a spreadsheet", "NV1") == digest
+    assert after.correct_cuff_log(folder, "saved by a spreadsheet", "NV1", "NV2") == digest
     assert log.read_bytes() == good and len(after.corrections(folder)) == 1
 
 
@@ -637,8 +667,14 @@ def test_the_cuff_log_is_rebuilt_from_the_journal_after_a_crash(small):
         after.rebuild(folder, CONFIG, after.paper_answer("120/80 66"))
     # A log typed by hand meanwhile is not taken for the one of the app.
     (folder / "cuff_log.csv").write_text(after.cuff_log_text(v.cuff_log_rows()[:1]), "utf-8")
-    with pytest.raises(after.FinalizeError, match="rebuild it from the journal"):
-        after.lock_cuff_log(folder)
+    # Not even through a correction, which would lock a log without E02.
+    note = [{"event_id": "E01", "column": "note", "new": "n"}]
+    for step in (lambda: after.lock_cuff_log(folder),
+                 lambda: after.correct_cuff_log(folder, "x", "NV1", "NV2", note, CONFIG),
+                 lambda: after.correct_cuff_log(folder, "x", "NV1", "NV2")):
+        with pytest.raises(after.FinalizeError, match="rebuild it from the journal"):
+            step()
+    assert after.locked_sha(folder) is None
     after.rebuild(folder, CONFIG, after.paper_answer("120/80 66"), "NV2")
     assert after.read_rows(folder / "cuff_log.csv") == v.cuff_log_rows()
     (typed,) = folder.glob("cuff_log.csv.*.old")               # kept, under another name
@@ -659,12 +695,123 @@ def test_the_cuff_log_is_rebuilt_from_the_journal_after_a_crash(small):
     assert json.loads((folder / "exceptions.json").read_text("utf-8"))[0]["key"] == "E02"
 
 
+def test_the_outputs_are_never_written_with_an_attempt_open(tmp_path):
+    v = Visit("SUB009", "S002", CONFIG)
+    v.start(0.0)
+    v.recording_started("meas1", 0.0)
+    v.device_session(1, 0.0)
+    v.open("M0", 1.0)
+    v.device_event(1, 0, 10.0)
+    with pytest.raises(after.FinalizeError, match="attempt E01 must be closed"):
+        after.write_outputs(tmp_path, v)
+    assert list(tmp_path.iterdir()) == []
+    v.label("no_result", 60.0)
+    assert after.write_outputs(tmp_path, v)["cuff_rows"] == 1
+
+
+def test_labels_come_from_the_first_valid_attempt():
+    rows = [cuff_row("E01", "M0", 0, status="no_result"), cuff_row("E02", "M0", 1),
+            cuff_row("E03", "M0", 2, repeat_of="E01", reason="no_result", status="no_result"),
+            cuff_row("E04", "M0", 3, repeat_of="E03", reason="no_result"),
+            cuff_row("E05", "M1", 4, status="no_result")]
+    assert after.labels_from(rows) == {"E01": "E04", "E02": "E02", "E05": None}
+
+
+def test_a_correction_that_moves_a_label_is_traced(tmp_path):
+    """E01 has a reading and E02 repeats it for a motion. Calling E01 no_result after the
+    signals were seen makes E02 the label: allowed, but on the record as such."""
+    base, folder, _ = short_visit(tmp_path, repeat=True)
+    after.rebuild(folder, CONFIG)
+    outs, first = finish(base, folder)
+    assert first["label_changes"] == [] and after.labels_from(
+        after.read_rows(folder / "cuff_log.csv")) == {"E01": "E01"}
+    after.correct_cuff_log(folder, "phiếu ghi máy không ra số", "NV1", "NV2", [
+        {"event_id": "E01", "column": name, "new": value} for name, value in (
+            ("status", "no_result"), ("sbp_mmhg", ""), ("dbp_mmhg", ""),
+            ("pulse_rate_bpm", ""))], CONFIG)
+    (change,) = after.label_changes(folder)
+    assert (change["slot"], change["old"], change["new"], change["index_revision"]) == (
+        "E01", "E01", "E02", 1)
+    outs, second = finish(base, folder, seconds=5)
+    assert second["label_changes"] == [change]
+    (counted,) = correction_counts([first, second])
+    assert counted["values"] == counted["after_an_ingest"] == 4
+    assert counted["columns"] == ["dbp_mmhg", "pulse_rate_bpm", "sbp_mmhg", "status"]
+    assert counted["label_changes"] == [change]
+    assert "120" not in json.dumps(counted)                    # no reading is copied
+    report = (after.report(folder, base / "interim", outs) / "report.html").read_text("utf-8")
+    assert "nhãn: E01: E01 → E02." in report and "<td>NV2</td>" in report
+
+
+def events_folder(tmp_path):
+    """meas1 holds MCU sessions 7 then 3, meas2 session 5; codes of ordinals 0 to 9."""
+    codes = {7: (1, 2, 1, 4, 2, 1, 2), 3: (4, 1, 2, 1, 2), 5: (1, 2, 1, 2)}
+    for name, mcu_sessions in (("meas1", (7, 3)), ("meas2", (5,))):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "session_manifest.json").write_text("{}")
+        (tmp_path / name / "decode.json").write_text(json.dumps({"sessions": [
+            {"session_id": s, "events": [{"event_ordinal": n, "data": [code]}
+                                         for n, code in enumerate(codes[s])]}
+            for s in mcu_sessions]}))
+    return tmp_path
+
+
+def event_rows():
+    # The end of E02 was pressed late, after the phase mark of M1 (ordinals 4 and 3).
+    return [cuff_row("E01", "M0", 0, 1, recording="meas1", session=7),
+            cuff_row("E02", "M0", 2, 4, recording="meas1", session=7),
+            cuff_row("E03", "M1", 5, 6, mark=3, recording="meas1", session=7),
+            cuff_row("E04", "M2", 1, 2, mark=0, recording="meas1", session=3),
+            cuff_row("E05", "M0", 0, recording="meas2", session=5),
+            cuff_row("E06", "M0", 2, 3, recording="meas2", session=5)]
+
+
+@pytest.mark.parametrize("change, wrong", [
+    ({}, []),
+    # The events of two attempts swapped: each reading would get the other's signal.
+    ({0: (0, None, 2, 4), 1: (1, None, 0, 1)}, ["E02"]),
+    ({4: (4, None, 2, 3), 5: (5, None, 0, 1)}, ["E06"]),
+    ({1: (1, None, 2, 1)}, ["E02"]),             # a cuff end before its t0 (and used twice)
+    ({3: (3, 0, 3, 2)}, ["E04"]),                # the same in another MCU session
+    ({2: (2, 3, 2, 4)}, ["E03"]),                # a phase mark after its t0
+])
+def test_events_follow_the_order_of_the_attempts(tmp_path, change, wrong):
+    folder, rows = events_folder(tmp_path), event_rows()
+    for n, (_, mark, t0, end) in change.items():
+        rows[n].update(phase_mark_event_ordinal="" if mark is None else mark,
+                       t0_event_ordinal=t0, cuff_end_event_ordinal=end)
+    text = after._parse(after.cuff_log_text(rows))
+    problems = after._order_problems(folder, text, {
+        name: after._decode(folder / name) for name in ("meas1", "meas2")})
+    assert [p.split(" ")[0] for p in problems] == wrong
+    assert after.reconcile(folder, after._parse(after.cuff_log_text(event_rows()))) == []
+
+
+def test_mcu_sessions_and_recordings_never_go_back(tmp_path):
+    folder = events_folder(tmp_path)
+
+    def order(*names):
+        rows = {r["event_id"]: r for r in after._parse(after.cuff_log_text(event_rows()))}
+        return after.reconcile(folder, [rows[n] for n in names])
+    assert order("E01", "E04", "E05") == []
+    for names in (("E04", "E01"), ("E05", "E01"), ("E06", "E05"), ("E01", "E04", "E02")):
+        (problem,) = order(*names)
+        assert problem.startswith(names[-1]) and "order of the attempts" in problem
+    # An interrupted recording has no list of its MCU sessions: none is returned to.
+    (folder / "meas1" / "session_manifest.json").unlink()
+    (folder / "meas1" / "decode.json").unlink()
+    write_journal(folder, [{"type": "recording_interrupted", "recording": "meas1"}])
+    assert order("E04", "E01", "E05") == [] and order("E01", "E04", "E05") == []
+    for names in (("E01", "E04", "E02"), ("E05", "E01")):
+        assert len(order(*names)) == 1
+
+
 def test_a_lost_or_damaged_cuff_log_comes_back_from_the_journal(small):
     base, folder, _ = small
     after.rebuild(folder, CONFIG)
     after.lock_cuff_log(folder)
     log = folder / "cuff_log.csv"
-    digest = after.correct_cuff_log(folder, "phiếu ghi 121", "NV1", [
+    digest = after.correct_cuff_log(folder, "phiếu ghi 121", "NV1", "NV2", [
         {"event_id": "E01", "column": "sbp_mmhg", "new": 121}], CONFIG)
     whole = log.read_bytes()
     for damage in (b"\x00" * len(whole), whole[:100], None):
@@ -705,7 +852,9 @@ def test_the_finalizer_command(small, monkeypatch, capsys):
         return json.loads(capsys.readouterr().out)
     assert command("rebuild") == {"cuff_rows": 2}
     command("lock")
-    signed = ("--reason", "phiếu ghi 121", "--by", "NV1")
+    signed = ("--reason", "phiếu ghi 121", "--by", "NV1", "--checked-by", "NV2")
+    with pytest.raises(after.FinalizeError, match="a second person"):
+        command("correct", "--event", "E01", "--set", "sbp_mmhg=121", *signed[:4])
     command("correct", "--event", "E01", "--set", "sbp_mmhg=121", "pulse_rate_bpm=70", *signed)
     command("correct", "--event", "visit", "--set", "pilot=1", *signed)
     assert command("status")["corrections"] == 3

@@ -155,16 +155,24 @@ def gap_days(raw_root, subject, now=None):
                          now or datetime.now(timezone.utc))
 
 
+def session1_facts(raw_root, subject):
+    """What session 1 says of the person, after corrections (``after.visit_facts``); None
+    without a session 1."""
+    if visit_info(raw_root, subject, "S001") is None:
+        return None
+    from software.session_app.after import visit_facts
+
+    return visit_facts(visit_dir(raw_root, subject, "S001"))
+
+
 def pilot_choice(raw_root, subject, session, pilot):
     """The operator's answer to "is this a pilot subject?": True or False, never
     left open; session 2 keeps the answer of session 1 (SAP v1 section 2: a pilot
     subject stays out of the analysis with every session)."""
     if session != "S001":
-        if visit_info(raw_root, subject, "S001") is None:
+        first = session1_facts(raw_root, subject)
+        if first is None:
             raise PrepError(f"{subject} chưa có buổi 1")
-        from software.session_app.after import visit_facts
-
-        first = visit_facts(Path(raw_root) / subject / "S001")     # after corrections
         name = {True: "pilot", False: "thu chính"}.get(first["pilot"], "chưa rõ")
         if first["pilot"] is not pilot:
             raise PrepError(f"{subject} ở buổi 1 ghi là {name}: buổi 2 phải giống buổi 1")

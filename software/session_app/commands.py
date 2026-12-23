@@ -3,7 +3,8 @@
 Pure reading: the app wrote the inbox lines (their number is the ``line`` of the
 journal), the logger journals each step: queued, sent, acked (with ``result`` and,
 for SET_PPG_LED, ``generation``), unknown, expired, rejected, not_sent,
-session_changed, late_ack. A half-written last line waits for the next read.
+session_changed, late_ack, and ``closed`` when it takes no more commands. A half-written
+last line waits for the next read.
 """
 
 import json

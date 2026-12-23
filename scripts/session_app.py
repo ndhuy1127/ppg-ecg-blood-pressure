@@ -79,7 +79,11 @@ VIETNAMESE = (
     (r"screening \(both arms\) comes before M0 in session 1",
      "Buổi 1: đo hai tay khi sàng lọc trước, rồi mới tới M0."),
     (r"repeats only at M0, before M1 starts", "Chỉ đo lại M0, và phải trước khi bắt đầu M1."),
-    (r"M1 comes after the (\S+) M0 attempts", r"M1 chỉ bắt đầu sau \1 lượt M0."),
+    (r"(\S+) comes after the (\S+) M0 attempts",
+     r"\1 chỉ bắt đầu sau \2 lượt M0, kể cả khi đã dừng M1."),
+    (r"(\S+) needs an M0 reading, to judge 140/90",
+     r"Chưa có số đo M0 nào trong buổi này nên chưa xét được ngưỡng 140/90: không làm \1. "
+     r"Đo lại M0 nếu còn lượt."),
     (r"M2 comes after M1", "M2 chỉ bắt đầu sau M1."),
     (r"M1 comes before M2", "Đã bắt đầu M2 thì không làm M1 nữa."),
     (r"rest at least (\S+) s between M1 and M2 \((\S+) s left\)",
@@ -123,6 +127,13 @@ VIETNAMESE = (
     (r"at most (\S+) repeats per session", r"Mỗi buổi đo lại tối đa \1 lần."),
     (r"no open attempt", "Chưa có lượt nào đang mở: bấm Bắt đầu lượt trước."),
     (r"no t0 to withdraw", "Lượt đang mở chưa có t0 để bỏ."),
+    (r"the cuff of (\S+) inflated: its t0 stays",
+     r"Lượt \1 đã có cuff xả hoặc đã ra kết quả, tức là đã bơm thật: không bỏ t0 được. Lưu "
+     r"nhãn, hoặc hủy lượt kèm lý do."),
+    (r"attempt (\w+) must be closed before the visit ends",
+     r"Lượt \1 vẫn đang mở: lưu nhãn hoặc hủy lượt đó, rồi mới kết thúc buổi được."),
+    (r"the logger takes no more commands",
+     "Logger đã dừng hoặc đang dừng nên không nhận lệnh nữa."),
     (r"a reason is needed", "Cần ghi lý do."),
     (r"say whether the cuff inflated", "Cần nói rõ cuff đã bơm hay chưa."),
     (r"mark (\S+) is still waiting for its event",
@@ -137,6 +148,9 @@ VIETNAMESE = (
      r"Chờ \1 s: dấu trước không thấy sự kiện từ thiết bị."),
     (r"LED readjustment only in a later session", "Chỉ chỉnh lại LED ở buổi sau."),
     (r"the LED codes were already readjusted once", "Đã chỉnh lại LED một lần rồi."),
+    (r"sbp_mmhg must be an integer", "SBP phải là số nguyên."),
+    (r"dbp_mmhg must be an integer", "DBP phải là số nguyên."),
+    (r"pulse_rate_bpm must be an integer", "Mạch phải là số nguyên, hoặc để trống."),
     (r"(\S+) must be an integer", r"\1 phải là số nguyên."),
     (r"DBP must be below SBP", "DBP phải nhỏ hơn SBP."),
     (r"only a valid result carries SBP/DBP",
@@ -151,6 +165,8 @@ VIETNAMESE = (
 EVENT_TYPES = ("ho", "nói", "chỉnh dây", "cử động khác", "khác")
 # Operator wording of ``Visit.reminders``; {value} is the attempt or the seconds.
 REMINDERS = {
+    "close_attempt": "không bơm cuff nữa. Đóng lượt {value}: lưu nhãn nếu máy đã ra số, "
+                     "không thì Hủy lượt",
     "press_cuff_end": "cuff của {value} đã xả xong chưa? Bấm CUFF XẢ XONG",
     "cuff_in_s": "bấm t0 rồi bấm máy cuff sau {value} s",
     "rest_s_left": "nghỉ giữa hai lần bơm, còn {value} s",
@@ -181,6 +197,12 @@ FINALIZER_VIETNAMESE = (
      r"\1: bản ghi không có decode.json đọc được. Nếu logger đã tắt đột ngột, bấm Khai bản "
      "ghi bị ngắt."),
     (r"the code of the person who records this is needed", "Cần mã của người ghi."),
+    (r"a second person must compare the change with the paper form: their code is needed",
+     "Cần một người thứ hai đối chiếu với phiếu giấy: ghi mã của người đó, khác mã người "
+     "sửa."),
+    (r"(\S+ \(\S+\)): its events do not follow the order of the attempts",
+     r"\1: số thứ tự sự kiện không theo đúng thứ tự các lượt đo. Kiểm lại số của lượt này và "
+     r"lượt trước nó."),
     (r"the app stopped before it wrote cuff_log.csv.*",
      "Ứng dụng tắt trước khi viết cuff_log.csv: bấm Dựng lại nhật ký cuff trước."),
     (r"cuff_log.csv was changed outside the app.*",
@@ -322,20 +344,19 @@ class DemoLink:
         self.device.event(1, self.now())
 
     def alive(self):
-        return True
+        return not self.raw.closed
 
     def messages(self):
         return []
 
     def request_stop(self):
-        pass
+        self.raw.close()
 
     def stopped(self):
-        return True, "demo stopped"
+        return self.raw.closed, "demo stopped"
 
     def stop(self):
-        if not self.raw.closed:
-            self.raw.close()
+        self.request_stop()
         return "demo stopped"
 
 
@@ -441,6 +462,7 @@ class SessionCore:
         self.log_lines = []
         self.link = self.live = self.tracker = self.calibration = None
         self.kind = None
+        self.commands_open = False     # the logger of this recording takes commands
         self.ping_line = self.ping_ok = None
         self.next_ping_s = 0.0
         self.cal_sent = self.cal_snapshot = None
@@ -471,6 +493,7 @@ class SessionCore:
         and bring-up runs count as meas). ``lock``: the codes a measurement
         recording must confirm (None: not required)."""
         self.link, self.kind, self.last_data_s = link, kind, self.now()
+        self.commands_open = True
         self.live = LiveStream(clock=time.monotonic,
                                rate_window_s=self.config["live_rate"]["window_s"])
         self.tracker = ledcal.LockTracker(lock) if lock is not None else None
@@ -482,11 +505,32 @@ class SessionCore:
         self.visit.recording_started(link.recording, self.now(), kind=kind)
         self.flush()
 
+    def takes_commands(self):
+        """False from the moment the recording is asked to stop, or its logger ended:
+        the manifest holds the hash of the inbox, so one more line would make a good
+        recording fail its integrity check (spec 3.2)."""
+        return self.commands_open and self.link.alive()
+
+    def need_logger(self):
+        if not self.takes_commands():
+            raise VisitError("the logger takes no more commands")
+
     def send(self, entry, why):
+        self.need_logger()
         line = self.link.send(entry)
         self.visit._log("command_queued", self.now(), line=line, command=entry,
                         recording=self.link.recording, why=why)
         return line
+
+    def stop_recording(self, why):
+        """No more commands, then the logger is asked to stop. ``link.stopped`` says when
+        it is done; the visit goes on without it."""
+        if self.commands_open:
+            self.commands_open = False
+            self.visit._log("recording_stop_requested", self.now(), why=why,
+                            recording=self.link.recording)
+            self.flush()
+        self.link.request_stop()
 
     def tick(self):
         now = self.now()
@@ -516,6 +560,8 @@ class SessionCore:
         if self.link.journal is not None:
             for entry in self.link.journal.read():
                 line, event = entry.get("line"), entry.get("event")
+                if event == "closed":          # the capture ended, on its own maybe
+                    self.commands_open = False
                 if line is None:
                     continue
                 self.visit.command_outcome(line, event, now, result=entry.get("result"),
@@ -530,7 +576,7 @@ class SessionCore:
                     if not self.ping_ok:
                         self.ping_line, self.next_ping_s = None, now + 2.0
         if self.tracker is not None and self.live.session_id is not None:
-            if self.tracker.need_send:
+            if self.tracker.need_send and self.takes_commands():
                 try:
                     self.tracker.queued(self.send(ledcal.command(self.tracker.lock),
                                                   "lock in effect at this MCU session"))
@@ -540,7 +586,8 @@ class SessionCore:
             self.visit.set_led_ready(ready, now, f"0xD3 and 0xD2 generation "
                                                  f"{self.tracker.acked_generation}")
         if (self.mode == "participant" and self.ping_line is None and not self.ping_ok
-                and self.live.session_id is not None and now >= self.next_ping_s):
+                and self.live.session_id is not None and now >= self.next_ping_s
+                and self.takes_commands()):
             try:
                 self.ping_line = self.send({"cmd": "ping"}, "device check")
             except (FileNotFoundError, OSError):
@@ -577,6 +624,7 @@ class SessionCore:
             self.flush()
 
     def open_attempt(self, phase, **kwargs):
+        self.need_logger()
         problems = self.device_problems() if phase != SCREEN else []
         if problems:
             self.visit._log("refused", self.now(), reason="device check",
@@ -588,6 +636,7 @@ class SessionCore:
     def mark(self, kind, **fields):
         """A code-4 mark: the visit queues it (one at a time), the device gets the
         command, and the visit learns the command's inbox line."""
+        self.need_logger()
         mark = self.act("send_mark", kind, **fields)
         if mark is None:
             return False
@@ -596,7 +645,8 @@ class SessionCore:
         return True
 
     def cuff_end(self):
-        self.act("request_cuff_end")
+        self.act("request_cuff_end")       # the press counts even when no mark can go
+        self.need_logger()
         self.link.send({"cmd": "mark_event", "event": "cuff_end"})
 
     # -- LED calibration ------------------------------------------------------------
@@ -650,9 +700,18 @@ class SessionCore:
     def finish(self):
         """Headless end: stop the source, drain, then write the cuff log and the
         exceptions (new files). The journal stays open until both are written."""
+        self.need_closed_attempts()
+        self.stop_recording("end of the visit")
         status = self.link.stop()
         self.drain()
         return self.write_outputs(status)
+
+    def need_closed_attempts(self):
+        """The cuff log is written once: a cuff whose result was not saved would be
+        missing from it for good."""
+        attempt = self.visit.open_attempt
+        if attempt is not None:
+            raise VisitError(f"attempt {attempt.key} must be closed before the visit ends")
 
     def write_outputs(self, status):
         from software.session_app import after
@@ -830,9 +889,11 @@ def start_participant(options, config=None):
 
 def start_recording(core, kind, lock):
     """A new recording of the participant visit: metadata (validated), then the
-    logger. ``lock`` None for a calibration recording."""
+    logger. ``lock`` None for a calibration recording. Never after a stop of the visit."""
     template = json.loads(TEMPLATE.read_text(encoding="utf-8"))
     visit = core.visit
+    if visit.stopped:
+        raise VisitError("the session was stopped")
     name = prep.next_recording(core.folder, kind)
     entry = next(e for e in visit.journal if e["type"] == "preparation")
     meta = prep.build_metadata(template, visit.subject_id, visit.session_id, lock,
@@ -908,9 +969,8 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         def run():
             try:
                 action()
-            except (VisitError, ledcal.LedError, prep.PrepError, RuntimeError,
-                    FileNotFoundError, ValueError) as exc:
-                warn(exc)
+            except (RuntimeError, ValueError, OSError) as exc:
+                warn(exc)      # rule, LED and preparation messages are ValueErrors
         return run
 
     def section(text):
@@ -995,8 +1055,9 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     button("Cử động (trước t0)", lambda: core.mark("motion"))
     if core.link.demo:
         button("[demo] Nút t0 trên bo", lambda: core.link.board_t0())
-    button("CUFF XẢ XONG", core.cuff_end, big=True)
-    button("Máy đã ra kết quả", lambda: core.act("result_shown"))
+    # Also after a stop: a cuff pressed before it may still have to deflate.
+    button("CUFF XẢ XONG", core.cuff_end, big=True, attempt=False)
+    button("Máy đã ra kết quả", lambda: core.act("result_shown"), attempt=False)
 
     section("Nghiệm pháp")
     pace = {"wav": None, "started": None}
@@ -1081,8 +1142,10 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
             field.set("")
 
     def number(key):
+        """The whole number typed, None when empty. Anything else goes on as typed: the
+        visit refuses it, after it has judged the safety of what can be read."""
         text = fields[key].get().strip()
-        return int(text) if text else None
+        return int(text) if text.isascii() and text.isdigit() else text or None
 
     def safety_procedure(why):
         stop_pace("safety stop")
@@ -1094,20 +1157,12 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
                                       parent=root)
         if text:
             core.act("stop_reason", reason=text)
+        core.stop_recording("the visit was stopped")
 
-    def save_label():
-        args = dict(sbp=number("sbp"), dbp=number("dbp"), pulse=number("pulse"),
-                    note=fields["note"].get(),
-                    deviation_reason=fields["deviation"].get().strip() or None)
-        try:
-            actions = core.act("label", result.get(), **args)
-        except NeedsConfirmation as exc:
-            if not messagebox.askyesno("Xác nhận", confirm_text(exc)):
-                return
-            actions = core.act("label", result.get(), confirm=True, **args)
-        clear_label()
+    def tell(actions):
+        """What a result decided, the stop first."""
         if "stop_visit" in actions:
-            safety_procedure(vietnamese(visit.stopped))
+            safety_procedure(vietnamese(visit.stops[-1]))
         if "skip_maneuvers" in actions:
             messagebox.showinfo(
                 "An toàn", "Trung bình các lần đo M0 đã từ 140/90 mmHg trở lên: buổi này không "
@@ -1115,6 +1170,23 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
                            "tham gia và khuyên đi khám.")
         if "report_interarm" in actions:
             messagebox.showinfo("Hai tay chênh nhau", interarm_text(visit.interarm()))
+
+    def save_label(confirm=False):
+        try:
+            actions = core.act(
+                "label", result.get(), sbp=number("sbp"), dbp=number("dbp"),
+                pulse=number("pulse"), note=fields["note"].get(), confirm=confirm,
+                deviation_reason=fields["deviation"].get().strip() or None)
+        except NeedsConfirmation as exc:
+            tell(exc.actions)
+            if messagebox.askyesno("Xác nhận", confirm_text(exc)):
+                save_label(confirm=True)
+            return
+        except VisitError as exc:      # the label waits, what it decided does not
+            tell(exc.actions)
+            raise
+        clear_label()
+        tell(actions)
     button("Lưu nhãn", save_label, attempt=False)
 
     section("Sửa và dừng")
@@ -1163,7 +1235,7 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     waiting = {"then": None}
 
     def stop_recording_then(then):
-        core.link.request_stop()
+        core.stop_recording("operator")
         waiting["then"] = then
 
     def new_recording():
@@ -1194,20 +1266,18 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
                     core.discard()
                     root.destroy()
                 return
-        elif not messagebox.askyesno("Kết thúc", "Dừng ghi và lưu buổi đo?"):
-            return
+            core.need_closed_attempts()
+        else:
+            core.need_closed_attempts()
+            if not messagebox.askyesno("Kết thúc", "Dừng ghi và lưu buổi đo?"):
+                return
         stop_pace("finish")
-        stop_recording_then(lambda: done_recording())
+        stop_recording_then(done_recording)
 
     def done_recording():
-        alive[0] = False
         core.drain()
-        status_text = core.link.stopped()[1]
-        try:
-            text, n = core.write_outputs(status_text)
-        except VisitError as exc:
-            warn(exc)
-            return
+        text, n = core.write_outputs(core.link.stopped()[1])
+        alive[0] = False
         messagebox.showinfo("Đã lưu", f"{text}\n{n} dòng nhật ký cuff\n{core.folder}")
         root.destroy()
         if on_finished is not None:
@@ -1319,7 +1389,7 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
                     f"{c:5s} DC {w['mean_percent']:5.1f} %  trần {w['ceiling_samples']}  "
                     f"ALC {w['alc_packets']}  {w['seconds']:4.1f} s"
                     for c, w in readings.items()))
-        state = "disabled" if not core.link.alive() or visit.stopped else "normal"
+        state = "normal" if core.takes_commands() and not visit.stopped else "disabled"
         for b in attempt_buttons:
             b.configure(state=state)
         if core.readjust and core.readjust.get("decision") == "eligible" and \
@@ -1330,7 +1400,8 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         if not core.link.alive() and not warned[0] and waiting["then"] is None:
             warned[0] = True
             banner.configure(text="LOGGER ĐÃ DỪNG: không còn dữ liệu mới. Đóng lượt đang mở, "
-                                  "rồi bấm Bản ghi mới hoặc Kết thúc ghi.")
+                                  "rồi bấm " + ("Kết thúc ghi." if visit.stopped
+                                                else "Bản ghi mới hoặc Kết thúc ghi."))
             banner.pack(fill="x", before=canvas.get_tk_widget())
         root.after(50, refresh)
 
@@ -1437,7 +1508,7 @@ def build_prepare_screen(root, on_start):  # pragma: no cover - drawing only
                     "readonly" if isinstance(child, ttk.Combobox) else "normal"))
         try:
             if later:
-                first = prep.visit_info(raw, subject, "S001") or {}
+                first = prep.session1_facts(raw, subject) or {}
                 pilot.set({True: "1", False: "0"}.get(first.get("pilot"), ""))
                 gap = prep.gap_days(raw, subject)
                 lock, path, _ = prep.session1_lock(raw, subject)
@@ -1523,9 +1594,9 @@ def build_correction_window(top, visit_dir, config, on_done):
     frame = ttk.Frame(top, padding=12)
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, wraplength=520, justify="left", text=(
-        "Chọn lượt cần sửa rồi gõ giá trị đúng theo phiếu giấy. Giá trị cũ, giá trị mới, lý "
-        "do và mã người sửa đều được ghi vào nhật ký buổi. Sửa xong phải chạy lại bước 3 "
-        "và 4.")).pack(anchor="w", pady=(0, 8))
+        "Chọn lượt cần sửa rồi gõ giá trị đúng theo phiếu giấy. Một người thứ hai phải đối "
+        "chiếu với phiếu. Giá trị cũ, giá trị mới, lý do và mã hai người đều được ghi vào "
+        "nhật ký buổi. Sửa xong phải chạy lại bước 3 và 4.")).pack(anchor="w", pady=(0, 8))
     choice = tk.StringVar(value=next(iter(values)))
     box = ttk.Combobox(frame, textvariable=choice, values=tuple(values), state="readonly")
     box.pack(anchor="w")
@@ -1543,16 +1614,17 @@ def build_correction_window(top, visit_dir, config, on_done):
             ttk.Entry(grid, textvariable=fields[column], width=30).grid(row=n, column=1)
     choice.trace_add("write", show)
     show()
-    reason, by = tk.StringVar(), tk.StringVar()
-    for text, variable, choices in (("Lý do", reason, None), ("Mã người sửa", by, tuple(
-            config["participant"]["staff"]))):
+    reason, by, checked_by = tk.StringVar(), tk.StringVar(), tk.StringVar()
+    for text, variable in (("Lý do", reason), ("Mã người sửa", by),
+                           ("Mã người đối chiếu phiếu", checked_by)):
         row = ttk.Frame(frame)
         row.pack(fill="x")
-        ttk.Label(row, text=text, width=16).pack(side="left")
-        if choices is None:
+        ttk.Label(row, text=text, width=26).pack(side="left")
+        if variable is reason:
             ttk.Entry(row, textvariable=variable, width=50).pack(side="left")
         else:
-            ttk.Combobox(row, textvariable=variable, values=choices, width=16).pack(side="left")
+            ttk.Combobox(row, textvariable=variable, width=16,
+                         values=tuple(config["participant"]["staff"])).pack(side="left")
 
     def save():
         event = choice.get().split()[0] if choice.get() != WHOLE_VISIT else "*"
@@ -1562,7 +1634,8 @@ def build_correction_window(top, visit_dir, config, on_done):
             messagebox.showinfo("Không có gì đổi", "Chưa sửa giá trị nào.", parent=top)
             return
         try:
-            after.correct_cuff_log(visit_dir, reason.get(), by.get(), changes, config)
+            after.correct_cuff_log(visit_dir, reason.get(), by.get(), checked_by.get(),
+                                   changes, config)
         except (ValueError, OSError) as exc:
             messagebox.showwarning("Chưa sửa được", vietnamese(str(exc)), parent=top)
             return
@@ -1571,7 +1644,7 @@ def build_correction_window(top, visit_dir, config, on_done):
     save_button = ttk.Button(frame, text="Lưu và khóa lại", command=save)
     save_button.pack(anchor="w", pady=(8, 0))
     return {"choice": choice, "fields": fields, "reason": reason, "by": by,
-            "save": save_button}
+            "checked_by": checked_by, "save": save_button}
 
 
 def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - drawing only

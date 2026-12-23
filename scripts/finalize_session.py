@@ -10,14 +10,16 @@
 session index and the report; each step writes new files only.
 
 When something went wrong or a value was typed wrongly (spec 10.3; NV1 is the code of
-who records it); ``lock``, ``ingest`` and ``backup`` then run again:
+who records it, NV2 that of a second person who compared the correction with the paper
+form); ``lock``, ``ingest`` and ``backup`` then run again:
 
     ... interrupted --recording meas1 --reason "mất điện" --by NV1
     ... rebuild [--paper "120/80 66" | --paper no_result | --no-paper-result
                  --inflated yes|no] [--by NV1]
-    ... correct --event E03 --set sbp_mmhg=121 --reason "gõ nhầm, phiếu ghi 121" --by NV1
-    ... correct --event visit --set pilot=0 --reason "..." --by NV1
-    ... correct --hand-edit --reason "..." --by NV1
+    ... correct --event E03 --set sbp_mmhg=121 --reason "gõ nhầm, phiếu ghi 121"
+                 --by NV1 --checked-by NV2
+    ... correct --event visit --set pilot=0 --reason "..." --by NV1 --checked-by NV2
+    ... correct --hand-edit --reason "..." --by NV1 --checked-by NV2
 """
 
 import argparse
@@ -45,8 +47,8 @@ def correct(args, parser, config):
             parser.error("--set takes column=value")
         event = "*" if args.event == "visit" else args.event
         changes = [{"event_id": event, "column": c, "new": v} for c, _, v in pairs]
-    return {"cuff_log_sha256": after.correct_cuff_log(args.visit, args.reason, args.by,
-                                                      changes, config)}
+    return {"cuff_log_sha256": after.correct_cuff_log(
+        args.visit, args.reason, args.by, args.checked_by, changes, config)}
 
 
 def rebuild(args, parser, config):
@@ -83,6 +85,8 @@ def main():
                         help="Whether its cuff inflated (rebuild --no-paper-result)")
     parser.add_argument("--reason", help="Why (interrupted, correct)")
     parser.add_argument("--by", help="Code of who records it")
+    parser.add_argument("--checked-by", help="Code of the second person who compared the "
+                                             "change with the paper form (correct)")
     args = parser.parse_args()
     config = json.loads(APP_CONFIG.read_text(encoding="utf-8"))
     if args.step == "verify":

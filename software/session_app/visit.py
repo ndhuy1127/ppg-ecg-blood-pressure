@@ -5,7 +5,8 @@ of the PC, one clock for the whole visit) when the operator presses a button or
 the logger stream shows a device event; nothing here opens a port or a file or
 draws anything. Every accepted step and every refused or odd one goes to
 ``journal`` (``session-app-journal-v2``), the session journal of spec section 7.
-A refused operation raises ``VisitError`` and changes nothing.
+A refused operation raises ``VisitError`` and changes nothing, except that the safety
+decisions of a typed result stand when the rest of its label is refused.
 
 A step that changes the ledger writes its journal line first and makes the change
 from that line (``_record``, ``_apply``), so ``from_journal`` gives the same ledger
@@ -16,14 +17,15 @@ Rules (spec sections 4-7 and 10, decided 2026-11-27; revised 2026-11-29 and
 
 - the plan runs in order: screening (session 1, right arm then left; the left arm
   may be left out for a reason), M0 x2 (repeats only here, before M1), M1, at least
-  5 minutes of rest, M2; one attempt open at a time;
+  5 minutes of rest, M2; one attempt open at a time. M1 and M2 both need the two M0
+  cuffs and at least one M0 reading, also when M1 is stopped before it began;
 - a start is refused once the 120-minute cap is reached, or, when the visit
   needs the locked LED codes, until the app has confirmed them (screening is a
   cuff on the arms and needs no PPG); the same goes for the look at the R wave of
   each recording, when the visit needs it;
 - a repeat only at M0, of a labelled attempt with a board t0, that had no result
   or whose motion mark reached the device in the 60 s before its t0; at most 2 per
-  session; never after a device error;
+  session, an attempt closed before its cuff not counted; never after a device error;
 - inflations count across recordings and MCU restarts, screening included,
   against the cap (6, or 4 with only M0, plus 2 in session 1); an attempt closed
   without a label states whether the cuff inflated;
@@ -32,7 +34,10 @@ Rules (spec sections 4-7 and 10, decided 2026-11-27; revised 2026-11-29 and
   device error, stops the session at once (latched; the operator documents it
   after); as soon as the mean of the M0 readings so far reaches 140/90, M1 and M2
   are out for the rest of the session: a lower reading later does not bring them
-  back (SAP v1 section 2; one-way since 2026-12-23);
+  back (SAP v1 section 2; one-way since 2026-12-23). Both are decided from the typed
+  values before the rest of the label is looked at, and journaled before the label;
+- after a stop (of the session, or of the maneuver of the open attempt) a t0 belongs
+  to no attempt; an attempt that had its t0 before the stop can still be completed;
 - code-4 marks are sent one at a time: a mark is resolved by its 0xC1 event, by a
   failed or unknown command outcome, by no event within a few seconds of its
   acknowledgement, or by an MCU restart; only then can the next one go. A motion
@@ -63,7 +68,10 @@ FAILED_OUTCOMES = ("unknown", "expired", "rejected", "not_sent", "session_change
 
 
 class VisitError(ValueError):
-    """An operation the rules refuse; the visit is unchanged."""
+    """An operation the rules refuse; the visit is unchanged, except for the safety
+    decisions ``label`` took from the typed values first. ``actions`` names them."""
+
+    actions = ()
 
 
 class NeedsConfirmation(VisitError):
@@ -75,6 +83,10 @@ class NeedsConfirmation(VisitError):
             [f"missing: {', '.join(missing)}"] if missing else [])
         super().__init__("Confirm the label, " + "; ".join(parts))
         self.fields, self.missing = list(fields), list(missing)
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 @dataclass
@@ -99,7 +111,9 @@ class Attempt:
     cuff_end_ordinal: int | None = None
     cuff_end_s: float | None = None
     end_s: float | None = None    # end of its inflation, for the rest that follows
+    deflated_s: float | None = None    # "Cuff xả xong" pressed, its event seen or not
     result_shown_s: float | None = None
+    alarm: str | None = None      # why its result stopped the session
     needs_deviation_reason: bool = False
     deviation_reason: str | None = None
     status: str | None = None
@@ -109,13 +123,13 @@ class Attempt:
     note: str = ""
     safety_stop: bool = False
     aborted: str | None = None    # reason, for an attempt closed without a label
-    inflation: bool | None = None  # stated when closed without a label
+    inflation: bool | None = None  # when closed without a label: it inflated
     closed: bool = False
 
     @property
     def inflated(self):
-        """A real inflation: a cuff result, a board t0 (not for screening), or
-        stated when the attempt was closed without a label."""
+        """A real inflation: a cuff result, a board t0 (not for screening), or so
+        recorded when the attempt was closed without a label."""
         if self.status is not None or self.inflation is True:
             return True
         return self.phase != SCREEN and self.t0_s is not None
@@ -143,6 +157,7 @@ class Visit:
         self.phase_marks = {}         # phase -> (recording, device session, ordinal)
         self.phase_sent_s = {}        # phase -> PC time the phase mark was sent
         self.started_s = self.stopped = self.last_inflation_end_s = None
+        self.stops = []               # reason of every stop; ``stopped`` is the first
         self.rest_started_s = None
         self.stopped_phases = {}      # phase -> PC time of its stop
         self.m2_numbers = {}          # start, final and steps of the M2 count
@@ -223,12 +238,16 @@ class Visit:
         elif kind == "maneuvers_skipped":
             self.skip_latched = entry["key"]
         elif kind in ("visit_stopped", "maneuver_stopped"):
+            attempt = self.attempt(entry["open_attempt"])
             if kind == "visit_stopped":
-                self.stopped = self.stopped or entry["reason"] or "stopped"
+                self.stops.append(entry["reason"] or "stopped")
+                self.stopped = self.stops[0]
+                if attempt is not None and entry["automatic"]:
+                    attempt.alarm = entry["reason"]
             else:
                 self.stopped_phases.setdefault(entry["phase"], now)
-            if entry["open_attempt"] is not None:
-                self.attempt(entry["open_attempt"]).safety_stop = True
+            if attempt is not None:
+                attempt.safety_stop = True
         elif kind == "attempt_opened":
             self.attempts.append(Attempt(opened_s=now, **{
                 name: entry[name] for name in ("key", "phase", "planned_t0_s", "repeat_of",
@@ -249,6 +268,8 @@ class Visit:
             attempt.t0_us, attempt.motion = entry["t_us"], entry["motion"]
             attempt.phase_mark_ordinal = entry["phase_mark_ordinal"]
             attempt.needs_deviation_reason = entry["off_plan"]
+            # Pressed before the cuff: not of this inflation.
+            attempt.deflated_s = attempt.result_shown_s = None
         elif kind == "false_t0":
             attempt.recording = attempt.device_session_id = attempt.t0_ordinal = None
             attempt.t0_s = attempt.t0_us = attempt.phase_mark_ordinal = None
@@ -259,6 +280,8 @@ class Visit:
         elif kind == "cuff_end":
             attempt.cuff_end_ordinal, attempt.cuff_end_s = entry["ordinal"], now
             attempt.end_s = self.last_inflation_end_s = now
+        elif kind == "cuff_end_requested":
+            attempt.deflated_s = now
         elif kind == "result_shown":
             attempt.result_shown_s = now
         elif kind == "labelled":
@@ -272,7 +295,7 @@ class Visit:
             self.last_inflation_end_s = max(attempt.end_s,
                                             self.last_inflation_end_s or attempt.end_s)
         elif kind == "attempt_aborted":
-            attempt.aborted, attempt.inflation = entry["reason"], entry["stated"]
+            attempt.aborted, attempt.inflation = entry["reason"], entry["inflated"]
             attempt.closed = True
             if attempt.inflated:
                 attempt.end_s = self.last_inflation_end_s = attempt.cuff_end_s or now
@@ -295,12 +318,9 @@ class Visit:
         """M1 and M2 are out of this session (safety rule (b), one-way)."""
         return self.skip_latched is not None
 
-    def _m0_mean_high(self):
-        """The mean of the valid M0 readings so far, repeats included, is at least
+    def _m0_mean_high(self, readings):
+        """The mean of the M0 ``readings`` so far, repeats included, is at least
         140 SBP or 90 DBP."""
-        readings = self.m0_readings()
-        if not readings:
-            return False
         rule = self.config["safety"]
         sbp = sum(r[0] for r in readings) / len(readings)
         dbp = sum(r[1] for r in readings) / len(readings)
@@ -320,15 +340,16 @@ class Visit:
         arms = ARMS[:self.screening_planned()]
         return [arm for arm in arms if arm not in done]
 
-    def interarm(self):
+    def interarm(self, typed=None):
         """The two screening readings and their SBP difference (protocol 4), with the
-        flag ``interarm_diff``; None until both arms have a valid reading."""
-        by_arm = {a.arm: a for a in self.attempts
-                  if a.phase == SCREEN and a.status == "valid"}
+        flag ``interarm_diff``; None until both arms have a valid reading. ``typed``:
+        {arm: (SBP, DBP)} of a reading about to be recorded."""
+        by_arm = {**{a.arm: (a.sbp_mmhg, a.dbp_mmhg) for a in self.attempts
+                     if a.phase == SCREEN and a.status == "valid"}, **(typed or {})}
         if set(by_arm) != set(ARMS):
             return None
-        difference = abs(by_arm["right"].sbp_mmhg - by_arm["left"].sbp_mmhg)
-        return {**{arm: [by_arm[arm].sbp_mmhg, by_arm[arm].dbp_mmhg] for arm in ARMS},
+        difference = abs(by_arm["right"][0] - by_arm["left"][0])
+        return {**{arm: list(by_arm[arm]) for arm in ARMS},
                 "sbp_difference_mmhg": difference,
                 "interarm_diff": difference >= self.plan["interarm_sbp_mmhg"]}
 
@@ -387,6 +408,8 @@ class Visit:
         session >= 2, once; sets ``led_readjusted`` for every row of the visit."""
         if self.session_number < 2:
             self._refuse(now, "LED readjustment only in a later session")
+        if self.stopped:
+            self._refuse(now, "the session was stopped")
         if self.readjust_used:
             self._refuse(now, "the LED codes were already readjusted once")
         if self.open_attempt is not None:
@@ -442,13 +465,15 @@ class Visit:
             if sum(a.phase == SCREEN for a in done) < self.screening_planned():
                 self._refuse(now, "screening (both arms) comes before M0 in session 1")
         if phase == "M0" and repeat_of is not None and (
-                "M1" in self.phase_sent_s or any(a.phase in ("M1", "M2")
-                                                 for a in self.attempts)):
+                "M1" in self.phase_sent_s or any(a.phase in ("M1", "M2") for a in done)):
             self._refuse(now, "repeats only at M0, before M1 starts")
-        if phase == "M1":
+        if phase in ("M1", "M2"):
             slots = self.config["slots_per_phase"]["M0"]
             if sum(a.phase == "M0" and a.repeat_of is None for a in done) < slots:
-                self._refuse(now, f"M1 comes after the {slots} M0 attempts")
+                self._refuse(now, f"{phase} comes after the {slots} M0 attempts")
+            if not self.m0_readings():
+                self._refuse(now, f"{phase} needs an M0 reading, to judge 140/90")
+        if phase == "M1":
             if "M2" in self.phase_sent_s or any(a.phase == "M2" for a in done):
                 self._refuse(now, "M1 comes before M2")
         if phase == "M2":
@@ -534,14 +559,17 @@ class Visit:
             self._refuse(now, f"{repeat_of} has no board t0, so it has no cuff-log row")
         if parent.status == "device_error":
             self._refuse(now, "a device error stops the session; no repeat")
-        if any(a.repeat_of == repeat_of for a in self.attempts):
+        # As for the slots, a repeat closed before its cuff inflated is none.
+        repeats = [a.repeat_of for a in self.attempts
+                   if a.repeat_of is not None and a.inflated]
+        if repeat_of in repeats:
             self._refuse(now, f"{repeat_of} is already repeated")
         if reason == "no_result" and parent.status != "no_result":
             self._refuse(now, f"{repeat_of} has a result ({parent.status})")
         if reason == "observed_motion" and not parent.motion:
             self._refuse(now, f"no motion was marked in the {self.plan['motion_window_s']} s "
                               f"before the t0 of {repeat_of}")
-        if sum(a.repeat_of is not None for a in self.attempts) >= self.config["max_repeats"]:
+        if len(repeats) >= self.config["max_repeats"]:
             self._refuse(now, f"at most {self.config['max_repeats']} repeats per session")
 
     def skip_left_arm(self, now, reason):
@@ -652,9 +680,12 @@ class Visit:
             self._log("mark_no_outcome", now, mark=mark["id"], kind=mark["kind"])
 
     def request_cuff_end(self, now):
-        """The operator pressed "Cuff xả xong"; the app then sends MARK_EVENT 2."""
-        last = [a for a in self.attempts if a.t0_s is not None and a.cuff_end_s is None]
-        self._log("cuff_end_requested", now, key=last[-1].key if last else None)
+        """The operator pressed "Cuff xả xong"; the app then sends MARK_EVENT 2. The
+        press alone says that the cuff had inflated (``false_t0``)."""
+        attempt = self.open_attempt or next(
+            (a for a in reversed(self.attempts)
+             if a.t0_s is not None and a.cuff_end_s is None), None)
+        self._record("cuff_end_requested", now, key=attempt.key if attempt else None)
 
     def _motion_gap_s(self, attempt, now, t_us):
         """Seconds from the last motion mark of ``attempt`` to its t0, on the device
@@ -675,6 +706,9 @@ class Visit:
             attempt = self.open_attempt
             if attempt is None or attempt.phase == SCREEN or attempt.t0_s is not None:
                 self._log("t0_outside_attempt", now, **where)
+                return None
+            if self.stopped or attempt.phase in self.stopped_phases:
+                self._log("t0_after_stop", now, key=attempt.key, **where)
                 return None
             mark = self.phase_marks.get(attempt.phase)
             here = mark is not None and mark[:2] == (self.recording, self.device_session_id)
@@ -723,12 +757,19 @@ class Visit:
     def false_t0(self, now, reason):
         """The t0 of the open attempt was pressed by mistake (no inflation)."""
         attempt = self.open_attempt
-        if attempt is None or attempt.t0_s is None or attempt.cuff_end_s is not None:
+        if attempt is None or attempt.t0_s is None:
             self._refuse(now, "no t0 to withdraw")
+        if self._decided(attempt) or any(t is not None for t in (
+                attempt.cuff_end_s, attempt.deflated_s, attempt.result_shown_s)):
+            self._refuse(now, f"the cuff of {attempt.key} inflated: its t0 stays")
         if not reason:
             self._refuse(now, "a reason is needed")
         self._record("false_t0", now, key=attempt.key, ordinal=attempt.t0_ordinal,
                      reason=reason)
+
+    def _decided(self, attempt):
+        """A result was typed for ``attempt`` and a safety decision followed."""
+        return attempt.alarm is not None or self.skip_latched == attempt.key
 
     def result_shown(self, now):
         attempt = self.open_attempt
@@ -743,65 +784,92 @@ class Visit:
         actions: the app shows the safety procedure and asks for the report);
         ``skip_maneuvers`` when the mean of the M0 readings now reaches 140/90;
         ``report_interarm`` when the two arms of the screening differ by 10 mmHg or
-        more (tell the participant both readings)."""
+        more (tell the participant both readings).
+
+        The first two are decided before anything else about the label (``_judge``):
+        only a possible typing error in SBP or DBP goes before them. When the label is
+        then refused, they stand and the error carries them in ``actions``. A value
+        that is not a whole number comes as typed and is refused."""
         attempt = self.open_attempt
         if attempt is None:
             self._refuse(now, "no open attempt")
         if status not in STATUSES:
             self._refuse(now, f"status must be one of {STATUSES}")
         values = {"sbp_mmhg": sbp, "dbp_mmhg": dbp, "pulse_rate_bpm": pulse}
-        if status == "valid":
-            for name in ("sbp_mmhg", "dbp_mmhg"):
-                if not isinstance(values[name], int) or isinstance(values[name], bool):
-                    self._refuse(now, f"{name} must be an integer")
-            if not dbp < sbp:
-                self._refuse(now, "DBP must be below SBP")
-        elif sbp is not None or dbp is not None:
-            self._refuse(now, "only a valid result carries SBP/DBP")
-        if pulse is not None and (not isinstance(pulse, int) or isinstance(pulse, bool)):
-            self._refuse(now, "pulse_rate_bpm must be an integer")
-        rule = self.config["safety"]
-        why = None
-        if status == "valid" and (sbp >= rule["stop_sbp"] or dbp >= rule["stop_dbp"]):
-            why = f"safety rule (a): reading {sbp}/{dbp} at {attempt.key}"
-        if status == "device_error":
-            why = f"cuff device error at {attempt.key}"
-        # Nothing but a possible typing error holds back a stop: a missing reason,
-        # pulse or time stays empty in the journal.
-        if attempt.needs_deviation_reason and not deviation_reason and why is None:
-            self._refuse(now, "t0 was more than "
-                              f"{self.config['reminders_s']['t0_late_vs_plan']} s off the "
-                              "plan: give the reason")
         ranges = self.config["label_ranges"]
         outside = [name for name, value in values.items()
-                   if value is not None and not ranges[name][0] <= value <= ranges[name][1]]
+                   if _whole(value) and not ranges[name][0] <= value <= ranges[name][1]]
         missing = []
         if status == "valid" and attempt.phase != SCREEN:   # protocol 6.2
             missing = [name for name, value in (("pulse_rate_bpm", pulse),
                                                 ("result_shown", attempt.result_shown_s))
                        if value is None]
-        if (outside or (missing and why is None)) and not confirm:
-            self._log("label_needs_confirmation", now, key=attempt.key, fields=outside,
-                      missing=missing)
-            raise NeedsConfirmation(outside, missing)
+        if status != "device_error":
+            if _whole(sbp) and _whole(dbp) and not dbp < sbp:
+                self._refuse(now, "DBP must be below SBP", sbp=sbp, dbp=dbp)
+            if not confirm and {"sbp_mmhg", "dbp_mmhg"} & set(outside):
+                self._ask(now, attempt, outside, missing)
+        why, actions = self._judge(attempt, status, sbp, dbp, now)
+        try:
+            if status == "valid":
+                for name in ("sbp_mmhg", "dbp_mmhg"):
+                    if not _whole(values[name]):
+                        self._refuse(now, f"{name} must be an integer")
+            elif sbp is not None or dbp is not None:
+                self._refuse(now, "only a valid result carries SBP/DBP")
+            if pulse is not None and not _whole(pulse):
+                self._refuse(now, "pulse_rate_bpm must be an integer")
+            # A stop asks for nothing more: a missing reason, pulse or time stays
+            # empty in the journal.
+            if attempt.needs_deviation_reason and not deviation_reason and why is None:
+                late = self.config["reminders_s"]["t0_late_vs_plan"]
+                self._refuse(now, f"t0 was more than {late} s off the plan: give the reason")
+            if (outside or (missing and why is None)) and not confirm:
+                self._ask(now, attempt, outside, missing)
+        except VisitError as exc:
+            exc.actions = tuple(actions)
+            raise
+        arms = (self.interarm({attempt.arm: (sbp, dbp)})
+                if attempt.phase == SCREEN and status == "valid" else None)
+        if arms is not None:
+            self._log("interarm", now, **arms)
+            if arms["interarm_diff"]:
+                actions.append("report_interarm")
+        # Last: a journal cut by a power cut never holds a result without what
+        # followed from it.
         self._record("labelled", now, key=attempt.key, phase=attempt.phase, arm=attempt.arm,
                      status=status, sbp=sbp, dbp=dbp, pulse=pulse,
                      outside_confirmed=outside, missing=missing,
                      deviation_reason=deviation_reason, safety_stop=why is not None,
                      note=note)
-        actions = []
-        if why is not None:
+        return actions
+
+    def _ask(self, now, attempt, outside, missing):
+        self._log("label_needs_confirmation", now, key=attempt.key, fields=outside,
+                  missing=missing)
+        raise NeedsConfirmation(outside, missing)
+
+    def _judge(self, attempt, status, sbp, dbp, now):
+        """The safety decisions of a typed result, latched and journaled at once; one
+        of the two values is enough for rule (a), whatever the status says. Returns
+        why the visit stops, or None, and the actions that are new: a result typed
+        again after a refused label decides nothing twice."""
+        rule, actions, why = self.config["safety"], [], None
+        if status == "device_error":
+            why = f"cuff device error at {attempt.key}"
+        elif (_whole(sbp) and sbp >= rule["stop_sbp"]) or (
+                _whole(dbp) and dbp >= rule["stop_dbp"]):
+            read = "/".join(str(v) if _whole(v) else "?" for v in (sbp, dbp))
+            why = f"safety rule (a): reading {read} at {attempt.key}"
+        if why is not None and attempt.alarm is None:
             actions.append("stop_visit")
             self._latch(now, why, automatic=True)
-        if attempt.phase == "M0" and not self.maneuvers_skipped() and self._m0_mean_high():
+        if (status == "valid" and attempt.phase == "M0" and _whole(sbp) and _whole(dbp)
+                and not self.maneuvers_skipped()
+                and self._m0_mean_high([*self.m0_readings(), (sbp, dbp)])):
             actions.append("skip_maneuvers")
-            self._record("maneuvers_skipped", now, key=attempt.key)
-        arms = self.interarm() if attempt.phase == SCREEN else None
-        if arms is not None:
-            self._log("interarm", now, **arms)
-            if arms["interarm_diff"]:
-                actions.append("report_interarm")
-        return actions
+            self._record("maneuvers_skipped", now, key=attempt.key, reading=[sbp, dbp])
+        return why, actions
 
     def abort(self, now, reason, inflated):
         """Close the open attempt without a label (spec 4: never "no_result"),
@@ -813,8 +881,9 @@ class Visit:
             self._refuse(now, "a reason is needed")
         if not isinstance(inflated, bool):
             self._refuse(now, "say whether the cuff inflated")
-        # A t0 that was not withdrawn is an inflation whatever is stated.
-        counted = inflated or attempt.inflated
+        # A t0 that was not withdrawn, or a result that decided something, is an
+        # inflation whatever is stated.
+        counted = inflated or attempt.inflated or self._decided(attempt)
         self._record("attempt_aborted", now, key=attempt.key, reason=reason,
                      stated=inflated, inflated=counted, automatic=False)
 
@@ -865,13 +934,17 @@ class Visit:
         time."""
         out, times = [], self.config["reminders_s"]
         attempt = self.open_attempt
-        if (attempt is not None and attempt.t0_s is not None and attempt.cuff_end_s is None
-                and now - attempt.t0_s >= times["cuff_end_after_t0"]):
-            out.append(("press_cuff_end", attempt.key))
-        if attempt is not None and attempt.t0_s is None and attempt.planned_t0_s is not None:
+        if attempt is not None and (self.stopped or attempt.phase in self.stopped_phases):
+            out.append(("close_attempt", attempt.key))     # never "press the cuff" again
+        elif attempt is not None and attempt.t0_s is not None:
+            waited = now - attempt.t0_s
+            if attempt.cuff_end_s is None and waited >= times["cuff_end_after_t0"]:
+                out.append(("press_cuff_end", attempt.key))
+        elif attempt is not None and attempt.planned_t0_s is not None:
             out.append(("cuff_in_s", round(attempt.planned_t0_s - now)))
         rest = self.config["rest_between_inflations_s"]
-        if self.last_inflation_end_s is not None and now - self.last_inflation_end_s < rest:
+        if not self.stopped and self.last_inflation_end_s is not None and \
+                now - self.last_inflation_end_s < rest:
             out.append(("rest_s_left", round(rest - (now - self.last_inflation_end_s))))
         m1_over = "M1" in self.stopped_phases or any(
             a.phase == "M1" and a.closed for a in self.attempts)
@@ -881,8 +954,9 @@ class Visit:
         if self.require_ecg_check and self.ecg_upright is None and not self.stopped \
                 and not self.screening_arms_left():
             out.append(("check_r_wave", None))
-        if "start" in self.m2_numbers and "final" not in self.m2_numbers and any(
-                a.phase == "M2" and a.end_s is not None for a in self.attempts):
+        if not self.stopped and "start" in self.m2_numbers and \
+                "final" not in self.m2_numbers and any(
+                    a.phase == "M2" and a.end_s is not None for a in self.attempts):
             out.append(("m2_final_number", None))
         if self.started_s is not None:
             if now - self.started_s >= times["visit_cap"]:

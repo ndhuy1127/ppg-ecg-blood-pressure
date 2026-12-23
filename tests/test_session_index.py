@@ -13,7 +13,10 @@ from software.device.session_index import (
     check_planned_visits,
     check_session_indexes,
     check_visit_folder,
+    correction_counts,
+    corrections,
     current_index,
+    label_changes,
     led_locks,
     measured_visits,
     participants,
@@ -396,6 +399,37 @@ def test_an_index_older_than_a_correction_is_refused(tmp_path):
     for name in ("session_index_10.json", "session_index_x.json", "session_index_02.json"):
         (tmp_path / name).write_text("{}", encoding="utf-8")
     assert current_index(tmp_path).name == "session_index_10.json"
+
+
+def test_corrections_are_counted_without_their_values(tmp_path):
+    # SAP v1 section 2: what was corrected, when, and which label moved to another attempt.
+    signed = {"type": "cuff_log_corrected", "reason": "gõ nhầm", "by": "NV1",
+              "checked_by": "NV2"}
+    entries = [{**signed, "index_revision": None, "t_utc": "T1", "label_changes": [],
+                "changes": [{"event_id": "E01", "column": "sbp_mmhg", "old": 128,
+                             "new": 124}]},
+               {"type": "cuff_log_locked", "sha256": "x"},
+               {**signed, "index_revision": 1, "t_utc": "T2",
+                "label_changes": [{"slot": "E02", "old": "E02", "new": "E03"}],
+                "changes": [{"event_id": "E02", "column": "status", "old": "valid",
+                             "new": "no_result"},
+                            {"event_id": "E02", "column": "sbp_mmhg", "old": 119,
+                             "new": None}]}]
+    (tmp_path / "session_journal.jsonl").write_text(
+        "".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    found, moved = corrections(tmp_path), label_changes(tmp_path)
+    assert found[0] == {"event_id": "E01", "column": "sbp_mmhg", "old": 128, "new": 124,
+                        "reason": "gõ nhầm", "by": "NV1", "checked_by": "NV2",
+                        "index_revision": None, "t_utc": "T1"}
+    assert [c["index_revision"] for c in found] == [None, 1, 1]
+    assert moved == [{"slot": "E02", "old": "E02", "new": "E03", "index_revision": 1,
+                      "t_utc": "T2"}]
+    counted = correction_counts([
+        {**INDEX, "corrections": [], "label_changes": []},
+        {**INDEX, "session_id": "S002", "corrections": found, "label_changes": moved}])
+    assert counted == [{"subject_id": "SUB001", "session_id": "S002",
+                        "columns": ["sbp_mmhg", "status"], "values": 3,
+                        "after_an_ingest": 2, "label_changes": moved}]
 
 
 def test_only_the_line_cut_by_a_crash_may_be_unreadable(tmp_path):

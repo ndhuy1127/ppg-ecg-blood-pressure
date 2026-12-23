@@ -807,8 +807,29 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="not planned as done \\[\\('SYN_03', 'S002'\\)\\]"):
         run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
                              wrong)
+    # A visit corrected after its first ingest, and ingested again: counted in the report.
+    signed = {"reason": "phiếu ghi máy không ra số", "by": "NV1", "checked_by": "NV2",
+              "index_revision": 1, "t_utc": "2027-05-20T02:00:00+00:00"}
+    changes = [{"event_id": "E09", "column": "status", "old": "valid", "new": "no_result"}]
+    moved = [{"slot": "E09", "old": "E09", "new": "E01"}]
+    journal = indexes[3].parent / "session_journal.jsonl"
+    journal.write_text(json.dumps({"type": "cuff_log_corrected", **signed, "changes": changes,
+                                   "label_changes": moved}) + "\n" + journal.read_text())
+    with pytest.raises(ValueError, match="corrected after this index"):
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             planned)
+    stamp = {k: signed[k] for k in ("index_revision", "t_utc")}
+    indexes[3].write_text(json.dumps({
+        **json.loads(indexes[3].read_text()), "corrections": [{**changes[0], **signed}],
+        "label_changes": [{**moved[0], **stamp}]}))
     report = run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock,
                                   indexes, planned)
+    assert report["session_indexes"]["corrections"] == [
+        {"subject_id": "SYN_01", "session_id": "S002", "columns": ["status"], "values": 1,
+         "after_an_ingest": 1, "label_changes": [{**moved[0], **stamp}]}]
+    assert ("1 values in 1 visits, 1 of them once the visit had been ingested. Scheduled "
+            "cuffs whose label now comes from another attempt: SYN_01 S002 E09."
+            ) in (good / "out" / "summary.md").read_text(encoding="utf-8")
     assert report["provenance"]["planned_visits_sha256"] == digest(planned)
     measured = report["counts"]["planned"]
     assert measured["visits"] == {n: {"planned": 9, "missed": 1} for n in ("S001", "S002")}

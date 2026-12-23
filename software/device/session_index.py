@@ -14,8 +14,9 @@ counts; tables are matched on subject, session, recording and MCU session, since
 app names the recordings of every visit ``cal1``, ``meas1``, ...
 
 The readers of the visit folder that both the app and the analysis need are here
-too: ``read_journal``, ``locked_sha``, ``corrections``, ``without_manifest``,
-``led_locks``, ``slots_pressed``, ``current_index`` and ``check_visit_folder``; and so is
+too: ``read_journal``, ``locked_sha``, ``corrections``, ``label_changes``,
+``without_manifest``, ``led_locks``, ``slots_pressed``, ``current_index`` and
+``check_visit_folder``; and so is
 the planned-visit log (``read_planned_visits``), the only trace of a visit that never took
 place. What compares visits with each other or with the plan (``check_led_codes``,
 ``check_planned_visits``) runs after the session adjudication, on ``measured_visits``.
@@ -99,12 +100,26 @@ def locked_sha(visit):
     return found[-1] if found else None
 
 
+def _corrected(visit, what, keys):
+    return [{**change, **{k: e.get(k) for k in keys}}
+            for e in read_journal(visit) if e.get("type") == "cuff_log_corrected"
+            for change in e.get(what, [])]
+
+
 def corrections(visit):
     """Every recorded change of the cuff log or of a value of the visit: event_id
-    ("*" for the visit), column, old, new, reason, by and time."""
-    return [{**change, **{k: e.get(k) for k in ("reason", "by", "t_utc")}}
-            for e in read_journal(visit) if e.get("type") == "cuff_log_corrected"
-            for change in e.get("changes", [])]
+    ("*" for the visit), column, old, new, reason, who made it (``by``) and who compared
+    it with the paper form (``checked_by``), the newest index there was by then (None:
+    before the first ingest) and time."""
+    return _corrected(visit, "changes",
+                      ("reason", "by", "checked_by", "index_revision", "t_utc"))
+
+
+def label_changes(visit):
+    """The scheduled cuffs whose label comes from another attempt since a correction
+    (SAP v1 section 2): slot (its original attempt), old and new attempt, None for no
+    valid one, with the index revision and time of ``corrections``."""
+    return _corrected(visit, "label_changes", ("index_revision", "t_utc"))
 
 
 def recordings(visit):
@@ -264,6 +279,19 @@ def participants(indexes):
             "interarm_diff": (index.get("interarm") or {}).get("interarm_diff"),
             "left_arm_skipped": index.get("left_arm_skipped")}
     return out
+
+
+def correction_counts(indexes):
+    """What was corrected after each visit, for the RQ1 report (SAP v1 section 2): how
+    many values, how many of them once the visit had been ingested, so that its signals
+    may have been seen, and the label changes. No old or new value is copied."""
+    return [{"subject_id": i["subject_id"], "session_id": i["session_id"],
+             "columns": sorted({c["column"] for c in i["corrections"]}),
+             "values": len(i["corrections"]),
+             "after_an_ingest": sum(c["index_revision"] is not None
+                                    for c in i["corrections"]),
+             "label_changes": i["label_changes"]}
+            for i in indexes if i.get("corrections")]
 
 
 def check_session_indexes(rows, indexes, tables=None):

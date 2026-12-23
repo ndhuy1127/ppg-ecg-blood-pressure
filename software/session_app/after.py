@@ -16,15 +16,18 @@ Before the steps, when needed (decided 2026-12-23, spec 10.3):
   or the computer went down. Its cuffs stay in the log with their labels; its signal
   is not used;
 - ``correct_cuff_log``: one or more values of the log changed, each with its old and
-  new value, the reason and the code of who corrects. The journal holds the text of
-  every version, so a change made outside the app is seen and refused until it is
-  recorded. Then steps 2 to 6 run again: a new ingest folder, a new index revision.
+  new value, the reason, the code of who corrects and that of a second person who
+  compared it with the paper form. The journal holds the text of every version, so a
+  change made outside the app is seen and refused until it is recorded; it also says
+  whether the visit had been ingested by then and which labels now come from another
+  attempt. Then steps 2 to 6 run again: a new ingest folder, a new index revision.
 
 Steps:
 1. ``verify``: every recording has its manifest and its hashes match;
 2. ``reconcile``: every cuff-log ordinal exists in its recording's decode.json
    with the right code (t0 1, cuff_end 2, phase mark 4), in the named MCU
-   session, and no (recording, MCU session, ordinal) is used twice;
+   session, no (recording, MCU session, ordinal) is used twice, and the events follow
+   the order of the attempts;
 3. ``ingest``: ``scripts/device_session.py`` (device_session_v2.json) for every
    recording and every MCU session in its decode.json, calibration and
    zero-cuff runs included, and a label-only table for the cuffs of an interrupted
@@ -61,6 +64,7 @@ from software.device.session_index import (
     index_name,
     index_revision,
     journal_lines,
+    label_changes,
     led_locks,
     locked_sha,
     read_journal,
@@ -189,8 +193,13 @@ def write_outputs(folder, ledger, text=None):
     """``cuff_log.csv`` (``text``, or the rows of the visit rules) and
     ``exceptions.json`` of a visit. A file already there with other content, cut by a
     crash or edited, is kept under another name. Returns the fields of the
-    ``outputs_written`` journal line, the text of the log among them."""
-    text = cuff_log_text(ledger.cuff_log_rows()) if text is None else text
+    ``outputs_written`` journal line, the text of the log among them: from then on that
+    text is the log, so an attempt still open is refused."""
+    if text is None:
+        left = ledger.open_attempt
+        if left is not None:
+            raise FinalizeError(f"attempt {left.key} must be closed before the visit ends")
+        text = cuff_log_text(ledger.cuff_log_rows())
     for name, content in ((CUFF_LOG, text), (EXCEPTIONS, json.dumps(
             ledger.exceptions(), indent=2, ensure_ascii=False))):
         path, data = Path(folder) / name, content.encode("utf-8")
@@ -272,7 +281,7 @@ def _decode(rec):
 def reconcile(visit, rows):
     """Problems of the cuff-log rows against the decode.json of their recordings
     (empty when every ordinal checks out). A recording declared interrupted has no
-    usable decode.json: only the reuse of an ordinal is checked there."""
+    usable decode.json: only the reuse of an ordinal and the order are checked there."""
     lost = interrupted(visit)
     decodes, problems, used = {}, [], {}
     for row in rows:
@@ -307,6 +316,36 @@ def reconcile(visit, rows):
             if key in used:
                 problems.append(f"{where}: ordinal {ordinal} already used by {used[key]}")
             used[key] = row["event_id"]
+    return problems or _order_problems(visit, rows, decodes)
+
+
+def _order_problems(visit, rows, decodes):
+    """The log lists the attempts as they took place, so their events follow in that order:
+    two attempts with their events swapped pass every other check, and each reading would
+    get the signal of the other (added 2026-12-23). Within one MCU session a t0 comes after
+    the cuff end of the attempt before, a phase mark after the t0 before it and before its
+    own t0, a cuff end after its own t0. The recordings, and the MCU sessions of one
+    (decode.json order; for an interrupted recording, as they first appear), never go
+    back."""
+    names, problems, before = [r.name for r in recordings(visit)], [], None
+    sessions = {name: [str(s["session_id"]) for s in decode["sessions"]] if decode else []
+                for name, decode in decodes.items()}
+    for row in rows:
+        name, sid = row["recording"], row["device_session_id"]
+        order = sessions[name]
+        if sid not in order:
+            order.append(sid)
+        place = (names.index(name), order.index(sid))
+        t0, end, mark = (int(row[c]) if row[c] else None for c in CODES)
+        last_t0 = last_end = -1
+        if before is not None and before[0] == place:
+            last_t0, last_end = before[1], before[2]
+        if ((before is not None and place < before[0]) or t0 <= last_end
+                or not last_t0 < (t0 if mark is None else mark) <= t0
+                or (end is not None and end <= t0)):
+            problems.append(f"{row['event_id']} ({name}): its events do not follow the "
+                            "order of the attempts")
+        before = (place, t0, t0 if end is None else end)
     return problems
 
 
@@ -342,16 +381,23 @@ def journaled_text(visit):
     return found[-1] if found else None
 
 
+def _trusted_text(visit):
+    """``journaled_text``, refused when the app died before it wrote one: a cuff log cut
+    by the crash can look whole and miss attempts."""
+    known = journaled_text(visit)
+    if known is None and any(e.get("type") == "visit_created" for e in read_journal(visit)):
+        raise FinalizeError("the app stopped before it wrote cuff_log.csv: rebuild it from "
+                            "the journal first")
+    return known
+
+
 def lock_cuff_log(visit):
     """Journal the SHA-256 and the text of the cuff log after a clean reconcile;
     returns the hash. Locking the same content again changes nothing. Content that
     is not what the journal last recorded is refused: ``correct_cuff_log`` records
     a change with its reason."""
     path = Path(visit) / CUFF_LOG
-    known = journaled_text(visit)
-    if known is None and any(e.get("type") == "visit_created" for e in read_journal(visit)):
-        raise FinalizeError("the app stopped before it wrote cuff_log.csv: rebuild it from "
-                            "the journal first")
+    known = _trusted_text(visit)
     digest = sha256_file(path)
     if known is not None and text_sha(known) != digest:
         raise FinalizeError("cuff_log.csv was changed outside the app: record the change "
@@ -389,7 +435,19 @@ def visit_facts(visit):
     return facts
 
 
-def correct_cuff_log(visit, reason, by, changes=None, config=None):
+def labels_from(rows):
+    """{original attempt: the attempt that labels its slot} of a cuff log, None for no
+    valid one: the first valid attempt in time (SAP v1 section 2)."""
+    slot, chosen = {}, {}
+    for row in rows:
+        key = row["event_id"]
+        slot[key] = first = slot.get(row["repeat_of_event_id"], key)
+        if chosen.setdefault(first) is None and row["status"] == "valid":
+            chosen[first] = key
+    return chosen
+
+
+def correct_cuff_log(visit, reason, by, checked_by, changes=None, config=None):
     """Change values of the cuff log (spec 7 and 10.3) and lock the result.
 
     ``changes``: dicts with ``event_id``, ``column`` (``ROW_COLUMNS``) and ``new``;
@@ -397,14 +455,20 @@ def correct_cuff_log(visit, reason, by, changes=None, config=None):
     ``participant.<field>`` in session 1, checked against ``config``). Without
     ``changes`` the file was edited by hand and the differences from the journaled
     text are the changes. The whole new log must pass the checks of the ingest and
-    ``reconcile``. The journal gets every old and new value, the reason, the code
-    ``by`` and the new text, then the lock. Returns the new hash."""
+    ``reconcile``. The journal gets every old and new value, the reason, the code ``by``,
+    the code ``checked_by`` of the second person who compared the change with the paper
+    form, the index revision there was, the slots whose label now comes from another
+    attempt and the new text, then the lock. Returns the new hash."""
     from software.device.session_ingest import read_cuff_log
     from software.session_app.prep import decimal, whole
 
     visit, path = Path(visit), Path(visit) / CUFF_LOG
     _signed(reason, by)
-    known = journaled_text(visit)
+    second = str(checked_by or "").strip()
+    if second.casefold() in ("", str(by).strip().casefold()):
+        raise FinalizeError("a second person must compare the change with the paper form: "
+                            "their code is needed")
+    known = _trusted_text(visit)
     text = path.read_bytes().decode("utf-8")
     if changes is None:
         if known is None:
@@ -426,7 +490,7 @@ def correct_cuff_log(visit, reason, by, changes=None, config=None):
             raise FinalizeError("cuff_log.csv was changed outside the app: record the change "
                                 "with its reason, or rebuild the file from the journal")
         rows, edited = _parse(text), None
-    facts, done = visit_facts(visit), []
+    facts, done, labels = visit_facts(visit), [], labels_from(rows)
     for change in changes:
         event, column, value = (change[k] for k in ("event_id", "column", "new"))
         if event == "*" and column.startswith(PARTICIPANT):
@@ -469,10 +533,14 @@ def correct_cuff_log(visit, reason, by, changes=None, config=None):
         trial.replace(path)
     finally:
         trial.unlink(missing_ok=True)
-    digest = sha256_file(path)
-    append_journal(visit, {"type": "cuff_log_corrected", "old_sha256": text_sha(known or text),
-                           "new_sha256": digest, "reason": reason, "by": by,
-                           "changes": done, "text": new_text})
+    digest, newest, now = sha256_file(path), current_index(visit), labels_from(rows)
+    append_journal(visit, {
+        "type": "cuff_log_corrected", "old_sha256": text_sha(known or text),
+        "new_sha256": digest, "reason": reason, "by": by, "checked_by": second,
+        "index_revision": None if newest is None else index_revision(newest),
+        "changes": done, "label_changes": [{"slot": k, "old": labels[k], "new": now[k]}
+                                           for k in labels if labels[k] != now[k]],
+        "text": new_text})
     append_journal(visit, {"type": "cuff_log_locked", "sha256": digest, "text": new_text})
     return digest
 
@@ -578,6 +646,7 @@ def index(visit, outs):
                                  expected_runs=expected, facts={
                                      **visit_facts(visit), "led_locks": led_locks(visit),
                                      "corrections": corrections(visit),
+                                     "label_changes": label_changes(visit),
                                      "interrupted_recordings": without_manifest(visit)})
     before = current_index(visit)
     result["revision"] = 1 if before is None else index_revision(before) + 1
@@ -640,9 +709,13 @@ def report(visit, interim_root, outs, now=None):
                       r["safety_stop"], r["repeat_of_event_id"], r["repeat_reason"])
                      for r in rows]),
              "<h2>Sửa sau buổi</h2>",
-             _table(("Lượt", "Cột", "Giá trị cũ", "Giá trị mới", "Lý do", "Người sửa (mã)"),
-                    [[c[k] for k in ("event_id", "column", "old", "new", "reason", "by")]
-                     for c in corrections(visit)]),
+             _table(("Lượt", "Cột", "Giá trị cũ", "Giá trị mới", "Lý do", "Người sửa (mã)",
+                     "Người đối chiếu phiếu (mã)"),
+                    [[c[k] for k in ("event_id", "column", "old", "new", "reason", "by",
+                                     "checked_by")] for c in corrections(visit)]),
+             "<p>Vị trí đổi lượt được chọn làm nhãn: " + html.escape("; ".join(
+                 f"{c['slot']}: {c['old'] or 'không có'} → {c['new'] or 'không có'}"
+                 for c in label_changes(visit)) or "không có") + ".</p>",
              "<p>Bản ghi bị ngắt, chỉ giữ nhãn: "
              f"{html.escape(', '.join(interrupted(visit)) or 'không có')}.</p>",
              "<h2>Tính được và cờ (chỉ mô tả, không loại khỏi phân tích chính)</h2>",

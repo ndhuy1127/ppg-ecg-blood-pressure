@@ -182,7 +182,7 @@ def test_write_errors_are_journaled_and_close_reports_leftovers(tmp_path):
     d.close()
     entries = [json.loads(x) for x in journal.getvalue().splitlines()]
     assert [e["event"] for e in entries] == ["queued", "queued", "sent", "unknown",
-                                             "not_sent"]
+                                             "not_sent", "closed"]
     assert entries[2]["written"] == 0 and "TimeoutError" in entries[2]["error"]
 
 
@@ -253,8 +253,9 @@ def test_record_with_commands_end_to_end(tmp_path):
                       commands=True, clock=lambda: device.now)
     journal = [json.loads(x) for x in
                (out / "commands_sent.jsonl").read_text(encoding="utf-8").splitlines()]
+    # ``closed`` tells whoever writes the inbox that its hash is taken next.
     assert [e["event"] for e in journal] == ["queued", "queued", "sent", "acked", "sent",
-                                             "acked"]
+                                             "acked", "closed"]
     assert [e["result"] for e in journal if e["event"] == "acked"] == ["ok", "ok"]
     assert manifest["commands"] == {"inbox": "command_inbox.jsonl",
                                     "journal": "commands_sent.jsonl"}
@@ -419,7 +420,7 @@ def test_an_inbox_that_disappears_stops_commands_not_the_recording(desk):
     desk.service()
     desk.service()
     desk.close()
-    assert desk.events() == ["inbox_unreadable"]
+    assert desk.events() == ["inbox_unreadable", "closed"]
     assert messages[0].startswith("WARNING: command inbox cannot be read")
 
 
@@ -534,7 +535,7 @@ def test_record_mark_event_and_over_limit_logger_integration(tmp_path):
     journal = [json.loads(x) for x in
                (out / "commands_sent.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [e["event"] for e in journal] == (["queued"] * 2 + ["sent", "acked"] * 2
-                                             + ["queued", "sent", "acked"])
+                                             + ["queued", "sent", "acked", "closed"])
     assert ("WARNING: command line 2 (set_ppg_led): device answered out_of_range"
             in messages)
     assert journal[1]["command"]["allow_over_firmware_limit"] is True
@@ -568,7 +569,7 @@ def test_record_a_late_mark_expires(tmp_path):
     journal = [json.loads(x) for x in
                (out / "commands_sent.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [e["event"] for e in journal] == ["queued"] * 3 + ["sent", "acked"] * 2 + [
-        "expired"]
+        "expired", "closed"]
     assert any("NOT SENT" in text for text in messages)
     decode = json.loads((out / "decode.json").read_bytes())
     assert 2 not in {e["data"][0] for e in decode["sessions"][0]["events"]}

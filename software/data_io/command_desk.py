@@ -228,7 +228,9 @@ class CommandDesk:
             self._send()
 
     def close(self):
-        """End of the recording: what is left is not known or not sent."""
+        """End of the recording: what is left is not known or not sent. ``closed`` is
+        the last line: the inbox is hashed next, so whoever writes to it must stop
+        (added 2026-12-23)."""
         self._read_inbox()
         if self.pending is not None:
             p = self.pending
@@ -239,6 +241,7 @@ class CommandDesk:
         for line, entry, _ in self.queue:
             self._log("not_sent", line=line, cmd=entry["cmd"], reason="recording ended")
         self.queue = []
+        self._log("closed")
 
 
 def _operator_text(event, fields):

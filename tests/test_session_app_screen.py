@@ -5,6 +5,7 @@ import json
 import re
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -116,6 +117,71 @@ def test_one_visit_clock_and_journal_across_recordings(core, tmp_path):
     assert core.recordings == ["demo", "demo2"]
 
 
+def kinds(core):
+    return [e["type"] for e in core.visit.journal]
+
+
+def test_nothing_is_sent_once_the_recording_is_asked_to_stop(core):
+    # The manifest holds the hash of the inbox: a late line would break the recording.
+    run_to(core, 1.0)
+    core.open_attempt("M0", planned_t0_s=2.0)
+    core.link.board_t0()
+    run_to(core, 2.0)
+    sent = core.link.lines
+    core.stop_recording("operator")
+    core.stop_recording("operator")              # pressed twice: one line in the journal
+    assert kinds(core).count("recording_stop_requested") == 1
+    assert not core.takes_commands()
+    for step in (lambda: core.mark("event", event_type="ho"), core.cuff_end,
+                 lambda: core.send({"cmd": "ping"}, "test"),
+                 lambda: core.open_attempt("M0")):
+        with pytest.raises(VisitError, match="takes no more commands"):
+            step()
+    core.mode = "participant"                    # the device check pings on its own
+    run_to(core, 10.0)
+    assert core.link.lines == sent and core.ping_line is None
+    # The press itself counts, a mark that could not go does not stay waiting.
+    assert "cuff_end_requested" in kinds(core) and core.visit.marks == []
+    assert core.visit.attempt("E01").deflated_s == 2.0
+    # A new recording takes commands again.
+    core.mode = "demo"
+    valid(core, 120, 80)
+    core.attach(ClockedDemo(core.folder, name="demo2"), "meas")
+    assert core.takes_commands()
+
+
+def test_a_logger_that_ended_by_itself_gets_no_more_commands(core):
+    # Its last line in commands_sent.jsonl comes before the manifest hashes the inbox.
+    run_to(core, 1.0)
+    core.link.journal = SimpleNamespace(read=lambda: [{"event": "closed"}])
+    assert core.takes_commands()
+    run_to(core, 2.0)
+    assert core.link.alive() and not core.takes_commands()
+    with pytest.raises(VisitError, match="takes no more commands"):
+        core.open_attempt("M0")
+    assert core.visit.attempts == []
+
+
+def test_a_visit_does_not_end_with_an_attempt_open(core, tmp_path):
+    run_to(core, 1.0)
+    core.open_attempt("M0", planned_t0_s=2.0)
+    core.link.board_t0()
+    run_to(core, 2.0)
+    with pytest.raises(VisitError, match="attempt E01 must be closed"):
+        core.finish()
+    assert core.takes_commands() and not (tmp_path / "cuff_log.csv").exists()
+    core.cuff_end()
+    run_to(core, 50.0)
+    valid(core, 120, 80)
+    assert core.finish() == ("demo stopped", 1)
+
+
+def test_no_new_recording_after_a_stop(core):
+    core.act("stop_visit")
+    with pytest.raises(VisitError, match="the session was stopped"):
+        session_app.start_recording(core, "meas", None)
+
+
 def widgets(parent):
     for child in parent.winfo_children():
         yield child
@@ -161,10 +227,6 @@ def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
 
     monkeypatch.setattr(simpledialog, "askstring", lambda *a, **k: "cuff tuột")
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **k: False)
-
-    def redraw():                      # the window redraws every 50 ms
-        root.after(120, root.quit)
-        root.mainloop()
     session_app.build_window(core, root)
     found = {str(w.cget("text")): w for w in widgets(root) if "text" in w.keys()}
     entry = {name: found[name].master.winfo_children()[1] for name in ("SBP", "Mạch")}
@@ -177,15 +239,96 @@ def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
     assert [e.get() for e in entry.values()] == ["", ""]
     # Closed by an MCU restart: the next redraw clears them.
     core.open_attempt("M0")
-    redraw()
+    redraw(root)
     entry["SBP"].insert(0, "121")
-    redraw()
+    redraw(root)
     assert entry["SBP"].get() == "121"
     core.visit.device_session(1, 1.0)
     core.visit.device_session(2, 2.0)
     assert core.visit.open_attempt is None
-    redraw()
+    redraw(root)
     assert entry["SBP"].get() == ""
+
+
+def redraw(root):                      # the window redraws every 50 ms
+    root.after(120, root.quit)
+    root.mainloop()
+
+
+@pytest.fixture
+def window(core, root, monkeypatch):
+    """The recording window with E01 inflating: its buttons and label fields, and what
+    the dialogs said."""
+    from tkinter import messagebox, simpledialog
+
+    said = []
+    for name in ("showwarning", "showinfo"):
+        monkeypatch.setattr(messagebox, name, lambda title, text, **k: said.append(text))
+    monkeypatch.setattr(simpledialog, "askstring", lambda *a, **k: "theo dõi 15 phút, ổn")
+    monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(messagebox, "askyesnocancel", lambda *a, **k: True)
+    session_app.build_window(core, root)
+    found = {str(w.cget("text")): w for w in widgets(root) if "text" in w.keys()}
+    entry = {name: found[name].master.winfo_children()[1] for name in ("SBP", "DBP", "Mạch")}
+    run_to(core, 1.0)
+    core.open_attempt("M0", planned_t0_s=2.0)
+    core.link.board_t0()
+    run_to(core, 2.0)
+    return SimpleNamespace(button=lambda text: found[text], entry=entry, said=said)
+
+
+def fill(entry, *texts):
+    for field, text in zip(entry.values(), texts):
+        field.delete(0, "end")
+        field.insert(0, text)
+
+
+def test_the_stop_button_ends_the_recording_and_leaves_the_cuff_to_be_closed(core, root,
+                                                                             window):
+    window.button("DỪNG BUỔI").invoke()
+    assert core.visit.stopped and not core.takes_commands()
+    assert [k for k in kinds(core) if "stop" in k] == [
+        "visit_stopped", "stop_reason", "recording_stop_requested"]
+    redraw(root)
+    assert str(window.button("Bắt đầu lượt").cget("state")) == "disabled"
+    # The cuff that was inflating: its end and its result are still written down.
+    for text in ("CUFF XẢ XONG", "Máy đã ra kết quả"):
+        window.button(text).invoke()
+    assert window.said[-1].startswith("Logger đã dừng")          # no mark can go
+    first = core.visit.attempt("E01")
+    assert first.deflated_s is not None and first.result_shown_s is not None
+    window.button("Kết thúc ghi").invoke()
+    assert window.said[-1].startswith("Lượt E01 vẫn đang mở") and root.winfo_exists()
+    fill(window.entry, "124", "79", "70")
+    window.button("Lưu nhãn").invoke()
+    (row,) = core.visit.cuff_log_rows()
+    assert (row["safety_stop"], row["sbp_mmhg"]) == ("1", "124")
+
+
+def test_a_dangerous_reading_stops_the_visit_before_a_typing_error_is_mended(core, window):
+    fill(window.entry, "185", "90", "6O")
+    window.button("Lưu nhãn").invoke()
+    assert "185/90" in core.visit.stopped and not core.takes_commands()
+    # The procedure first, then what is wrong with the label; the typing is kept.
+    assert "Buổi đo đã dừng" in window.said[0] and "185/90" in window.said[0]
+    assert window.said[-1] == "Mạch phải là số nguyên, hoặc để trống."
+    assert core.visit.open_attempt.key == "E01" and window.entry["SBP"].get() == "185"
+    fill(window.entry, "185", "90", "60")
+    before = len(window.said)
+    window.button("Lưu nhãn").invoke()
+    assert core.visit.open_attempt is None and window.said[before:] == []
+    (row,) = core.visit.cuff_log_rows()
+    assert (row["sbp_mmhg"], row["pulse_rate_bpm"], row["safety_stop"]) == ("185", "60", "1")
+
+
+def test_an_unlikely_reading_is_asked_about_and_kept_on_yes(core, window):
+    window.button("Máy đã ra kết quả").invoke()
+    fill(window.entry, "150", "85", "20")
+    window.button("Lưu nhãn").invoke()
+    # 140/90 is told once, before the question about the pulse; the label is saved on yes.
+    assert len(window.said) == 1 and "không làm M1, M2" in window.said[0].replace("\n", " ")
+    assert core.visit.open_attempt is None and not core.visit.stopped
+    assert core.visit.maneuvers_skipped() and window.entry["SBP"].get() == ""
 
 
 def test_start_session_checks_the_choices(tmp_path):
@@ -250,6 +393,15 @@ def test_rule_messages_have_operator_wording():
     assert [t for t in texts if session_app.vietnamese(t) == t] == []
     assert session_app.vietnamese("rest at least 300 s between M1 and M2 (40 s left)") \
         == "Phải nghỉ ít nhất 300 s giữa M1 và M2 (còn 40 s)."
+    assert session_app.vietnamese("M2 comes after the 2 M0 attempts").startswith(
+        "M2 chỉ bắt đầu sau 2 lượt M0")
+    assert session_app.vietnamese("M1 needs an M0 reading, to judge 140/90").startswith(
+        "Chưa có số đo M0 nào")
+    # Messages of the screen itself.
+    source = (ROOT / "scripts/session_app.py").read_text(encoding="utf-8")
+    own = [re.sub(r"\{[^}]*\}", "E01", t) for t in re.findall(
+        r'raise VisitError\(f?"([^"]+)"\)', source)]
+    assert len(own) == 3 and [t for t in own if session_app.vietnamese(t) == t] == []
     # The reason of an automatic stop, shown in the stop dialog.
     v.label("valid", 60.0, sbp=182, dbp=100)
     assert session_app.vietnamese(v.stopped).startswith("Số đo 182/100 ở lượt E01 chạm")
@@ -354,7 +506,13 @@ def test_finalizer_messages_reach_the_operator_in_vietnamese():
              "E01 (meas1): bản ghi không có decode.json đọc được"),
             ("cuff_log.csv was changed outside the app: record the change with its reason, or "
              "rebuild the file from the journal", "cuff_log.csv khác với bản"),
-            ("E01: DBP must be below SBP", "E01: DBP phải nhỏ hơn SBP")):
+            ("E01: DBP must be below SBP", "E01: DBP phải nhỏ hơn SBP"),
+            ("a second person must compare the change with the paper form: their code is "
+             "needed", "Cần một người thứ hai đối chiếu với phiếu giấy"),
+            ("E02 (meas1): its events do not follow the order of the attempts",
+             "E02 (meas1): số thứ tự sự kiện không theo đúng thứ tự các lượt đo"),
+            ("the app stopped before it wrote cuff_log.csv: rebuild it from the journal first",
+             "Ứng dụng tắt trước khi viết cuff_log.csv")):
         text = session_app.vietnamese(message)
         assert text.startswith(start) and "recording" not in text and "change" not in text
     assert session_app.vietnamese("something new; twice") == "something new; twice"

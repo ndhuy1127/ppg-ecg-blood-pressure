@@ -106,11 +106,13 @@ def test_plan_runs_in_order():
     screening(v)
     with pytest.raises(VisitError, match="M1 comes after"):
         v.open("M1", 400)
-    with pytest.raises(VisitError, match="M2 comes after M1"):
+    with pytest.raises(VisitError, match="M2 comes after the 2 M0"):
         visit("S002").open("M2", 0)
     v = visit("S002")
     cuff(v, "M0", 0, 0, 1)
     cuff(v, "M0", 300, 2, 3)
+    with pytest.raises(VisitError, match="M2 comes after M1"):
+        v.open("M2", 600)
     cuff(v, "M1", 600, 4, 5)
     with pytest.raises(VisitError, match="before M1"):
         v.open("M0", 900, repeat_of="E01", repeat_reason="observed_motion")
@@ -299,6 +301,10 @@ def test_readjust_once_marks_every_row():
     assert {r["led_readjusted"] for r in v.cuff_log_rows()} == {"1"}
     with pytest.raises(VisitError, match="later session"):
         visit("S001").start_readjust(0, {})
+    w = visit("S002")
+    w.stop_visit(10)
+    with pytest.raises(VisitError, match="session was stopped"):
+        w.start_readjust(20, {})
 
 
 def test_safety_stops_are_latched_at_once():
@@ -692,11 +698,188 @@ def test_older_configs_keep_the_same_rules():
         Visit("SUB001", "S002", {**CONFIG, "version": "session-app-v9"})
 
 
+# -- the order of the safety rules (2026-12-23) -----------------------------------------
+def test_the_maneuvers_need_a_reading_of_m0():
+    # Stopping M1 before it began does not open the way to M2: nothing was judged yet.
+    v = visit("S002")
+    v.stop_maneuver("M1", 5, "does not want to breathe slowly")
+    for step in (lambda: v.send_mark("phase_M2", 10, start_number=4021),
+                 lambda: v.open("M2", 10)):
+        with pytest.raises(VisitError, match="M2 comes after the 2 M0 attempts"):
+            step()
+    # Two cuffs without a result neither, until a repeat gives one.
+    cuff(v, "M0", 20, 0, 1, status="no_result")
+    cuff(v, "M0", 300, 2, 3, status="no_result")
+    with pytest.raises(VisitError, match="M2 needs an M0 reading"):
+        v.send_mark("phase_M2", 600, start_number=4021)
+    cuff(v, "M0", 600, 4, 5, repeat_of="E01", repeat_reason="no_result")
+    assert mark(v, "phase_M2", 900, 6, start_number=4021) == "phase_M2"
+
+
+def one_cuff(planned=10):
+    """E01 with its t0 at 10 s, on plan unless ``planned`` says otherwise."""
+    v = visit("S002")
+    v.open("M0", 0, planned_t0_s=planned)
+    v.device_event(1, 0, 10)
+    return v
+
+
+@pytest.mark.parametrize("status, typed, refused, stop", [
+    ("valid", {"sbp": 185, "dbp": 90, "pulse": "6O"}, "pulse_rate_bpm must be", "185/90"),
+    ("valid", {"sbp": None, "dbp": 112}, "sbp_mmhg must be an integer", "?/112"),
+    ("valid", {"sbp": 181, "dbp": "9O"}, "dbp_mmhg must be an integer", "181/?"),
+    ("no_result", {"sbp": 190}, "only a valid result", "190/?"),
+    ("device_error", {"sbp": 120, "dbp": 80}, "only a valid result", "device error"),
+])
+def test_a_typing_error_never_holds_back_a_stop(status, typed, refused, stop):
+    v = one_cuff()
+    with pytest.raises(VisitError, match=refused) as exc:
+        v.label(status, 60, **typed)
+    assert exc.value.actions[0] == "stop_visit" and stop in v.stopped
+    assert v.open_attempt.key == "E01" and v.open_attempt.safety_stop
+    # Typed again without the error: the label is kept, nothing is decided twice.
+    good = {"sbp": 185, "dbp": 90, "pulse": 60} if status == "valid" else {}
+    again = v.label(status, 70, confirm=True, **good)
+    assert "stop_visit" not in again and len(v.stops) == 1
+    # What was typed first stands, also when the attempt had to be cancelled.
+    w = one_cuff()
+    with pytest.raises(VisitError):
+        w.label(status, 60, **typed)
+    w.abort(70, "no result on the machine", inflated=False)
+    assert w.stopped == v.stopped and w.inflations() == 1
+
+
+def test_a_missing_reason_never_holds_back_the_140_90_rule():
+    v = one_cuff(planned=100)                    # 90 s before the plan
+    with pytest.raises(VisitError, match="give the reason") as exc:
+        v.label("valid", 60, sbp=150, dbp=85, pulse=66)
+    assert exc.value.actions == ("skip_maneuvers",) and not v.stopped
+    v.abort(70, "entered later", inflated=True)
+    cuff(v, "M0", 300, 1, 2, sbp=120, dbp=80)
+    with pytest.raises(VisitError, match="M1 is not done"):
+        v.open("M1", 600)
+    # A pulse outside the usual range is asked for after the decision.
+    v = one_cuff()
+    v.result_shown(50)
+    with pytest.raises(NeedsConfirmation) as exc:
+        v.label("valid", 60, sbp=150, dbp=85, pulse=20)
+    assert exc.value.actions == ("skip_maneuvers",) and v.maneuvers_skipped()
+    assert v.label("valid", 60, sbp=150, dbp=85, pulse=20, confirm=True) == []
+
+
+@pytest.mark.parametrize("typed, error", [
+    ({"sbp": 1850, "dbp": 90}, NeedsConfirmation), ({"sbp": 120, "dbp": 800}, VisitError),
+    ({"sbp": 85, "dbp": 180}, VisitError),
+])
+def test_a_likely_typing_error_is_asked_before_it_stops_anything(typed, error):
+    v = one_cuff()
+    with pytest.raises(error) as exc:
+        v.label("valid", 60, pulse=66, **typed)
+    assert exc.value.actions == () and not v.stopped and not v.maneuvers_skipped()
+
+
+@pytest.mark.parametrize("stop", [
+    lambda v: v.stop_visit(610), lambda v: v.stop_maneuver("M1", 610, "dizzy")])
+def test_a_t0_after_a_stop_belongs_to_no_attempt(stop):
+    v = visit("S002")
+    two_m0(v)
+    v.open("M1", 600)
+    stop(v)
+    assert ("close_attempt", "E03") in v.reminders(615)
+    assert not {"cuff_in_s", "press_cuff_end"} & {kind for kind, _ in v.reminders(615)}
+    assert v.device_event(1, 4, 620) is None
+    assert v.journal[-1]["type"] == "t0_after_stop" and v.attempt("E03").t0_s is None
+    v.abort(700, "stopped", inflated=True)       # the cuff was started all the same
+    assert v.exceptions() == [{"key": "E03", "why": "no_t0", "status": None,
+                               "aborted": "stopped"}]
+    assert v.inflations() == 3 and len(v.cuff_log_rows()) == 2
+
+
+def test_a_cuff_that_was_inflating_at_the_stop_can_be_completed():
+    v = one_cuff()
+    v.stop_visit(20)
+    v.request_cuff_end(50)
+    assert v.device_event(2, 1, 50) == "E01"
+    assert valid(v, 60) == [] and v.open_attempt is None
+    (row,) = v.cuff_log_rows()
+    assert (row["safety_stop"], row["cuff_end_event_ordinal"], row["sbp_mmhg"]) == (
+        "1", "1", "120")
+    assert v.reminders(70) == []                 # no rest to wait for any more
+
+
+@pytest.mark.parametrize("seen", [
+    lambda v: v.result_shown(60), lambda v: v.request_cuff_end(60),
+    lambda v: v.device_event(2, 1, 60),
+    lambda v: v.label("valid", 60, sbp=150, dbp=85, pulse="x"),
+    lambda v: v.label("valid", 60, sbp=185, dbp=85, pulse="x")])
+def test_a_t0_stays_once_the_cuff_is_known_to_have_inflated(seen):
+    v = one_cuff()
+    try:
+        seen(v)
+    except VisitError:
+        pass
+    with pytest.raises(VisitError, match="cuff of E01 inflated: its t0 stays"):
+        v.false_t0(70, "pressed by mistake")
+    assert v.attempt("E01").t0_s == 10
+
+
+def test_a_button_pressed_before_t0_says_nothing_of_the_cuff():
+    v = visit("S002")
+    v.open("M0", 0)
+    v.result_shown(1)
+    v.request_cuff_end(2)
+    v.device_event(1, 0, 10)
+    v.false_t0(12, "the button was touched")
+    assert v.attempt("E01").t0_s is None
+
+
+def test_an_attempt_closed_before_its_cuff_uses_up_no_repeat():
+    v = visit("S002")
+    cuff(v, "M0", 0, 0, 1, status="no_result")
+    for n in range(2, 5):                        # three MCU restarts, two repeats allowed
+        v.open("M0", 200 + 10 * n, repeat_of="E01", repeat_reason="no_result")
+        v.device_session(n, 205 + 10 * n)
+        assert v.open_attempt is None
+    cuff(v, "M0", 300, 0, 1, repeat_of="E01", repeat_reason="no_result")
+    with pytest.raises(VisitError, match="already repeated"):
+        v.open("M0", 600, repeat_of="E01", repeat_reason="no_result")
+    # Nor does an M1 attempt opened by mistake end the repeats.
+    cuff(v, "M0", 600, 2, 3, status="no_result")
+    v.open("M1", 900)
+    v.abort(905, "wrong phase", inflated=False)
+    cuff(v, "M0", 910, 4, 5, repeat_of="E06", repeat_reason="no_result")
+    assert [r["repeat_of_event_id"] for r in v.cuff_log_rows()] == ["", "E01", "", "E06"]
+
+
+def decided(v):
+    """What the results in the ledger call for: (stop, M1 and M2 out)."""
+    stop, out, readings = False, False, []
+    for a in v.attempts:
+        stop |= a.status == "device_error" or (a.sbp_mmhg or 0) >= 180 or (
+            a.dbp_mmhg or 0) >= 110
+        if a.phase == "M0" and a.status == "valid":
+            readings.append((a.sbp_mmhg, a.dbp_mmhg))
+            out |= any(sum(r[k] for r in readings) >= limit * len(readings)
+                       for k, limit in enumerate((140, 90)))
+    return stop, out
+
+
+def test_a_journal_cut_anywhere_never_holds_a_result_without_its_decision():
+    v = one_cuff()
+    valid(v, 60, sbp=185, dbp=95)
+    assert [e["type"] for e in v.journal[-3:]] == ["visit_stopped", "maneuvers_skipped",
+                                                   "labelled"]
+    for n in range(1, len(v.journal) + 1):
+        cut = Visit.from_journal(v.journal[:n], CONFIG)
+        stop, out = decided(cut)
+        assert (not stop or cut.stopped) and (not out or cut.maneuvers_skipped())
+
+
 # -- the ledger rebuilt from its journal ------------------------------------------------
 STATE = ("subject_id", "session_id", "m0_only", "pilot", "require_led_lock",
          "require_ecg_check", "recording", "device_session_id", "ecg_upright",
          "left_arm_skipped", "skip_latched", "phase_marks", "phase_sent_s", "started_s",
-         "stopped", "last_inflation_end_s", "rest_started_s", "stopped_phases",
+         "stopped", "stops", "last_inflation_end_s", "rest_started_s", "stopped_phases",
          "m2_numbers", "led_ready", "led_readjusted", "readjust_used")
 
 
@@ -751,7 +934,7 @@ def random_session(seed):
     def reading():
         high = rng.random() < 0.1
         return {"sbp": rng.choice((185, 150)) if high else rng.randint(100, 145),
-                "dbp": rng.randint(55, 92), "pulse": rng.choice((None, 64, 72))}
+                "dbp": rng.randint(55, 92), "pulse": rng.choice((None, 64, 72, 72, "7O"))}
 
     for _ in range(rng.randint(20, 90)):
         t += rng.choice((1, 5, 30, 70, 130, 310))
@@ -770,6 +953,8 @@ def random_session(seed):
                 v.device_event(1, ordinal, now, t_us=us)
                 ordinal += 1
             elif step < 10:
+                if rng.random() < 0.7:
+                    v.request_cuff_end(now)
                 v.device_event(2, ordinal, now, t_us=us)
                 ordinal += 1
             elif step < 13:
@@ -833,9 +1018,13 @@ def test_a_visit_is_rebuilt_from_its_journal_alone():
         rebuilt = Visit.from_journal(lines, copy.deepcopy(CONFIG))
         same_ledger(v, rebuilt)
         assert rebuilt.journal == lines
-        # Cut anywhere: the ledger of that moment, never an error.
-        cut = random.Random(seed).randrange(1, len(lines) + 1)
-        Visit.from_journal(lines[:cut], CONFIG)
+        # Cut anywhere: the ledger of that moment, never an error, and no result
+        # without the safety decision that follows from it.
+        cut = Visit.from_journal(lines[:random.Random(seed).randrange(1, len(lines) + 1)],
+                                 CONFIG)
+        for ledger in (v, cut):
+            stop, out = decided(ledger)
+            assert (not stop or ledger.stopped) and (not out or ledger.maneuvers_skipped())
         opened += len(v.attempts)
         labelled += sum(a.status is not None for a in v.attempts)
         stopped += bool(v.stopped)

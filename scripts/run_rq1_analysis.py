@@ -36,6 +36,7 @@ from software.device.session_index import (  # noqa: E402
     check_planned_visits,
     check_session_indexes,
     check_visit_folder,
+    correction_counts,
     measured_visits,
     participants,
     read_planned_visits,
@@ -294,6 +295,15 @@ def summary_md(report):
              f"Subjects: {report['subjects']['eligible']} eligible of "
              f"{report['subjects']['total']}; main-set cuffs "
              f"{report['counts']['main_cuffs']}. Source: {report['source_types']}.", ""]
+    if report["session_indexes"]:
+        visits = report["session_indexes"]["corrections"]
+        moved = [f"{v['subject_id']} {v['session_id']} {c['slot']}" for v in visits
+                 for c in v["label_changes"]]
+        lines += [f"Corrected after the visit (SAP 2): {sum(v['values'] for v in visits)} "
+                  f"values in {len(visits)} visits, "
+                  f"{sum(v['after_an_ingest'] for v in visits)} of them once the visit had "
+                  "been ingested. Scheduled cuffs whose label now comes from another "
+                  f"attempt: {', '.join(moved) or 'none'}.", ""]
     for target in TARGETS:
         t = report["main"]["targets"][target]
         # SAP section 11 (2026-12-10): ME per subject next to the pooled ME and SD.
@@ -426,7 +436,8 @@ def load_inputs(tables, config_path, adjudication=None, adjudication_lock=None,
         n = check("feature tables against the session indexes",
                   lambda: check_session_indexes(rows, indexes, table_runs(tables, by_table)
                                                 if real else None))
-        indexed = {"n": n, "sha256": {str(p): sha256_file(p) for p in session_indexes}}
+        indexed = {"n": n, "sha256": {str(p): sha256_file(p) for p in session_indexes},
+                   "corrections": correction_counts(indexes)}
         people = check("participant fields", lambda: participants(indexes))
     if adjudication is not None:
         # The table is reviewed and frozen before results are released (SAP section
