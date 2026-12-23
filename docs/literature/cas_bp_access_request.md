@@ -212,13 +212,15 @@ hoạch bài 1, Tuần 14–16); mọi điểm phải kiểm lại trên dữ li
 1. *Cuff gắn với lượt nào.* `desc.csv` nằm trong thư mục mỗi lượt theo cây thư mục, nhưng phần mô tả
    lại gọi nó là file của người tham gia; giao thức mô tả cuff trước và sau mỗi lần ghi. Nhánh định
    trước ở SAP bài 1 mục 3.3 (chốt 2026-12-13): cặp riêng từng lượt thì giữ thiết kế; một cặp cho cả
-   người, mỗi ngày, hay chưa xác định được thì CAS-BP ra khỏi bài 1. Xác định bằng thư xác nhận của
+   người hay mỗi ngày thì CAS-BP ra khỏi bài 1; chưa xác định được thì chờ, tới hết 14/03/2027 vẫn
+   chưa rõ mới ra (sửa 2026-12-22 theo SAP mục 2, 3.3). Xác định bằng thư xác nhận của
    Ban truy cập (cần hỏi khi có trả lời đơn) và bằng cấu trúc file (đường dẫn, tên cột, số dòng, mã
    lần đo nếu có). Không so giá trị hay hash của `desc.csv` giữa các lượt: hash trùng cũng tiết lộ
    quan hệ giữa các nhãn (sửa 2026-12-13).
 2. *Lần cuff dùng chung giữa hai lượt.* Tài liệu không nói cuff sau lượt 1 có phải cuff trước lượt 2.
    Không có giờ tuyệt đối thì chỉ nhận ra được qua tài liệu hay thư hỏi Ban truy cập; không nhận ra
-   được thì ghi là giới hạn.
+   được thì ghi là giới hạn, và kiểm sai lầm loại I giả định hai lượt kề nhau trong ngày dùng chung
+   (SAP bài 1 mục 3.3, chốt 2026-12-22).
 3. *Giờ trong ngày.* Không có giờ tuyệt đối, nên sin và cos của giờ trong ngày (SAP mục 3.3) không
    thêm được; biến thời gian chỉ là số ngày danh định.
 4. *Đơn vị và tần số thật của `DIFFERENTIAL_TIME`.* Kiểm bước thời gian trên dữ liệu (1 ms ở 1 000 Hz)

@@ -78,9 +78,9 @@ Chú thích:
 - Ở N44, tập chấm gộp lần đo cùng buổi (tới 0,728 giờ sau mốc) với buổi quay lại, nên phần lợi của
   biến thời gian ở đó có thể đến từ việc phân biệt hai loại lần đo này, và không chuyển thẳng sang tập
   chấm chỉ gồm lần khám sau của bài 1 (suy luận).
-- Biến thời gian của bài 1: Aurora-BP là số ngày thực từ mốc; CAS-BP là số ngày danh định 7, 14, 21,
-  thêm sin và cos của giờ trong ngày chỉ khi xác minh được giờ địa phương trước Cổng B (SAP mục 3.2,
-  3.3).
+- Biến thời gian của bài 1: Aurora-BP là số ngày thực từ mốc; CAS-BP là số ngày danh định 7, 14, 21.
+  Không dùng giờ trong ngày ở cả hai bộ: Aurora-BP không xác minh được giờ địa phương, tài liệu công
+  khai của CAS-BP chỉ có thời gian tương đối (SAP mục 3.2, 3.3; sửa 2026-12-22 cho khớp SAP).
 
 ## 4. Bảng so thiết kế
 
