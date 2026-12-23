@@ -56,7 +56,7 @@
 >   bộ mã LED cho cả hai buổi và phần mô tả người tham gia; mục 3 thêm endpoint 16 (chênh huyết áp
 >   hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15, cả endpoint 8 đã có trong
 >   code; mục 10 thêm sổ lịch đo dự kiến; mục 11 ghi rõ cách tính CI của hai LoA, công thức Zou và đổi
->   cách vẽ hình Bland–Altman; mục 13 cập nhật.
+>   cách vẽ hình Bland–Altman; mục 12 thêm lần chạy thử có che nhãn; mục 13 cập nhật.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -872,6 +872,13 @@ Theo protocol mục 10, khóa lại ở đây:
 - Thay đổi sau khi đã chạy vòng ngoài thì tạo phiên bản mới và báo cả hai.
 - Vòng ngoài chạy bằng một script ghi commit, hash dữ liệu, config, và từ chối chạy khi file
   này hay config chưa commit (như các runner B2, B5).
+- **Chạy thử có che nhãn (thêm 2026-12-23).** Trong lúc thu dữ liệu, `scripts/rq1_trial_run.py` chạy đủ
+  các bước của lần chạy RQ1, nhưng thay mọi số SBP và DBP bằng số giả ngay khi đọc bảng.
+  - *Được báo:* phép kiểm nào sẽ làm lần chạy thật dừng; số người, buổi, lần cuff; tỷ lệ tính được đặc
+    trưng PPG và PAT; tỷ lệ đỉnh R có chân sóng; trục thời gian; mất gói; các cờ.
+  - *Không báo* sai số, CI hay kết luận của mô hình nào.
+  - Đây không phải vòng ngoài của mục 1, nên chạy lại được. Kết quả của nó chỉ dùng để sửa chỗ code làm
+    khác file này (commit riêng, có ghi nhật ký), không dùng để đổi lựa chọn đã khóa.
 
 ## 13. Các quyết định đã chốt và việc còn lại
 

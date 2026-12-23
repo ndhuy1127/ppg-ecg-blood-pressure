@@ -23,6 +23,8 @@ Ba bước, mỗi bước dùng đầu ra của bước trước:
 .\.venv\Scripts\python.exe scripts\device_session.py --recording <thư mục bản ghi> --cuff-log <cuff_log.csv> --output <thư mục mới>
 # Mọi bảng đặc trưng -> RQ1 (G5 chỉ còn lệnh này)
 .\.venv\Scripts\python.exe scripts\run_rq1_analysis.py --features <a>\cuff_features.csv <b>\cuff_features.csv --session-indexes <buổi a>\session_index.json <buổi b>\session_index.json --adjudication <session_adjudication.csv> --planned-visits <planned_visits.csv> --output <thư mục mới>
+# Chạy thử có che nhãn trong lúc thu: cùng tham số, thiếu tham số nào thì được liệt kê
+.\.venv\Scripts\python.exe scripts\rq1_trial_run.py --features <a>\cuff_features.csv <b>\cuff_features.csv --session-indexes <buổi a>\session_index.json <buổi b>\session_index.json --planned-visits <planned_visits.csv> --output <thư mục mới>
 ```
 
 `--session-indexes` nhận chỉ mục **mới nhất** của từng thư mục buổi, đặt trong chính thư mục buổi
@@ -65,6 +67,17 @@ Thêm 2026-12-23 (chốt cùng ngày):
   `recording:interrupted` và `ppg:led_not_locked`. Tín hiệu không được đọc.
 - **Sổ lịch đo dự kiến** (`--planned-visits`, bắt buộc với dữ liệu thật): quy ước dữ liệu mục 4.7. Report
   ghi `counts.planned`: buổi và lần cuff dự kiến, đã bấm, có nhãn, theo phiên và pha.
+- **Chạy thử có che nhãn** (`rq1_trial_run.py`, [SAP v1](sap_v1.md) mục 12), dùng chung `load_inputs` và
+  `analyze_and_write` với lần chạy thật:
+  - SBP và DBP bị thay bằng số giả (seed cố định) ngay sau khi đọc CSV. Của một số đo chỉ giữ lại việc nó
+    có hay không. Trạng thái cuff, `safety_stop` và lý do lỡ buổi vẫn như trong nhật ký.
+  - Phép kiểm nào hỏng thì ghi lại rồi chạy tiếp; phép kiểm cần kết quả của phép đã hỏng thì bỏ qua. Buổi
+    chưa diễn ra (`outcome` trống) được chấp nhận.
+  - Toàn bộ phân tích, bảng và hình chạy trong thư mục tạm rồi xóa. Chỉ báo số fold và mô hình không khớp
+    được.
+  - Ra hai file: `trial_report.json` và `trial_summary.md`. Có mã người, nên để ngoài Git.
+  - Test `tests/test_rq1_trial_run.py`: đổi hết số huyết áp thật thì hai file không đổi một ký tự nào,
+    trừ giờ tạo.
 
 Dữ liệu người: output của `device_session.py` ghi vào
 `data/interim/<subject_id>/<session_id>/<recording>/`. Script từ chối ghi vào `data/raw/` và từ
