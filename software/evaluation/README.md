@@ -117,4 +117,4 @@ Công thức đầy đủ và cách xử lý đo lặp nằm trong
 [quy ước phương pháp](../../docs/protocol/week_03_baselines_metrics.md).
 SD mô tả không phải CI; module này không tính bootstrap (xem
 [subject_bootstrap.py](subject_bootstrap.py)), beta, Pearson ΔBP,
-Bland–Altman hay coverage.
+Bland–Altman (cho đo lặp: [repeated_agreement.py](repeated_agreement.py)) hay coverage.

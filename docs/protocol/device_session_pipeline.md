@@ -13,7 +13,7 @@ Ba bước, mỗi bước dùng đầu ra của bước trước:
 | --- | --- | --- | --- |
 | Ingest phiên | `software/device/session_ingest.py` | `configs/data/device_session_v2.json` (`window`, `timebase_model`; từ 2026-11-27) | Thời gian mẫu, sự kiện, cửa sổ cuff, tóm tắt phiên ([quy ước dữ liệu](../data_convention.md) mục 4) |
 | Mốc, PAT, cờ SQI | `software/device/features.py`; cử động: `software/device/motion.py` (từ 2026-12-23) | cùng config (`signal`, `pat_validity`, `sqi_hardware`, `ecg_orientation`, `motion_sqi`, `latency_setup`, `checked_time_span`) | `cuff_features.csv`, `cuff_features.json` |
-| Phân tích RQ1 | `software/evaluation/rq1_analysis.py` | `configs/analysis/rq1_analysis_v2.json` (biên độ dạng log, chốt 2026-12-10; `rq1_analysis_v1.json` giữ để đối chiếu) | `report.json`, `summary.md` |
+| Phân tích RQ1 | `software/evaluation/rq1_analysis.py` | `configs/analysis/rq1_analysis_v2.json` (biên độ dạng log, chốt 2026-12-10; `rq1_analysis_v1.json` giữ để đối chiếu) | `report.json`, `summary.md`, `cuff_predictions.csv`, ba hình (PNG, PDF; từ 2026-12-23) |
 | Dữ liệu thử | `software/device/synthetic_session.py` | tham số trong `SessionSpec` | Luồng byte V0.2 có dạng sóng, metadata, đáp án |
 
 ## 1. Lệnh
@@ -341,6 +341,9 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
 | Mục 11: bảng mô hình | `_model_table`: MAE theo người; `me_subject_balanced` (trung bình đều theo người của ME từng người, 2026-12-10); `me` và `sd` gộp theo lần cuff; cho toàn bộ và từng pha |
 | Mục 10: dữ liệu thiếu, lượt dừng | Không điền; lần cuff mất PAT vẫn vào endpoint 3; lượt dừng giữ ở phân tích chính, bỏ ở endpoint 7 (hiệu chuẩn giữ như phân tích chính; báo số lần cuff bỏ và số lần cuff chính mất); tỷ lệ mất ECG theo người (`ecg_loss_share`) |
 | Mục 3 endpoint 11 | Trung bình hiệu và CI 95 % theo cách tính chính |
+| Mục 3 endpoint 8, RQ2b (cài 2026-12-23) | `_same_vs_other_session`: cùng các lượt LOSO, dự đoán thêm cuff M1, M2 phiên 1 (`rq2b_eval`). Mỗi người và mỗi tập: MAE từng nghiệm pháp, rồi trung bình đều trên các nghiệm pháp có ở cả hai tập (`by_maneuver`); e = khác phiên − cùng phiên, CI 95 % như d. Kèm từng nghiệm pháp (`phase_M1`, `phase_M2`), người có cả M1 và M2 ở hai tập (`both_maneuvers`), bản gộp cuff (`pooled_cuffs`), số lần cuff từng tập và người không có nghiệm pháp chung |
+| Mục 11: Bland–Altman cho đo lặp (cài 2026-12-23) | `software/evaluation/repeated_agreement.py`, gọi từ `_bland_altman` trên tập chính cho PPG-only và PPG + PAT, cùng lượt rút người với mục 5; kèm giới hạn của Zou |
+| Mục 11: hình (cài 2026-12-23) | `software/evaluation/rq1_figures.py`: `d_by_subject`, `delta_bp_by_phase`, `bland_altman`; vẽ sau khi `report.json` đã ghi. Dữ liệu SYNTHETIC thì mỗi hình có dòng ghi rõ |
 
 ### 4.2. Kết quả test (`tests/test_rq1_analysis.py`, SYNTHETIC)
 
@@ -385,6 +388,15 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   - cờ `ppg:led_not_locked`: lần cuff mang cờ ra khỏi tập chính và tập học; phiên 1 hiệu chuẩn
     bằng lần M0 còn lại; người không còn lần M0 nào thì bị loại
     (`session1_m0_led_not_locked`); endpoint 6 đưa chúng trở lại; report đếm theo người và pha.
+- Thêm 2026-12-23:
+  - endpoint 8: e của zero-change khớp phép tính tay từ bảng gốc; e của hai mô hình khớp khi học lại
+    từng lượt bằng `loso_ridge`; phân tích chính giống hệt khi không tính endpoint này; thiếu M2 ở một
+    phiên thì chỉ so M1, không có nghiệm pháp chung thì không tính;
+  - LoA cho đo lặp (`tests/test_repeated_agreement.py`): khớp ví dụ đã công bố của Bland–Altman 2007 và
+    của Zou; CI bootstrap khớp cách làm từng lượt, người rút hai lần là hai người; phương sai giữa
+    người âm thì lấy 0;
+  - độ lệch của Bland–Altman bằng ME theo người, độ lệch gộp cuff bằng ME gộp cuff của bảng chính;
+  - hình có đủ mọi lần cuff của tập chính; đường kẻ đúng số trong `report.json`.
 
 ### 4.3. Chỗ SAP chưa đủ rõ để code (đã tự chọn; sửa sau khi thảo luận và duyệt 2026-11-14)
 
@@ -429,9 +441,9 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
     HRV bị bỏ khỏi ablation nhưng vẫn ở PPG-only, trộn hiệu ứng mô hình với hiệu ứng tập cuff.
     Report ghi `paired_cuffs`, `main_set_cuffs`, `paired_subjects`. MAE riêng của từng mô hình
     vẫn tính trên các lần cuff của mô hình đó.
-11. **Chưa làm:** endpoint 8 (RQ2b), Bland–Altman, hình. Duyệt việc hoãn, không phải coi SAP đã
-    đủ: hình vẫn bắt buộc (SAP mục 11). Phương pháp LoA cho đo lặp đã chọn trước khi có dữ liệu
-    (SAP mục 11, 2026-11-15, chốt 2026-12-10); code chưa làm.
+11. ~~**Chưa làm:** endpoint 8 (RQ2b), Bland–Altman, hình.~~ **Xong 2026-12-23** (ba dòng cuối của
+    bảng mục 4.1). Phương pháp LoA cho đo lặp đã chọn trước khi có dữ liệu (SAP mục 11, 2026-11-15,
+    chốt 2026-12-10).
 
 Thêm 2026-11-13 (liệt kê để chốt, chưa sửa theo):
 

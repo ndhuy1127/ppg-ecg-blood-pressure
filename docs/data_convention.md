@@ -263,3 +263,17 @@ thì dùng lệnh sửa có lưu vết (mục 4.4); giá trị đã sửa nằm 
   15–60 cm), `cuff_size` (chữ in trên vòng bít). Không ghi tên và ngày sinh.
 - Kết quả đo hai tay nằm ở nhật ký buổi: số đo từng tay, `sbp_difference_mmhg` và `interarm_diff` (đúng
   khi hiệu SBP ≥ 10 mmHg), hoặc lý do không đo tay trái.
+
+### 4.9. Dự đoán theo lần cuff của RQ1 (`cuff_predictions.csv`, thêm 2026-12-23)
+
+`run_rq1_analysis.py` ghi file này cạnh `report.json`, để vẽ lại hình hay tính lại bảng mà không phải chạy
+lại phân tích. Mỗi dòng là một lần cuff và một đầu ra:
+
+`subject_id, session_id, event_id, phase, cuff_set, target, delta_bp_mmhg`, rồi mỗi mô hình một cột.
+
+- `cuff_set`: `main` là tập phân tích chính (phiên 2); `session1_maneuver` là cuff M1, M2 phiên 1, chỉ
+  dùng cho RQ2b.
+- `target`: `SBP` hoặc `DBP`. `delta_bp_mmhg`: ΔBP tham chiếu so với BP₀.
+- Cột mô hình: ΔBP dự đoán ngoài fold (mmHg). Ô trống là mô hình đó không có dự đoán cho lần cuff này.
+
+File có mã người và huyết áp, nên thư mục kết quả để ngoài Git. SHA-256 của file nằm trong `report.json`.

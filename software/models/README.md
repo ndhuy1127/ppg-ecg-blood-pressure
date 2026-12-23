@@ -66,6 +66,6 @@ hiệu chuẩn của từng người và thuộc kịch bản cá nhân hóa có
 phải xác minh split, không trùng record/event và calibration có trước evaluation;
 API không nhận metadata để tự chứng minh các điều kiện đó. Với PulseDB, trọng số
 1/n_s (B0 = trung bình các trung bình theo người) được chốt trong `b3-pipeline-v1`
-([hướng dẫn B0/B3](../../docs/protocol/run_b3_pulsedb.md)); quy tắc và trọng số cho
-dữ liệu thiết bị chưa chốt. Xem
+([hướng dẫn B0/B3](../../docs/protocol/run_b3_pulsedb.md)). Trọng số cho dữ liệu thiết bị là 1 / số
+lần cuff của từng người huấn luyện, chốt 2026-11-12 ([SAP v1](../../docs/protocol/sap_v1.md) mục 4). Xem
 [quy ước phương pháp](../../docs/protocol/week_03_baselines_metrics.md).

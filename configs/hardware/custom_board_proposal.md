@@ -1,6 +1,8 @@
 # Phần cứng: V1 dùng module và bản hoàn chỉnh dùng chip trần
 
-> Chưa đo trên phần cứng.
+> Trạng thái (2026-12-23): phần A đã lắp và đo từ 2026-11-20
+> ([báo cáo Tuần 10](../../reports/weekly/week_10/README.md),
+> [Tuần 11](../../reports/weekly/week_11/README.md)). Phần B chưa làm.
 >
 > **Phạm vi:** tài liệu có hai phần. **Phần A** là V1 dùng module và kit có sẵn,
 > mục đích thu tín hiệu để xử lý. **Phần B** là bản hoàn chỉnh dạng đeo tay, hàn

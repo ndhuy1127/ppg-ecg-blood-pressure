@@ -620,7 +620,7 @@ M1, M2 đã bị bỏ.
     16 ([SAP v1](sap_v1.md) mục 3).
 40. **Xem sóng R trước M0 của mỗi bản ghi đo.** Người vận hành bấm "Sóng R hướng LÊN" hoặc "XUỐNG". Hướng
     xuống thì kiểm lại dây LA và RA rồi xem lại; dây đúng mà vẫn xuống thì ghi lý do. Chưa bấm thì chưa mở
-    được lượt M0.
+    được lượt M0, M1 hay M2 nào của bản ghi đó.
 41. **Số của M2:** số bắt đầu có bốn chữ số. Số cuối nhập sau khi cuff M2 đã xả, để trống nếu người tham
     gia không nói. Hai số này chỉ cho biết có nhẩm hay không, không làm mất nhãn.
 42. **Sửa nhật ký cuff** (nút "Sửa nhật ký cuff" hoặc `finalize_session.py correct`).

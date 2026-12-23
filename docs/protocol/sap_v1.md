@@ -54,8 +54,9 @@
 >   theo người khỏi ME và SD gộp cuff; mục 13 cập nhật.
 > - **Sửa 2026-12-23 (chốt):** mục 2 ghi rõ cách xét ngưỡng bỏ M1, M2, nhãn của bản ghi bị ngắt, một
 >   bộ mã LED cho cả hai buổi và phần mô tả người tham gia; mục 3 thêm endpoint 16 (chênh huyết áp
->   hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15 đã có trong code; mục 10
->   thêm sổ lịch đo dự kiến; mục 13 cập nhật.
+>   hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15, cả endpoint 8 đã có trong
+>   code; mục 10 thêm sổ lịch đo dự kiến; mục 11 ghi rõ cách tính CI của hai LoA, công thức Zou và đổi
+>   cách vẽ hình Bland–Altman; mục 13 cập nhật.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -187,9 +188,11 @@
   6. có cả các phiên `led_readjusted` và các lần cuff có cờ `ppg:led_not_locked` (thêm
      2026-11-15), chạy lại cả hiệu chuẩn và tư cách đạt chuẩn;
   7. bỏ các lần cuff mang cờ dừng an toàn (protocol 10);
-  8. RQ2b: cùng phiên so với khác phiên (RQ mục 5.B); chỉ mô tả (RQ cập nhật 2026-12-01). Ghi
-     2026-12-10: code `rq1-analysis` chưa tính endpoint này (báo `not_computed`), vì cần dự đoán
-     vòng ngoài cho cuff nghiệm pháp phiên 1; cài trước lần chạy bài 2 (mục 13, "Còn lại");
+  8. RQ2b: cùng phiên so với khác phiên (RQ mục 5.B); chỉ mô tả (RQ cập nhật 2026-12-01). Có trong
+     code từ 2026-12-23: mỗi lượt LOSO của phân tích chính dự đoán thêm các lần cuff M1, M2 phiên 1
+     của người được giữ lại. Các lần cuff này không vào tập chính và không đổi phần học. Ba mô hình
+     (zero-change, PPG-only, PPG + PAT) dùng cùng các lần cuff, tức lần cuff có cả PPG và PAT như
+     tập chính. Bản gộp cuff tính trên người có cuff nghiệm pháp ở cả hai tập;
   9. Pearson r giữa ΔBP tham chiếu và dự đoán; tỷ lệ |sai số| ≤ 5 và ≤ 10 mmHg (chỉ mô tả).
   10. **PAT khi mô hình đã biết pha** (chốt 2026-11-12): pha + PPG so với
       pha + PPG + PAT. Hai mô hình thêm cùng ba biến chỉ pha (mục 4), cùng cách chia SD, cùng
@@ -811,7 +814,8 @@ Theo protocol mục 10, khóa lại ở đây:
   CI 95 %; cách đọc theo δ. Thêm MAE và ME theo từng pha cho mọi dòng, vì giảm độ lệch thôi chưa
   đủ để nói mô hình theo được BP.
 - Luôn báo SD của ΔBP tham chiếu và tỷ lệ |ΔBP| > 5 mmHg, gộp và theo nghiệm pháp.
-- **Hình:** d_s theo người; phân bố ΔBP theo nghiệm pháp; Bland–Altman cho dữ liệu đo lặp.
+- **Hình:** d_s theo người; phân bố ΔBP theo nghiệm pháp; Bland–Altman cho dữ liệu đo lặp. Có trong
+  code từ 2026-12-23: lần chạy RQ1 ghi ba hình (PNG và PDF) cùng bảng dự đoán theo lần cuff.
 - **Bland–Altman cho đo lặp (chọn 2026-11-15, trước khi có dữ liệu; chốt 2026-12-10):** chỉ để
   mô tả, không xác nhận.
   - Trên tập phân tích chính, riêng SBP và DBP, riêng PPG + PAT và PPG-only: mỗi lần cuff cho một
@@ -825,12 +829,28 @@ Theo protocol mục 10, khóa lại ở đây:
   - Độ lệch là trung bình đều theo người của trung bình e từng người, khớp cách lấy trung bình
     theo người của mục 3; bài gốc lấy trung bình mọi lần cuff, nên ghi rõ chỗ khác này khi báo.
   - CI 95 % của độ lệch và hai LoA: bootstrap theo người, 10 000 lượt, cùng seed với mục 5;
-    mỗi lượt tính lại các thành phần phương sai, người được rút lặp tính là người khác nhau. Đây
+    mỗi lượt tính lại các thành phần phương sai, người được rút lặp tính là người khác nhau; CI
+    là phân vị 2,5 % và 97,5 % của các lượt (ghi rõ 2026-12-23). Đây
     là CI xấp xỉ: dự đoán LOSO giữ cố định nên biến thiên do huấn luyện không được tính (mục 5,
     giới hạn). Phương pháp của Zou (Stat Methods Med Res,
     [doi:10.1177/0962280211402548](https://doi.org/10.1177/0962280211402548)) báo thêm làm độ
     nhạy.
-  - Hình: e theo trung bình của ΔBP dự đoán và ΔBP tham chiếu, màu theo người, ký hiệu theo pha.
+  - **Công thức Zou (ghi rõ 2026-12-23):** phương sai của một hiệu = phương sai của trung bình từng
+    người + (1 − 1/m_h) × phương sai trong người, với m_h là trung bình điều hòa của số lần cuff.
+    Hai phần có giới hạn χ² với n − 1 và N − n bậc tự do, ghép bằng MOVER thành CI của phương sai,
+    rồi ghép với CI của độ lệch thành CI của từng LoA.
+  - **CI nào giữ mức (thêm 2026-12-23):** mô phỏng với 15–35 người, 2–4 lần cuff mỗi người, sai số
+    phân bố chuẩn: CI bootstrap của hai LoA chỉ phủ 85–93 %, CI của Zou phủ 94–96 %. Vẫn báo cả
+    hai. Khi hai CI khác nhau thì đọc CI của LoA theo Zou, và nêu rằng CI bootstrap quá hẹp khi ít
+    người.
+  - **Kiểm công thức (2026-12-23):** code `software/evaluation/repeated_agreement.py` ra đúng ví dụ
+    đã công bố của Bland và Altman (12 người, 60 cặp). Phần Zou ra đúng các giới hạn của bài (bốn
+    người đầu của bộ đó, lệch tối đa 0,01); số đối chiếu lấy qua test của gói R SimplyAgree, vì chưa
+    đọc được toàn văn bài Zou.
+  - Hình: e theo trung bình của ΔBP dự đoán và ΔBP tham chiếu. **Sửa 2026-12-23:** màu và ký hiệu
+    cùng chỉ pha; các lần cuff của một người được nối bằng nét mảnh về điểm giữa của người đó. Bản
+    trước ghi màu theo người, nhưng 15–35 người thì không có bảng màu nào giúp phân biệt từng người,
+    nhất là với người mù màu.
   - Giả định cần nêu khi báo: phương sai trong người như nhau giữa người; sai số trong người
     độc lập (bỏ qua tương quan theo phiên và theo pha); số lần cuff không phụ thuộc giá trị đo.
   - Phương án đã cân nhắc và không chọn: LoA của công thức cho đo một lần (coi mọi lần cuff là
@@ -962,12 +982,13 @@ Còn lại trước khi khóa (cập nhật 2026-12-23):
   pilot (mục 13 điểm 18)~~ **chốt 2026-12-10** ở mục 8;
 - ~~thêm 2026-12-10: duyệt biên độ dạng log và config `rq1-analysis-v2` (mục 4); bảy nhóm đọc theo δ
   (mục 7); ba cột ME/SD (mục 11)~~ **chốt 2026-12-10**;
-- thêm 2026-12-10: code endpoint 8 (RQ2b, mô tả), trước lần chạy bài 2 (mục 3);
+- ~~thêm 2026-12-10: code endpoint 8 (RQ2b, mô tả), trước lần chạy bài 2 (mục 3)~~ **xong
+  2026-12-23**;
 - thêm 2026-12-10: endpoint 15, trước pilot: ~~cờ miền thời gian đã kiểm trong code đặc trưng và
   phân tích; thứ tự buổi đo để các cửa sổ M0 nằm sau phút 10~~ **xong 2026-12-23** (mục 3; protocol
   6.1). Còn lại: kiểm trên pin cho đủ thời lượng buổi đo nếu làm được, khi đó mở rộng miền đã kiểm;
-- thêm 2026-11-15: code Bland–Altman cho đo lặp (mục 11) có test đáp án biết trước, trước lần
-  chạy xác nhận;
+- ~~thêm 2026-11-15: code Bland–Altman cho đo lặp (mục 11) có test đáp án biết trước, trước lần
+  chạy xác nhận~~ **xong 2026-12-23**, cùng ba hình của mục 11;
 - ~~thêm 2026-11-15: kiểm mã LED khóa giống nhau giữa các phiên của cùng một người; hiện mỗi bản
   ghi chỉ được so với mã trong metadata của chính nó (mục 2), cần xong trước pilot~~ **xong
   2026-12-23** (mục 2, "Một bộ mã LED cho cả hai buổi");
