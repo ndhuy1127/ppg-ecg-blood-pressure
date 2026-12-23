@@ -1,6 +1,8 @@
 """Known-answer tests of software/evaluation/paper1_inference.py (SAP paper 1
 sections 4.1, 6, 7, 8)."""
 
+from fractions import Fraction
+
 import numpy as np
 import pytest
 from scipy import stats
@@ -152,15 +154,44 @@ def test_one_sided_p_degenerate_samples():
 
 
 def test_two_people_never_get_an_interval():
-    """Whatever their two values round to: the shift of the draw that takes both was
-    left near 1e-16 for a third of such pairs, which then had an interval."""
+    """Whatever their two values round to: the shift of the draw that takes both comes
+    out near 1e-16 for a third of such pairs, and two values one digit apart hide the
+    shift of a draw of one of them."""
     draws = np.array([[1, 1], [2, 0], [0, 2]])
     pairs = np.random.default_rng(0).normal(0.0, 5.0, size=(200, 2))
     middle = pairs.mean(axis=1, keepdims=True)
     assert ((pairs - middle).sum(axis=1) != 0).any()  # the case the check must catch
+    pairs = np.vstack([pairs, [-1.0, -1.0 + 2.0**-52]])
     assert {test.status for test in one_sided_tests(pairs, draws)} == {"degenerate"}
     for method in ("bootstrap_t", "t_envelope"):
         assert np.isnan(interval(pairs, draws, 0.95, method)).all()
+    # Two equal values stay a point, and three people are enough.
+    point = interval(np.full((1, 2), -1.0), draws, 0.95, "bootstrap_t")
+    assert (np.array(point) == -1.0).all()
+    three = draw_counts(99, 3, np.random.default_rng(1))
+    assert one_sided_p([-1.0, -2.0, -4.0], three).status == "ok"
+
+
+def test_a_tie_with_the_sample_counts_on_its_side():
+    """d_s of two values only: many draws have exactly the t of the sample, computed
+    one digit above it. Which draws those are is found in whole numbers."""
+    low, high, n = Fraction(-51, 16), Fraction(3, 2), 75
+    values = np.r_[np.full(33, float(low)), np.full(42, float(high))]
+    counts = bootstrap_counts(n, 10_000, 20261211)
+
+    def signed_square(k, centre):
+        """t |t| up to a factor common to every draw, with k people at ``low``."""
+        mean = (k * low + (n - k) * high) / n
+        variance = (k * low**2 + (n - k) * high**2) / n - mean**2
+        return (mean - centre) * abs(mean - centre) / variance
+
+    of_sample = signed_square(33, 0)
+    middle = (33 * low + 42 * high) / n
+    of_draw = [signed_square(int(k), middle) for k in counts[:, :33].sum(axis=1)]
+    ties = sum(value == of_sample for value in of_draw)
+    expected = sum(value <= of_sample for value in of_draw)
+    assert ties > 100  # the case the check must catch
+    assert one_sided_p(values, counts).p_bt == (1 + expected) / 10_001
 
 
 def test_the_draws_are_the_registered_ones():

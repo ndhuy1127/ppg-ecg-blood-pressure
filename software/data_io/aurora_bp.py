@@ -35,8 +35,8 @@ Implements the data-access, blinding, and unblinding rules of
   the endpoints of section 4.3 go through the same ``select_rows``.
 - **Analysis phase:** ``load_analysis_input`` gives the labels, signal features and
   self-reported description (``participants.tsv``) of the people outside the
-  development group; ``scored_row_counts`` makes the entries of the counts file from
-  them once more, for the comparison with the file of the count phase.
+  development group, but only when the usable rows counted from them once more are
+  those of the counts file; else it raises ``CountsMismatchError``.
 """
 
 from __future__ import annotations
@@ -66,6 +66,7 @@ from software.data_io.paper1_guard import (
     EffectiveRules,
     LockManifestError,
     OsfCheck,
+    Paper1GuardError,
     VerifiedDecisionLevel,
     VerifiedGateB,
     VerifiedGateC,
@@ -1256,7 +1257,7 @@ def scored_row_counts(
 ) -> tuple[SubjectCountEntry, ...]:
     """The entries of one protocol in the counts file: everybody outside the
     development group, sorted by id. The count phase writes them and the analysis
-    phase makes them again to compare (SAP section 2)."""
+    phase makes them again to compare (``recount_difference``)."""
     people = sorted(people, key=attrgetter("pid"))
     # The config in force has the same seed: the reader compared them.
     folds = compute_outer_folds([person.pid for person in people], SEED_OUTER)
@@ -1300,6 +1301,7 @@ class AnalysisInput:
 
     dataset: str
     protocol: str
+    synthetic: bool  # the labels are made up; nothing of it may pass for a result
     n_development: int
     people: tuple[ParticipantRecord, ...]  # sorted by id
     features: Mapping[int, WindowFeatureResult | None]  # by row_index; None: unreadable
@@ -1311,6 +1313,44 @@ class AnalysisInput:
     @staticmethod
     def cuff_of(record: MeasurementRecord) -> tuple[float | None, float | None]:
         return record.sbp, record.dbp
+
+
+class CountsMismatchError(Paper1GuardError):
+    """The analysis phase finds other usable rows than the count phase did (SAP section
+    2). ``totals``: {protocol: by how much}, without an id."""
+
+    def __init__(self, message: str, totals: Mapping[str, Mapping[str, int]]) -> None:
+        super().__init__(message)
+        self.totals = dict(totals)
+
+
+def recount_difference(
+    data: AnalysisInput, counted: Iterable[Mapping[str, object]]
+) -> dict[str, int] | None:
+    """The entries of one protocol of the counts file, made again from the labels and
+    features the models are about to use, beside those of the count phase: None when
+    they are the same, else totals."""
+    entries = scored_row_counts(
+        data.people, features_of=data.features_of, cuff_of=data.cuff_of
+    )
+    now = {entry.pid: entry.to_dict() for entry in entries}
+    then = {entry["pid"]: entry for entry in counted}
+    if now == then:
+        return None
+
+    def rows(entries: Mapping[str, Mapping]) -> int:
+        return sum(sum(entry["scored_rows_by_day"]) for entry in entries.values())
+
+    both = now.keys() & then.keys()
+    return {
+        "people_in_counts_file": len(then),
+        "people_now": len(now),
+        "people_only_in_counts_file": len(then) - len(both),
+        "people_only_now": len(now) - len(both),
+        "people_with_other_rows_or_fold": sum(now[p] != then[p] for p in both),
+        "rows_in_counts_file": rows(then),
+        "rows_now": rows(now),
+    }
 
 
 def seated_records(participant: ParticipantRecord) -> tuple[MeasurementRecord, ...]:
@@ -2264,6 +2304,7 @@ class AuroraBPReader:
         data = AnalysisInput(
             dataset=DATASET_SOURCE,
             protocol=self.protocol,
+            synthetic=True,
             n_development=catalog.n_dev_participants,
             people=people,
             features=features,
@@ -2369,6 +2410,8 @@ class AuroraBPReader:
 
         Every seated row that the file structure leaves in is processed, under the
         rule of the count phase for an unreadable file. ``progress`` gets totals only.
+        Raises ``CountsMismatchError`` when the usable rows are not those of the counts
+        file, so nothing can be learnt from labels that were not counted.
         """
         if self.stage != AccessStage.UNBLINDED_ANALYSIS:
             raise BlindingViolationError(
@@ -2388,14 +2431,23 @@ class AuroraBPReader:
                 )
                 if n % 500 == 0 or n == len(records):
                     progress(f"{self.protocol}: {n} of {len(records)} recordings")
-        return AnalysisInput(
+        data = AnalysisInput(
             dataset=DATASET_SOURCE,
             protocol=self.protocol,
+            synthetic=False,
             n_development=catalog.n_dev_participants,
             people=people,
             features=features,
             participants=participants,
         )
+        counted = self.decision_level.counts["protocols"][self.protocol]
+        totals = recount_difference(data, counted)
+        if totals is not None:
+            raise CountsMismatchError(
+                f"The usable rows of {self.protocol} are not those of the counts file",
+                {self.protocol: totals},
+            )
+        return data
 
 
 def _dry_run_flags(result: WindowFeatureResult) -> list[str]:

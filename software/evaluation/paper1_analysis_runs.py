@@ -2,8 +2,8 @@
 and 11).
 
 - ``run_aurora_analysis``: the analysis phase, once the decision level is on OSF. The
-  usable rows are counted again and compared with the counts file before any model is
-  learnt; a difference stops the run and leaves a record of it.
+  usable rows of both protocols are counted again and compared with the counts file
+  before any model is learnt; a difference stops the run and leaves a record of it.
 - ``run_trial``: the same analysis on SYNTHETIC people, to see every table and figure
   before a label is opened. No data file is read.
 - ``rehearse_analysis``: the same analysis inside the dry run of Gate C, on its
@@ -31,16 +31,18 @@ from software._provenance import strict_json
 from software.data_io.aurora_bp import (
     AnalysisInput,
     AuroraBPReader,
-    scored_row_counts,
+    CountsMismatchError,
+    load_dev_pid_list,
 )
 from software.data_io.paper1_guard import (
     DECISION_PROTOCOL,
     UNBLIND_LOG_SCHEMA,
+    UNMASK_COUNTS_SCHEMA,
     VN_TZ,
     AccessStage,
+    BlindingViolationError,
     LockManifestError,
     OsfCheck,
-    Paper1GuardError,
     VerifiedDecisionLevel,
     append_unblind_log,
     load_external_json,
@@ -77,15 +79,6 @@ DESCRIBED_ONLY = {
 Log = Callable[[str], None]
 
 
-class CountsMismatchError(Paper1GuardError):
-    """The analysis phase finds other usable rows than the count phase did."""
-
-
-# ---------------------------------------------------------------------------
-# Before any model
-# ---------------------------------------------------------------------------
-
-
 def judgement_of(
     dataset: str, protocol: str, decision: VerifiedDecisionLevel
 ) -> Judgement:
@@ -95,40 +88,6 @@ def judgement_of(
     if not decision.allows_confirmatory_tests:
         return Judgement(None, decision.reason_code)
     return Judgement(decision.alpha_float)
-
-
-def recount(data: AnalysisInput) -> list[dict]:
-    """The block of one protocol of the counts file, made again from the labels and
-    features the models are about to use."""
-    entries = scored_row_counts(
-        data.people, features_of=data.features_of, cuff_of=data.cuff_of
-    )
-    return [entry.to_dict() for entry in entries]
-
-
-def recount_differences(inputs: Iterable[AnalysisInput], counts: Mapping) -> dict:
-    """{protocol: totals} where the usable rows by person are not those of the counts
-    file; empty when all agree. Totals only: the record of a stop holds no id."""
-    differences = {}
-    for data in inputs:
-        now = {entry["pid"]: entry for entry in recount(data)}
-        then = {entry["pid"]: entry for entry in counts["protocols"][data.protocol]}
-        if now != then:
-            both = now.keys() & then.keys()
-            differences[data.protocol] = {
-                "people_in_counts_file": len(then),
-                "people_now": len(now),
-                "people_only_in_counts_file": len(then) - len(both),
-                "people_only_now": len(now) - len(both),
-                "people_with_other_rows_or_fold": sum(now[p] != then[p] for p in both),
-                "rows_in_counts_file": _rows(then.values()),
-                "rows_now": _rows(now.values()),
-            }
-    return differences
-
-
-def _rows(entries: Iterable[Mapping]) -> int:
-    return sum(sum(entry["scored_rows_by_day"]) for entry in entries)
 
 
 # ---------------------------------------------------------------------------
@@ -227,11 +186,11 @@ def build_report(
     config: Mapping,
     *,
     dataset: str,
-    synthetic: bool,
     deviations: Sequence[Mapping] = (),
     made_of: Mapping | None = None,
 ) -> dict:
     """The content of ``report.json``."""
+    [synthetic] = {made.synthetic for made in analyses.values()}
     return strict_json(
         {
             "schema_version": REPORT_SCHEMA,
@@ -249,11 +208,13 @@ def build_report(
 
 
 def names_a_person(text: str, pids: Iterable[str]) -> bool:
-    lower = text.lower()
+    """Whether an id stands in the text, in any case, without a letter or digit next to
+    it: a file name such as ``x_<id>_return.tsv`` holds one, a hash does not."""
+    text = text.lower()
     return any(
-        pid.lower() in lower
-        and re.search(rf"\b{re.escape(pid)}\b", text, re.IGNORECASE) is not None
-        for pid in pids
+        pid in text
+        and re.search(rf"(?<![0-9a-z]){re.escape(pid)}(?![0-9a-z])", text) is not None
+        for pid in map(str.lower, pids)
     )
 
 
@@ -262,11 +223,12 @@ def write_numbers(
     analyses: Mapping[str, ProtocolAnalysis],
     folder: Path,
     rows_path: Path,
+    pids: Iterable[str],
 ) -> dict[str, str]:
     """``report.json`` and the predictions of single rows; {file name: SHA-256}.
-    Nothing is written when the report holds an id."""
+    Nothing is written when the report holds one of ``pids``."""
     text = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
-    if names_a_person(text, {pid for made in analyses.values() for pid in made.pids}):
+    if names_a_person(text, pids):
         raise ValueError("the report holds the id of a person; nothing was written")
     report_path = folder / _named(report, "report.json")
     with report_path.open("x", encoding="utf-8", newline="\n") as handle:
@@ -373,6 +335,8 @@ def run_aurora_analysis(
     can be made again from ``report.json``.
     """
     rows_path = Path(rows_output_path)
+    if rows_path.suffix != ".csv":  # so it shares no name with a file of the results
+        raise ValueError(f"the predictions of single rows go to a .csv: {rows_path}")
     if rows_path.exists():
         raise FileExistsError(f"Refusing to overwrite: {rows_path}")
     folder = _new_folder(output_dir)
@@ -382,18 +346,22 @@ def run_aurora_analysis(
         )
     rows_path.parent.mkdir(parents=True, exist_ok=True)
     counts, counts_sha256 = load_external_json(counts_file_path, "counts")
-    sha256, by_hand = {}, []
-    if deviations_path is not None:
-        by_hand, sha256["deviations"] = load_deviations(deviations_path)
-        pids = {e["pid"] for block in counts["protocols"].values() for e in block}
-        if names_a_person(json.dumps(by_hand), pids):
-            raise ValueError(f"{deviations_path} holds the id of a person")
-    dataset = "aurora_bp"
-    logged = logged_deviations(audit_log_path, dataset)
+    if counts.get("schema_version") != UNMASK_COUNTS_SCHEMA:
+        raise LockManifestError(f"{counts_file_path} is not a counts file")
     dev_lists = {
         "auscultatory": dev_list_auscultatory,
         "oscillometric": dev_list_oscillometric,
     }
+    pids = {entry["pid"] for block in counts["protocols"].values() for entry in block}
+    for protocol, path in dev_lists.items():
+        pids |= load_dev_pid_list(path, protocol=protocol, require_registered=True)[0]
+    sha256, by_hand = {}, []
+    if deviations_path is not None:
+        by_hand, sha256["deviations"] = load_deviations(deviations_path)
+        if names_a_person(json.dumps(by_hand, ensure_ascii=False), pids):
+            raise ValueError(f"{deviations_path} holds the id of a person")
+    dataset = "aurora_bp"
+    logged = logged_deviations(audit_log_path, dataset)
     readers = [
         AuroraBPReader(
             dataset_dir,
@@ -433,8 +401,12 @@ def run_aurora_analysis(
             },
         )
 
-    inputs = [reader.load_analysis_input(log) for reader in readers]
-    differences = recount_differences(inputs, counts)
+    inputs, differences = [], {}
+    for reader in readers:
+        try:
+            inputs.append(reader.load_analysis_input(log))
+        except CountsMismatchError as error:
+            differences |= error.totals
     if differences:
         record_path = folder / "recount_mismatch.json"
         record = {
@@ -448,7 +420,8 @@ def run_aurora_analysis(
         note("recount_mismatch", record_sha256=record_sha256)
         raise CountsMismatchError(
             f"The usable rows of {', '.join(differences)} are not those of the counts "
-            f"file; no model was learnt. The totals are in {record_path}"
+            f"file; no model was learnt. The totals are in {record_path}",
+            differences,
         )
 
     judgements = {
@@ -481,11 +454,10 @@ def run_aurora_analysis(
         analyses,
         config,
         dataset=dataset,
-        synthetic=False,
         deviations=[*_described_only(judgements, made_of), *logged, *by_hand],
         made_of=made_of,
     )
-    files = write_numbers(report, analyses, folder, rows_path)
+    files = write_numbers(report, analyses, folder, rows_path, pids)
     note("analysis_written", files_sha256=files)
     return files | draw(folder / _named(report, "report.json"), folder)
 
@@ -537,10 +509,10 @@ def run_trial(
     analyses = analyse(inputs, config, judgements, log)
     made_of = provenance(config, git_commit, {"analysis_config": config_sha256})
     made_of["seeds"]["synthetic_people"] = seed
-    report = build_report(
-        analyses, config, dataset=dataset, synthetic=True, made_of=made_of
-    )
-    files = write_numbers(report, analyses, folder, folder / _named(report, "rows.csv"))
+    report = build_report(analyses, config, dataset=dataset, made_of=made_of)
+    pids = {person.pid for data in inputs for person in data.people}
+    rows_path = folder / _named(report, "rows.csv")
+    files = write_numbers(report, analyses, folder, rows_path, pids)
     return files | draw(folder / _named(report, "report.json"), folder)
 
 
@@ -548,10 +520,12 @@ def rehearse_analysis(data: AnalysisInput, config: Mapping) -> str | None:
     """Run the analysis of one protocol on synthetic labels, tables and figures
     included, and keep nothing: None when it got through, else the name of the error
     that stopped it."""
+    if not data.synthetic:
+        raise BlindingViolationError("only synthetic labels are rehearsed (section 2)")
     judgements = {data.protocol: _nominal(data.dataset, data.protocol, config)}
     try:
         analyses = analyse([data], config, judgements)
-        report = build_report(analyses, config, dataset=data.dataset, synthetic=True)
+        report = build_report(analyses, config, dataset=data.dataset)
         report = json.loads(json.dumps(report, allow_nan=False))
         tables(report)
         for figure_of in FIGURES.values():

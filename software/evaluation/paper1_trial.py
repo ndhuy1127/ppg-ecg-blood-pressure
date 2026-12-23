@@ -260,6 +260,7 @@ def synthetic_input(
     return AnalysisInput(
         dataset="aurora_bp",
         protocol=protocol,
+        synthetic=True,
         n_development=0,
         people=tuple(person.record for person in made),
         features={k: v for person in made for k, v in person.features.items()},

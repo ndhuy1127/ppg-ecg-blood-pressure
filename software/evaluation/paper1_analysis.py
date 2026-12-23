@@ -43,6 +43,7 @@ from software.evaluation.paper1_inference import (
     bootstrap_counts,
     holm_two,
     intersection_union,
+    is_degenerate,
     one_sided_p,
     row_weights,
     subject_mae,
@@ -75,6 +76,9 @@ CAS_BP_PENDING = (
     "endpoints 1 (day 21 against day 7), 4 (wavelengths) and 6 (cuff difference), the "
     "mean baseline of endpoint 5 and the replication of section 8"
 )
+# Endpoint 10: share of the bootstrap draws that may be left without a correlation,
+# because a column is constant in them, before the interval is (SAP section 4.4).
+R_UNDEFINED_MAX = 0.05
 
 
 @dataclass(frozen=True)
@@ -212,22 +216,23 @@ def estimate(
     values: np.ndarray, config: Mapping, level: float, method: str | None = None
 ) -> dict:
     """The mean over people of one value each, in the order of their ids, with its
-    two-sided interval. A degenerate sample has a mean and a status, no interval (SAP
-    section 7)."""
-    test = _test(values, config)
+    two-sided interval; no test is run here. A degenerate sample has a mean and a
+    status, no interval (SAP section 7)."""
+    n = len(values)
+    status = "no_people" if not n else "degenerate" if is_degenerate(values) else "ok"
     low = high = None
-    if test.status == "ok":
+    if status == "ok":
         method = method or config["inference"]["ci_method"]
-        limits = interval(values[None], _draws(values.size, config), level, method)
+        limits = interval(values[None], _draws(n, config), level, method)
         low, high = (float(limit[0]) for limit in limits)
     return {
-        "n": test.n,
-        "mean": test.mean if test.n else None,
-        "sd": float(values.std(ddof=1)) if test.n > 1 else None,
+        "n": n,
+        "mean": float(values.mean()) if n else None,
+        "sd": float(values.std(ddof=1)) if n > 1 else None,
         "level": level,
         "low": low,
         "high": high,
-        "status": test.status,
+        "status": status,
     }
 
 
@@ -283,8 +288,10 @@ class MainAnalysis:
 def decide(study: Study, scores: Scores) -> dict:
     """Section 8 for theta and theta0: per outcome the larger p of the two, then Holm.
 
-    ``ci_level`` is the level really used: 1 - alpha for the outcome with the smaller
-    p, and for the other one too unless the first is claimed, then 1 - 2 alpha.
+    ``level_to_pass``: alpha / 2 for the outcome with the smaller p, alpha for the
+    other one once the first is claimed, None when Holm stopped before it. Of two equal
+    p neither is the first: both have alpha / 2. ``ci_level`` is the two-sided level
+    that goes with it, that of alpha / 2 for an outcome Holm did not reach.
     """
     alpha, config = study.judgement.alpha, study.config
     pairs = config["models"]["comparisons"]
@@ -297,7 +304,11 @@ def decide(study: Study, scores: Scores) -> dict:
         for j, outcome in enumerate(OUTCOMES)
     }
     claimed = holm_two(p["sbp"], p["dbp"], alpha)
-    first, second = sorted(OUTCOMES, key=lambda o: (p[o], OUTCOMES.index(o)))
+    first = min(p, key=p.get)
+    to_pass = {
+        o: alpha / 2 if p[o] == p[first] else alpha if claimed[first] else None
+        for o in OUTCOMES
+    }
     return {
         "alpha_one_sided": alpha,
         "tests": {
@@ -308,11 +319,9 @@ def decide(study: Study, scores: Scores) -> dict:
             for j, outcome in enumerate(OUTCOMES)
         },
         "p_intersection_union": p,
+        "level_to_pass": to_pass,
         "claimed": claimed,
-        "ci_level": {
-            first: 1 - alpha,
-            second: 1 - (2 * alpha if claimed[first] else alpha),
-        },
+        "ci_level": {o: 1 - 2 * (to_pass[o] or alpha / 2) for o in OUTCOMES},
     }
 
 
@@ -393,23 +402,32 @@ def _main_report(study: Study, main: MainAnalysis) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def versus_main(table: RowTable, main: RowTable) -> dict:
-    """People and rows of another selection beside those of the main scored set."""
+def versus_main(
+    study: Study, main: RowTable, sets: Iterable[ScoredSet], table: RowTable
+) -> dict:
+    """Another selection beside the main analysis: people and rows of the scored sets,
+    then the baselines, whether a scored row came of them or not."""
     here, there = set(table.subject), set(main.subject)
-    baseline = dict(zip(main.subject, main.baseline_index))
-    moved = {
-        pid
-        for pid, index in zip(table.subject, table.baseline_index)
-        if baseline.get(pid, index) != index
-    }
+    mine, theirs = _baselines(sets), _baselines(study.sets.values())
     return {
         "people": len(here),
         "rows": len(table),
         "main_people_left_out": len(there - here),
         "main_rows_left_out": len(set(main.row_index) - set(table.row_index)),
         "people_not_in_main": len(here - there),
-        "people_with_another_baseline": len(moved),
+        "baselines": {
+            "people": len(mine),
+            "changed": sum(mine[p] != theirs[p] for p in mine.keys() & theirs.keys()),
+            "only_here": len(mine.keys() - theirs.keys()),
+            "only_in_main": len(theirs.keys() - mine.keys()),
+        },
     }
+
+
+def _baselines(sets: Iterable[ScoredSet]) -> dict[str, int]:
+    """{id: row of the measurements file} of the people with a baseline."""
+    found = (chosen.baseline for chosen in sets)
+    return {record.pid: record.row_index for record in found if record is not None}
 
 
 def _refit(
@@ -427,10 +445,11 @@ def _refit(
             model: model_inputs(study.config, model)
             for model in ("static", "ppg", "ppg_pat", "zero_change")
         }
+    sets = list(sets)
     table = row_table(sets)
     scores = fit_models(study, table, inputs)
     return {
-        **versus_main(table, main.table),
+        **versus_main(study, main.table, sets, table),
         "people_not_estimable": scores.not_estimable,
         "estimates": compare(study, scores, comparisons or models["comparisons"]),
         "mae": mae_table(study, scores),
@@ -448,7 +467,8 @@ def pat_alone(study: Study, main: MainAnalysis) -> dict:
 
 def same_day(study: Study, main: MainAnalysis) -> dict:
     """Endpoint 3: models without the time variable learnt on the rows of the first
-    visit, and the difference to the other day on people who have both."""
+    visit. ``same_day`` is over everybody scored there; people who have both days give
+    the mean of each day and of the difference."""
     inputs = {
         model: model_inputs(study.config, model, time=False)
         for model in ("static", "ppg", "ppg_pat")
@@ -464,11 +484,18 @@ def same_day(study: Study, main: MainAnalysis) -> dict:
     _, here, there = np.intersect1d(
         scores.table.subjects, main.scores.table.subjects, return_indices=True
     )
-    gap = scores.difference(*theta)[here] - main.scores.difference(*theta)[there]
+    same = scores.difference(*theta)[here]
+    other = main.scores.difference(*theta)[there]
+    of_both = {
+        "same_day_of_both": same,
+        "other_day_of_both": other,
+        "same_day_minus_other_day": same - other,
+    }
     for j, outcome in enumerate(OUTCOMES):
-        report["estimates"][outcome]["same_day_minus_other_day"] = estimate(
-            gap[:, j], study.config, study.level
-        )
+        for name, values in of_both.items():
+            report["estimates"][outcome][name] = estimate(
+                values[:, j], study.config, study.level
+            )
     del report["main_rows_left_out"]  # the rows are of another visit
     return report
 
@@ -477,14 +504,15 @@ def other_positions(study: Study, main: MainAnalysis) -> dict:
     """Endpoint 5, Aurora-BP: every seated arm position against its own baseline."""
     names = SEATED_MEASUREMENTS[study.data.protocol]["return"]
     report, _ = _refit(study, main, position_sets(study.data, names))
-    del report["people_with_another_baseline"]  # one baseline per position
+    del report["baselines"]  # one per position
     return report
 
 
 def xgboost_instead(study: Study, main: MainAnalysis) -> dict:
     """Endpoint 7: XGBoost in place of ridge on the main rows. The intervals have the
     levels of the main table, so their widths compare; "not robust" is said only when
-    the decision changes, with what moved."""
+    the decision changes, with what moved. The whole decision is kept beside that of
+    ridge: an outcome can lose its claim because Holm stopped at the other one."""
     config, table = study.config, main.table
     spec = config["xgboost_sensitivity"]
     prediction = {}
@@ -515,8 +543,7 @@ def xgboost_instead(study: Study, main: MainAnalysis) -> dict:
     }
     if main.decision is not None:
         decision = decide(study, scores)
-        report["claimed"] = decision["claimed"]
-        report["p_intersection_union"] = decision["p_intersection_union"]
+        report["decision"] = decision
         report["decision_changed"] = {
             outcome: decision["claimed"][outcome] != main.decision["claimed"][outcome]
             for outcome in OUTCOMES
@@ -541,7 +568,8 @@ def _movement(new: Mapping, old: Mapping) -> dict:
 def other_intervals(study: Study, main: MainAnalysis) -> dict:
     """Endpoint 8: the other kinds of interval, and the decision read from their upper
     limits: an outcome passes a Holm step when the limits of theta and theta0 at the
-    level of that step are both below 0."""
+    level of that step are both below 0. ``estimates`` have the levels of the main
+    table; ``holm_steps`` the limits that decided, at the levels of their steps."""
     config = study.config
     pairs = config["models"]["comparisons"]
     difference = {
@@ -550,12 +578,13 @@ def other_intervals(study: Study, main: MainAnalysis) -> dict:
     report = {}
     for method in config["inference"]["ci_sensitivity"]:
 
-        def passes(j: int, level: float) -> bool:
-            limits = [
-                estimate(values[:, j], config, level, method)["high"]
-                for values in difference.values()
-            ]
-            return all(high is not None and high < 0 for high in limits)
+        def step(j: int, level: float) -> dict:
+            high = {
+                name: estimate(values[:, j], config, level, method)["high"]
+                for name, values in difference.items()
+            }
+            passed = all(limit is not None and limit < 0 for limit in high.values())
+            return {"level": level, "high": high, "passed": passed}
 
         report[method] = {
             "estimates": {
@@ -568,12 +597,15 @@ def other_intervals(study: Study, main: MainAnalysis) -> dict:
         }
         if main.decision is not None:
             alpha = study.judgement.alpha
-            claimed = [passes(j, 1 - alpha) for j in range(len(OUTCOMES))]
-            if any(claimed):
-                claimed = [
-                    done or passes(j, 1 - 2 * alpha) for j, done in enumerate(claimed)
-                ]
-            report[method]["claimed_by_limits"] = dict(zip(OUTCOMES, claimed))
+            steps = {o: [step(j, 1 - alpha)] for j, o in enumerate(OUTCOMES)}
+            if any(taken[0]["passed"] for taken in steps.values()):
+                for j, taken in enumerate(steps.values()):
+                    if not taken[0]["passed"]:
+                        taken.append(step(j, 1 - 2 * alpha))
+            report[method]["holm_steps"] = steps
+            report[method]["claimed_by_limits"] = {
+                outcome: taken[-1]["passed"] for outcome, taken in steps.items()
+            }
     return {"methods": report}
 
 
@@ -659,34 +691,55 @@ def description(study: Study, main: MainAnalysis) -> dict:
 
 def pearson_r(table: RowTable, x: np.ndarray, y: np.ndarray, study: Study) -> dict:
     """Pearson r over the rows, each person weighing 1 in total, with the percentile
-    interval over the bootstrap draws of the people; no r for a constant column."""
+    interval over the bootstrap draws of the people. No r where a column is constant:
+    such draws are counted and left out, and more than ``R_UNDEFINED_MAX`` of them leave
+    no interval."""
     result = {"r": None, "level": study.level, "low": None, "high": None}
     n = len(table.subjects)
     if n < 2 or np.ptp(x) == 0 or np.ptp(y) == 0:
-        return result
+        return result | {"undefined_draws": None}
     weight = row_weights(table.subject, table.day)
-    x, y = (v - np.average(v, weights=weight) for v in (x, y))
-    moments = weight[:, None] * np.stack(
-        [np.ones(len(x)), x, y, x * x, y * y, x * y], 1
-    )
     person = np.unique(table.subject, return_inverse=True)[1]
-    of_person = np.zeros((n, moments.shape[1]))
-    np.add.at(of_person, person, moments)
+    drawn = _drawn_r(x, y, weight, person, _draws(n, study.config))
+    defined = np.isfinite(drawn)
+    result["r"] = float(weighted_r(x, y, weight))
+    result["undefined_draws"] = int(np.sum(~defined))
+    if np.mean(~defined) <= R_UNDEFINED_MAX:
+        tail = (1 - study.level) / 2
+        limits = np.quantile(drawn[defined], [tail, 1 - tail])
+        result["low"], result["high"] = map(float, limits)
+    return result
 
-    def r(sums):
-        total, sx, sy, sxx, syy, sxy = np.moveaxis(sums, -1, 0)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            return (sxy - sx * sy / total) / np.sqrt(
-                (sxx - sx**2 / total) * (syy - sy**2 / total)
-            )
 
-    tail = (1 - study.level) / 2
-    low, high = np.nanquantile(r(_draws(n, study.config) @ of_person), [tail, 1 - tail])
-    return result | {
-        "r": float(r(of_person.sum(axis=0))),
-        "low": float(low),
-        "high": float(high),
-    }
+def weighted_r(x: np.ndarray, y: np.ndarray, weight: np.ndarray) -> float:
+    """Pearson r of rows with weights; NaN when a column is constant over the rows
+    that have one."""
+    x, y, weight = (v[weight > 0] for v in (x, y, weight))
+    if np.ptp(x) == 0 or np.ptp(y) == 0:
+        return np.nan
+    x, y = (v - np.average(v, weights=weight) for v in (x, y))
+    r = (weight * x * y).sum()
+    r /= np.sqrt((weight * x**2).sum()) * np.sqrt((weight * y**2).sum())
+    return np.clip(r, -1.0, 1.0)
+
+
+def _drawn_r(x, y, weight, person, draws) -> np.ndarray:
+    """``weighted_r`` of every draw of the people, from sums per person in one pass."""
+    x, y = (v - np.average(v, weights=weight) for v in (x, y))
+    of_person = np.zeros((draws.shape[1], 6))
+    columns = np.stack([np.ones(len(x)), x, y, x * x, y * y, x * y], axis=1)
+    np.add.at(of_person, person, weight[:, None] * columns)
+    total, sx, sy, sxx, syy, sxy = (draws @ of_person).T
+    spread_x, spread_y = sxx - sx**2 / total, syy - sy**2 / total
+    # Where hardly anything of the squares is left, it may be their rounding: such a
+    # draw, and every one of a constant column, is done again on its own rows.
+    least = np.sqrt(np.finfo(float).eps)
+    again = (spread_x <= least * sxx) | (spread_y <= least * syy)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = (sxy - sx * sy / total) / np.sqrt(spread_x * spread_y)
+    for b in np.flatnonzero(again):
+        r[b] = weighted_r(x, y, weight * draws[b, person])
+    return np.clip(r, -1.0, 1.0)
 
 
 def repeatability(study: Study, main: MainAnalysis) -> dict:
@@ -804,10 +857,10 @@ ENDPOINTS = {
 
 @dataclass(frozen=True)
 class ProtocolAnalysis:
+    synthetic: bool  # as the input says of its labels
     report: dict  # totals, estimates and intervals, no id
     differences: np.ndarray  # (people, 2) d_s of theta, for the figure
     main: MainAnalysis  # holds ids: only for the file that stays with the data
-    pids: tuple[str, ...]  # everybody looked at, to check that no id gets out
 
 
 def analyse_protocol(
@@ -841,10 +894,7 @@ def analyse_protocol(
         "secondary": secondary,
     }
     return ProtocolAnalysis(
-        report,
-        main.scores.difference("ppg_pat", "ppg"),
-        main,
-        tuple(person.pid for person in data.people),
+        data.synthetic, report, main.scores.difference("ppg_pat", "ppg"), main
     )
 
 

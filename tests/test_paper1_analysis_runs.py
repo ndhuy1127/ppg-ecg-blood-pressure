@@ -24,13 +24,16 @@ import pytest
 from scripts import paper1_analysis as commands
 from software.data_io import paper1_guard as guard_mod
 from software.data_io.aurora_bp import (
+    AnalysisInput,
     AuroraBPFormatError,
     AuroraBPReader,
+    CountsMismatchError,
     format_dev_pid_list,
 )
 from software.data_io.paper1_guard import (
     EARLY_STOP_REASON_CODES,
     POST_SIZE_DESCRIPTIVE_REASONS,
+    BlindingViolationError,
     LockManifestError,
     reset_dataset_source,
     sha256_bytes_file,
@@ -40,7 +43,6 @@ from software.evaluation import paper1_analysis_runs as runs
 from software.evaluation.paper1_analysis import AURORA_PROTOCOLS, Judgement, analyse
 from software.evaluation.paper1_analysis_runs import (
     DESCRIBED_ONLY,
-    CountsMismatchError,
     load_deviations,
     logged_deviations,
     names_a_person,
@@ -473,20 +475,12 @@ def test_rows_that_change_places_are_not_the_rows_counted(world, tmp_path, monke
 
 def test_other_labels_than_those_counted_stop_the_run(world, tmp_path, monkeypatch):
     """A cuff that is not valid any more; its recording is as it was."""
-    load = AuroraBPReader.load_analysis_input
 
-    def with_another_cuff(self, progress):
-        data = load(self, progress)
-        cuff_of = data.cuff_of
+    def changed(record):
+        hit = (record.pid, record.phase) == ("a00001", "return")
+        return (80.0, 80.0) if hit else (record.sbp, record.dbp)
 
-        def changed(record):
-            hit = (record.pid, record.phase) == ("a00001", "return")
-            return (80.0, 80.0) if hit else cuff_of(record)
-
-        object.__setattr__(data, "cuff_of", changed)
-        return data
-
-    monkeypatch.setattr(AuroraBPReader, "load_analysis_input", with_another_cuff)
+    monkeypatch.setattr(AnalysisInput, "cuff_of", staticmethod(changed))
     record, _, _ = lost(world, tmp_path, monkeypatch, None)
     assert set(record["protocols"]) == {"auscultatory"}
 
@@ -546,18 +540,23 @@ def test_a_run_that_cannot_end_well_opens_no_label(world, tmp_path):
     (used / "something.txt").write_text("here before", encoding="utf-8")
     rows = tmp_path / "rows.csv"
     rows.write_text("an earlier run", encoding="utf-8")
-    by_hand = tmp_path / "by_hand.json"
-    row = {"date": "2027-03-20", "section": "2", "what": "o00007 left", "reason": "x"}
-    by_hand.write_text(
-        json.dumps({"schema_version": "paper1-deviations-v1", "deviations": [row]}),
-        encoding="utf-8",
-    )
+    named = []
+    for who in ("o00007 left", "the file x_a90003_return.tsv of the development group"):
+        named.append(tmp_path / f"by_hand_{len(named)}.json")
+        row = {"date": "2027-03-20", "section": "2", "what": who, "reason": "x"}
+        named[-1].write_text(
+            json.dumps({"schema_version": "paper1-deviations-v1", "deviations": [row]}),
+            encoding="utf-8",
+        )
     results = tmp_path / "results"
     for changes, error, message in (
         ({"output_dir": used}, FileExistsError, "folder in use"),
         ({"rows_output": rows}, FileExistsError, "overwrite"),
         ({"rows_output": results / "rows.csv"}, ValueError, "stay with the data"),
-        ({"deviations": by_hand}, ValueError, "id of a person"),
+        ({"rows_output": tmp_path / "with_data/report.json"}, ValueError, "a .csv"),
+        ({"counts": named[0]}, LockManifestError, "not a counts file"),
+        ({"deviations": named[0]}, ValueError, "id of a person"),
+        ({"deviations": named[1]}, ValueError, "id of a person"),
         ({"osf_sha256": "0" * 64}, LockManifestError, "OSF"),
         ({"decision_level_sha256": "0" * 64}, LockManifestError, "SHA-256"),
     ):
@@ -590,7 +589,7 @@ def test_what_holds_labels_or_ids_never_goes_into_the_repository(arguments, caps
 
 
 def test_a_report_that_names_a_person_is_not_written(world, tmp_path, monkeypatch):
-    one = SimpleNamespace(report={}, differences=np.zeros((3, 2)), pids=("o00010",))
+    one = SimpleNamespace(synthetic=False, report={}, differences=np.zeros((3, 2)))
     monkeypatch.setattr(runs, "analyse", lambda *args: {"oscillometric": one})
     build = runs.build_report
 
@@ -610,6 +609,7 @@ def test_a_report_that_names_a_person_is_not_written(world, tmp_path, monkeypatc
         ("o00012", True),
         ('{"who": "O00012"}', True),
         ("rows/o00012.initial.tsv", True),
+        ("window_o00012_return.tsv", True),
         ("SHA-256 a0o000120f", False),  # inside a longer word
         ("o00013", False),
         ("", False),
@@ -799,3 +799,9 @@ def test_rehearsal_keeps_nothing_but_the_name_of_an_error(world, monkeypatch, tm
 
     monkeypatch.setitem(runs.FIGURES, "flow", broken)
     assert rehearse_analysis(data, world.config) == "ZeroDivisionError"
+
+
+def test_labels_that_are_not_made_up_are_not_rehearsed(world):
+    real = replace(world.inputs["oscillometric"], synthetic=False)
+    with pytest.raises(BlindingViolationError, match="synthetic"):
+        rehearse_analysis(real, world.config)

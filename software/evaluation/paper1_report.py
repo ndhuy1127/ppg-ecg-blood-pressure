@@ -27,6 +27,7 @@ from software.evaluation.rq1_figures import (
 MINUS, NONE = "\N{MINUS SIGN}", "\N{EN DASH}"
 SYNTHETIC_NOTE = "SYNTHETIC input: this only checks the code."
 MAX_BINS = 40
+PAIR = ("theta", "theta_zero")  # what the decision is about
 PROTOCOL_WORDS = {"oscillometric": "Oscillometric", "auscultatory": "Auscultatory"}
 STEP_WORDS = {
     "no_such_measurement": "no such measurement",
@@ -69,8 +70,10 @@ COMPARISON_WORDS = {
     "ppg_vs_static": "PPG minus static",
     "pat_only_vs_zero": "ΔPAT alone minus zero change",
     "ppg_pat_vs_pat_only": "PPG + ΔPAT minus ΔPAT alone",
-    "same_day": "θ on the same day",
-    "same_day_minus_other_day": "θ same day minus θ other day",
+    "same_day": "θ on the same day, everybody scored there",
+    "same_day_of_both": "θ on the same day, people with both days",
+    "other_day_of_both": "θ on the other day, people with both days",
+    "same_day_minus_other_day": "θ same day minus θ other day, people with both days",
     "theta_eight_features": "8 PPG features + ΔPAT minus 8 PPG features",
     "theta_four_features": "4 PPG features + ΔPAT minus 4 PPG features",
     "mae_with_delta_pat": "MAE of PPG, rows with ΔPAT",
@@ -348,6 +351,7 @@ def _decision_table(results: Mapping) -> str:
                     _p(test["p_bt"]),
                     _p(test["p"]),
                     _p(decision["p_intersection_union"][outcome]),
+                    _to_pass(decision["level_to_pass"][outcome]),
                     "yes" if decision["claimed"][outcome] else "no",
                 ]
                 for name, test in tests.items()
@@ -355,8 +359,12 @@ def _decision_table(results: Mapping) -> str:
     if not rows:
         return "Nothing is tested: every protocol is described only."
     header = ["Protocol", "", "Comparison", "t", "p (Student)", "p (bootstrap-t)"]
-    header += ["p", "p, both comparisons", "Claimed after Holm"]
+    header += ["p", "p, both comparisons", "Level to pass", "Claimed after Holm"]
     return _table(header, rows) + "\n\n" + " ".join(notes)
+
+
+def _to_pass(level: float | None) -> str:
+    return "not reached" if level is None else f"{level:g}"
 
 
 def _fitting_table(results: Mapping) -> str:
@@ -520,11 +528,18 @@ def _endpoint_people_table(results: Mapping) -> str:
         "main_people_left_out": "People of the main set left out",
         "main_rows_left_out": "Rows of the main set left out",
         "people_not_in_main": "People not in the main set",
-        "people_with_another_baseline": "People with another baseline",
+        "baselines": "Baselines: another one, new, lost",
         "people_not_estimable": "People not estimable",
     }
+
+    def cell(found, column):
+        value = found.get(column, NONE)
+        if column == "baselines" and value != NONE:
+            return f"{value['changed']}, {value['only_here']}, {value['only_in_main']}"
+        return value
+
     rows = [
-        [_label(key), name, *(found.get(column, NONE) for column in columns)]
+        [_label(key), name, *(cell(found, column) for column in columns)]
         for key in ENDPOINTS
         for name, found in _of_endpoint(results, key)
         if "main_people_left_out" in found
@@ -534,11 +549,16 @@ def _endpoint_people_table(results: Mapping) -> str:
         for name, found in _of_endpoint(results, "cuff_range")
         if not found["cuffs_outside_range"]
     ]
-    return _table(["Endpoint", "Protocol", *columns.values()], rows)
+    note = (
+        "Baselines beside those of the main analysis, over everybody who has one, "
+        "scored or not."
+    )
+    header = ["Endpoint", "Protocol", *columns.values()]
+    return _table(header, rows) + "\n\n" + note
 
 
 def _xgboost_table(results: Mapping) -> str:
-    rows = []
+    rows, decisions = [], []
     for name, found in _of_endpoint(results, "e7"):
         for outcome in OUTCOMES:
             moved = found["against_ridge"][outcome]
@@ -558,11 +578,38 @@ def _xgboost_table(results: Mapping) -> str:
                 )
     header = ["Protocol", "", "Comparison", "XGBoost (mmHg)", "Sign changed"]
     header += ["Moved by (mmHg)", "Interval wider by (mmHg)", "Decision changed"]
-    note = (
+    parts = [
+        _table(header, rows),
         "The result is called not robust only where the decision changed; the three "
-        "columns before it say why. Intervals have the level of the main table."
-    )
-    return _table(header, rows) + "\n\n" + note
+        "columns before it say what moved. Intervals have the level of the main table.",
+    ]
+    for protocol, result in results.items():
+        both = {
+            "Ridge": result["main"]["decision"],
+            "XGBoost": result["secondary"]["e7"].get("decision"),
+        }
+        decisions += [
+            [
+                PROTOCOL_WORDS[protocol],
+                outcome.upper(),
+                words,
+                *(_p(decision["tests"][outcome][k]["p"]) for k in PAIR),
+                _p(decision["p_intersection_union"][outcome]),
+                _to_pass(decision["level_to_pass"][outcome]),
+                "yes" if decision["claimed"][outcome] else "no",
+            ]
+            for outcome in OUTCOMES
+            for words, decision in both.items()
+            if decision is not None
+        ]
+    if decisions:
+        header = ["Protocol", "", "Model", "p, θ", "p, θ⁰", "p, both comparisons"]
+        parts += [
+            _table([*header, "Level to pass", "Claimed after Holm"], decisions),
+            "An outcome that Holm did not reach is not claimed, whatever its own p: "
+            "the other outcome alone can change a decision.",
+        ]
+    return "\n\n".join(parts)
 
 
 def _interval_table(results: Mapping) -> str:
@@ -576,6 +623,7 @@ def _interval_table(results: Mapping) -> str:
     for name, found in _of_endpoint(results, "e8"):
         for method, result in found["methods"].items():
             claimed = result.get("claimed_by_limits")
+            steps = result.get("holm_steps")
             for outcome in OUTCOMES:
                 estimates = result["estimates"][outcome]
                 rows.append(
@@ -586,13 +634,26 @@ def _interval_table(results: Mapping) -> str:
                         interval_text(estimates["theta"]),
                         interval_text(estimates["theta_zero"]),
                         _percent(estimates["theta"]["level"]),
+                        NONE if steps is None else _steps(steps[outcome]),
                         "not tested"
                         if claimed is None
                         else ("yes" if claimed[outcome] else "no"),
                     ]
                 )
     header = ["Protocol", "", "Interval", "θ (mmHg)", "θ⁰ (mmHg)", "Level"]
-    return _table([*header, "Claimed by the limits"], rows)
+    header += ["Upper limits of θ, θ⁰ at each step of Holm", "Claimed by the limits"]
+    note = (
+        "The intervals have the level of the main table, so their widths compare. The "
+        "claim is read from the upper limits at the level of each step: both below 0."
+    )
+    return _table(header, rows) + "\n\n" + note
+
+
+def _steps(steps: Sequence[Mapping]) -> str:
+    return "; ".join(
+        f"{_percent(step['level'])}: {', '.join(number(step['high'][k]) for k in PAIR)}"
+        for step in steps
+    )
 
 
 def _coverage_table(results: Mapping) -> str:
@@ -626,12 +687,13 @@ def _coverage_table(results: Mapping) -> str:
 
 
 def _description_table(results: Mapping) -> str:
-    rows = []
+    rows, left_out = [], 0
     for name, found in _of_endpoint(results, "e10"):
         for model, by_outcome in found["models"].items():
             for outcome in OUTCOMES:
                 result = by_outcome[outcome]
                 r = result["pearson_r"]
+                left_out = max(left_out, r["undefined_draws"] or 0)
                 rows.append(
                     [
                         name,
@@ -639,6 +701,8 @@ def _description_table(results: Mapping) -> str:
                         MODEL_WORDS[model],
                         "undefined"
                         if r["r"] is None
+                        else f"{number(r['r'])} (no interval)"
+                        if r["low"] is None
                         else interval_text({**r, "mean": r["r"]}),
                         *(
                             interval_text(result[key])
@@ -656,7 +720,8 @@ def _description_table(results: Mapping) -> str:
     header += [f"Share of errors ≤ {limit} mmHg" for limit in limits]
     note = (
         "A share is a mean over people with the interval of section 7, so a limit can "
-        "pass 0 or 1."
+        "pass 0 or 1. Bootstrap draws in which a column is constant have no r and are "
+        f"left out: {left_out} at most."
     )
     return _table(header, rows) + "\n\n" + note
 

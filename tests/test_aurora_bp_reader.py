@@ -39,6 +39,7 @@ from software.data_io.aurora_bp import (
     SEED_OUTER,
     AuroraBPFormatError,
     AuroraBPReader,
+    CountsMismatchError,
     InventoryError,
     MeasurementRecord,
     ParticipantRecord,
@@ -760,7 +761,7 @@ def test_analysis_input_is_what_the_models_may_see(unblinding, counted, tmp_path
     data = reader.load_analysis_input(said.append)
     assert [person.pid for person in data.people] == ["o00002", "o00003", "o00004"]
     assert (data.dataset, data.protocol) == ("aurora_bp", "oscillometric")
-    assert data.n_development == 1
+    assert data.synthetic is False and data.n_development == 1
     records = {
         (r.pid, r.phase, r.measurement): r
         for person in data.people
@@ -783,6 +784,36 @@ def test_analysis_input_is_what_the_models_may_see(unblinding, counted, tmp_path
     # Empty, height 0 and words that the documentation does not list.
     assert set(vars(unknown).values()) == {None}
     assert set(data.participants) == {"o00002", "o00003"}  # o00004 has no row
+
+
+def test_labels_of_other_rows_than_those_counted_are_not_given_out(
+    unblinding, counted, tmp_path, monkeypatch
+):
+    """One recording cannot be read any more: no caller gets the labels."""
+    arguments = _analysis_arguments(unblinding, counted, tmp_path / "log.jsonl")
+    reader = AuroraBPReader(unblinding.data, "oscillometric", **arguments)
+    read = AuroraBPReader._window_features
+
+    def damaged(self, archive, names, record):
+        if (record.pid, record.phase) == ("o00002", "return"):
+            raise AuroraBPFormatError("damaged")
+        return read(self, archive, names, record)
+
+    monkeypatch.setattr(AuroraBPReader, "_window_features", damaged)
+    with pytest.raises(CountsMismatchError) as error:
+        reader.load_analysis_input()
+    assert error.value.totals == {
+        "oscillometric": {
+            "people_in_counts_file": 3,
+            "people_now": 3,
+            "people_only_in_counts_file": 0,
+            "people_only_now": 0,
+            "people_with_other_rows_or_fold": 1,
+            "rows_in_counts_file": 1,
+            "rows_now": 0,
+        }
+    }
+    assert "o0000" not in str(error.value)
 
 
 def test_only_the_analysis_phase_makes_the_analysis_input(unblinding, tmp_path):

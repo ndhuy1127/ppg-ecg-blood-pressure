@@ -35,7 +35,7 @@ single-source isolation, release-order, and lock-manifest rules:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 import hashlib
@@ -734,6 +734,7 @@ class VerifiedDecisionLevel:
     reason_code: str | None
     alpha_one_sided: str | None
     holm_levels: tuple[str, str] | None
+    counts: Mapping = dataclass_field(repr=False)  # the counts file, with ids
 
     @property
     def allows_confirmatory_tests(self) -> bool:
@@ -2052,6 +2053,7 @@ def verify_decision_level(
         reason_code=reason_code,
         alpha_one_sided=alpha,
         holm_levels=tuple(holm) if holm is not None else None,
+        counts=counts,
     )
 
 

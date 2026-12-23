@@ -156,6 +156,7 @@ def test_a_selection_that_does_not_match_the_table_is_refused():
     broken = AnalysisInput(
         data.dataset,
         data.protocol,
+        True,
         0,
         data.people,
         {**data.features, main[pid].rows[0].record.row_index: None},

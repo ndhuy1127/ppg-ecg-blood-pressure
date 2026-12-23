@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -23,6 +24,7 @@ from software.data_io.aurora_bp import (
     PRIMARY_RETURN_MEASUREMENTS,
     SEATED_MEASUREMENTS,
 )
+from software.evaluation import paper1_analysis
 from software.evaluation.mean_intervals import interval
 from software.evaluation.paper1_analysis import (
     ENDPOINTS,
@@ -39,12 +41,14 @@ from software.evaluation.paper1_analysis import (
     main_analysis,
     model_inputs,
     other_intervals,
+    pearson_r,
+    without_extreme_cuffs,
 )
 from software.evaluation.paper1_inference import one_sided_p, row_weights
 from software.evaluation.paper1_models import cross_fit, outer_folds
 from software.evaluation.paper1_rows import main_sets, row_table
 from software.evaluation.rq1_sensitivity import draw_counts
-from tests.paper1_people import UP, analysis_input, made_up, person, row
+from tests.paper1_people import UP, analysis_input, features, made_up, person, row
 
 CONFIG = json.loads(
     (Path(__file__).parents[1] / "configs/analysis/paper1_analysis_v1.json").read_text(
@@ -111,6 +115,30 @@ def absolute(signal, needed=FOUR):
     return None if None in values.values() else values
 
 
+def records_of(someone):
+    return {
+        (r.phase, r.measurement): r
+        for visit in someone.visits.values()
+        for r in visit.measurements
+    }
+
+
+def plain_baselines(data, *, first=None, needed=FOUR, keep=valid):
+    """{id: (record, values)} of the first candidate that will do."""
+    found = {}
+    for someone in data.people:
+        records = records_of(someone)
+        for name in first or PRIMARY_BASELINE_CANDIDATES[data.protocol]:
+            record = records.get(("initial", name))
+            if record is None or not keep(record):
+                continue
+            values = absolute(data.features[record.row_index], needed)
+            if values and "pat" in values:
+                found[someone.pid] = record, values
+                break
+    return found
+
+
 def plain_rows(
     data, *, first=None, later=None, needed=FOUR, pat=True, keep=valid, quality=None
 ):
@@ -118,7 +146,7 @@ def plain_rows(
     ``later``: names of the candidates, in order, and of the scored measurements, by
     default those of the main analysis. ``pat`` False: rows without PAT stay in;
     ``quality``: the least optical quality, asked only after the baseline is chosen."""
-    first = first or PRIMARY_BASELINE_CANDIDATES[data.protocol]
+    baselines = plain_baselines(data, first=first, needed=needed, keep=keep)
     phase, names = later or ("return", PRIMARY_RETURN_MEASUREMENTS[data.protocol])
 
     def good(record):
@@ -127,23 +155,10 @@ def plain_rows(
 
     rows = []
     for someone in data.people:
-        records = {
-            (r.phase, r.measurement): r
-            for visit in someone.visits.values()
-            for r in visit.measurements
-        }
-        base = None
-        for name in first:
-            record = records.get(("initial", name))
-            if record is None or not keep(record):
-                continue
-            values = absolute(data.features[record.row_index], needed)
-            if values and "pat" in values:
-                base = record, values
-                break
-        if base is None or not good(base[0]):
+        records = records_of(someone)
+        if someone.pid not in baselines or not good(baselines[someone.pid][0]):
             continue
-        record0, start = base
+        record0, start = baselines[someone.pid]
         found = [records[phase, n] for n in names if (phase, n) in records]
         for record in sorted(found, key=lambda r: r.row_index):
             values = absolute(data.features[record.row_index], needed)
@@ -347,7 +362,7 @@ def scores_of(theta, theta_zero, spread=1.0, n=60) -> Scores:
 
 @pytest.mark.parametrize("alpha", [0.025, 0.02])
 def test_holm_sets_the_levels_of_the_intervals(alpha):
-    study = replace(study_of(made_up("oscillometric", 5)), judgement=Judgement(alpha))
+    study = study_of(made_up("oscillometric", 5), alpha)
     strong, weak, none = -0.8, -0.275, 0.1
 
     def run(sbp, dbp, zero=(strong, strong)):
@@ -356,6 +371,7 @@ def test_holm_sets_the_levels_of_the_intervals(alpha):
     both = run(strong, weak)  # weak passes the second step only
     assert alpha / 2 < both["p_intersection_union"]["dbp"] <= alpha
     assert both["claimed"] == {"sbp": True, "dbp": True}
+    assert both["level_to_pass"] == {"sbp": alpha / 2, "dbp": alpha}
     assert both["ci_level"] == {"sbp": 1 - alpha, "dbp": 1 - 2 * alpha}
     first = run(none, strong)
     assert first["claimed"] == {"sbp": False, "dbp": True}
@@ -363,6 +379,20 @@ def test_holm_sets_the_levels_of_the_intervals(alpha):
     stopped = run(weak, weak)
     assert stopped["claimed"] == {"sbp": False, "dbp": False}
     assert stopped["ci_level"] == {"sbp": 1 - alpha, "dbp": 1 - alpha}
+
+    # The same DBP loses its claim when SBP does not pass the first step.
+    alone = run(none, weak)
+    assert alone["tests"]["dbp"] == both["tests"]["dbp"]
+    assert alone["claimed"] == {"sbp": False, "dbp": False}
+    assert alone["level_to_pass"] == {"sbp": None, "dbp": alpha / 2}
+    assert alone["ci_level"] == {"sbp": 1 - alpha, "dbp": 1 - alpha}
+
+    # Two equal p, as when no draw reaches either: neither outcome is the first.
+    tied = run(strong, strong)
+    assert set(tied["p_intersection_union"].values()) == {1 / 401}
+    assert tied["claimed"] == {"sbp": True, "dbp": True}
+    assert tied["level_to_pass"] == {"sbp": alpha / 2, "dbp": alpha / 2}
+    assert tied["ci_level"] == {"sbp": 1 - alpha, "dbp": 1 - alpha}
 
     # Better than PPG is not enough: zero change has to be beaten as well.
     not_better = run(strong, strong, zero=(none, strong))
@@ -394,7 +424,7 @@ def test_p_values_are_those_of_the_registered_draws(osc):
 
 
 def test_a_limit_that_disagrees_with_p_is_named():
-    study = replace(study_of(made_up("oscillometric", 5)), judgement=Judgement(0.025))
+    study = study_of(made_up("oscillometric", 5), 0.025)
     from software.evaluation.paper1_analysis import _limits_disagree
 
     decision = decide(study, scores_of((-0.8, 0.1), (-0.8, -0.8)))
@@ -422,8 +452,10 @@ def test_a_described_protocol_has_no_p_value_and_no_decision(ausc, osc):
         "p_t",
         "p_bt",
         "p_intersection_union",
+        "level_to_pass",
         "claimed",
         "claimed_by_limits",
+        "holm_steps",
         "decision_changed",
     }
     assert set(keys_of(ausc[1])) & judged == {"decision"}
@@ -435,6 +467,17 @@ def test_a_described_protocol_has_no_p_value_and_no_decision(ausc, osc):
         for estimate in ausc[1]["main"]["estimates"][outcome].values()
     }
     assert levels == {0.95}
+
+
+def test_a_described_protocol_runs_no_test(monkeypatch):
+    def refused(*args):
+        raise AssertionError("a p-value was computed")
+
+    monkeypatch.setattr(paper1_analysis, "one_sided_p", refused)
+    data = made_up("auscultatory", 60)
+    analyse_protocol(data, CONFIG, Judgement(None))
+    with pytest.raises(AssertionError, match="p-value"):
+        analyse_protocol(data, CONFIG, Judgement(0.025))
 
 
 def test_too_few_people_are_reported_without_an_interval():
@@ -460,9 +503,13 @@ def test_a_degenerate_sample_has_a_mean_and_no_interval():
         None,
         None,
     )
-    assert same["status"] != "ok"
+    assert same["status"] == "degenerate"
     one = estimate(np.array([1.5]), CONFIG, 0.95)
     assert (one["n"], one["sd"], one["low"]) == (1, None, None)
+    # Two people have no bootstrap-t, so no interval of any kind.
+    for method in ("t_envelope", *CONFIG["inference"]["ci_sensitivity"]):
+        two = estimate(np.array([-1.0, -3.0]), CONFIG, 0.95, method)
+        assert (two["mean"], two["low"], two["status"]) == (-2.0, None, "degenerate")
 
 
 # ---------------------------------------------------------------------------
@@ -484,6 +531,21 @@ def check_refit(data, found, rows, models, comparisons):
             )
 
 
+def check_baselines(data, found, mine):
+    """``mine``: {id: (record, ...)} of the people with a baseline in an endpoint."""
+    theirs = plain_baselines(data)
+    assert found["baselines"] == {
+        "people": len(mine),
+        "changed": sum(
+            mine[pid][0].row_index != theirs[pid][0].row_index
+            for pid in mine
+            if pid in theirs
+        ),
+        "only_here": len(set(mine) - set(theirs)),
+        "only_in_main": len(set(theirs) - set(mine)),
+    }
+
+
 THREE = {
     "static": STATIC,
     "ppg": [*STATIC, *FOUR],
@@ -503,7 +565,8 @@ def test_every_endpoint_of_aurora_bp_runs_where_it_is_defined(ausc, osc):
 
 
 def test_same_day_against_the_other_day(ausc):
-    """Endpoint 3: no time variable, and the difference on people with both."""
+    """Endpoint 3: no time variable; the mean over everybody scored that day, then each
+    day and the difference over people with both."""
     data, report = ausc
     found = report["secondary"]["e3"]
     names = SEATED_MEASUREMENTS["auscultatory"]["initial"]
@@ -521,10 +584,19 @@ def test_same_day_against_the_other_day(ausc):
             plain_mae(data, other, [*STATIC, *FOUR, "pat"], j),
             plain_mae(data, other, [*STATIC, *FOUR], j),
         )
-        assert_estimate(found["estimates"][outcome]["same_day"], here)
-        both = {pid: here[pid] - there[pid] for pid in here.keys() & there.keys()}
+        both = here.keys() & there.keys()
         assert 0 < len(both) < min(len(here), len(there))
-        assert_estimate(found["estimates"][outcome]["same_day_minus_other_day"], both)
+        here_of_both, there_of_both = ({p: d[p] for p in both} for d in (here, there))
+        expected = {
+            "same_day": here,
+            "same_day_of_both": here_of_both,
+            "other_day_of_both": there_of_both,
+            "same_day_minus_other_day": minus(here_of_both, there_of_both),
+        }
+        assert found["estimates"][outcome].keys() == expected.keys()
+        for name, values in expected.items():
+            assert_estimate(found["estimates"][outcome][name], values)
+    check_baselines(data, found, plain_baselines(data))
 
 
 def test_arm_positions(osc):
@@ -536,7 +608,10 @@ def test_arm_positions(osc):
         (r for name in names for r in rows[name]), key=lambda r: (r["pid"], r["days"])
     )
     check_refit(data, report["secondary"]["e5"], together, THREE, MAIN_PAIRS)
+    assert "baselines" not in report["secondary"]["e5"]  # several of one person
     check_refit(data, report["secondary"]["e12"], rows[UP], THREE, MAIN_PAIRS)
+    up = plain_baselines(data, first=[UP])
+    check_baselines(data, report["secondary"]["e12"], up)
 
 
 def test_good_optical_quality_and_eight_features(made):
@@ -546,6 +621,12 @@ def test_good_optical_quality_and_eight_features(made):
     rows, every = plain_rows(data, quality=0.65), plain_rows(data)
     assert len({r["pid"] for r in every}) - len({r["pid"] for r in rows}) > 0
     check_refit(data, report["secondary"]["e13"], rows, THREE, MAIN_PAIRS)
+    good = {
+        pid: found
+        for pid, found in plain_baselines(data).items()
+        if (found[0].optical_quality or 0) >= 0.65
+    }
+    check_baselines(data, report["secondary"]["e13"], good)
 
     models = {
         "ppg": THREE["ppg"],
@@ -560,7 +641,11 @@ def test_good_optical_quality_and_eight_features(made):
     rows = plain_rows(data, needed=EIGHT)
     found = report["secondary"]["e14"]
     check_refit(data, found, rows, models, pairs)
-    assert found["people_with_another_baseline"] == (data.protocol == "auscultatory")
+    check_baselines(data, found, plain_baselines(data, needed=EIGHT))
+    # Whose first candidate lacks a feature has another one, or none.
+    several = data.protocol == "auscultatory"
+    assert found["baselines"]["changed"] == several
+    assert found["baselines"]["only_in_main"] == (not several)
 
 
 def test_cuffs_out_of_range_are_taken_out_once(made):
@@ -573,10 +658,37 @@ def test_cuffs_out_of_range_are_taken_out_once(made):
     assert found["cuffs_outside_range"] == 1
     assert found["main_rows_left_out"] == 1
     check_refit(data, found, plain_rows(data, keep=inside), THREE, MAIN_PAIRS)
+    check_baselines(data, found, plain_baselines(data, keep=inside))
 
     clean = made_up(data.protocol, 20)
     report = analyse_protocol(clean, CONFIG, Judgement(None)).report
     assert report["secondary"]["cuff_range"] == {"cuffs_outside_range": 0}
+
+
+def test_a_baseline_counts_as_changed_without_a_scored_row_before():
+    """The extreme cuff is on a recording whose ECG is turned against the return visit.
+    Without it the next candidate is the baseline, and only then has the person a
+    scored row."""
+    data = made_up("auscultatory", 60)
+    first, second = PRIMARY_BASELINE_CANDIDATES["auscultatory"][:2]
+    [later, *_] = PRIMARY_RETURN_MEASUREMENTS["auscultatory"]
+    record, signals = person(
+        "a00100",
+        [
+            row(first, 9.0, (265.0, 80.0), features(polarity=-1)),
+            row(second, 9.1),
+            row(later, 33.0, (118.0, 79.0), phase="return"),
+        ],
+    )
+    data = replace(
+        data, people=(*data.people, record), features={**data.features, **signals}
+    )
+    study = study_of(data)
+    main = main_analysis(study)
+    assert "a00100" not in main.table.subject
+    found = without_extreme_cuffs(study, main)
+    assert found["people_not_in_main"] == found["baselines"]["changed"] == 1
+    assert found["baselines"]["only_here"] == found["baselines"]["only_in_main"] == 0
 
 
 def test_rows_without_pat_are_predicted_by_the_model_of_their_fold(made):
@@ -666,17 +778,72 @@ def test_correlation_and_shares_count_every_person_once(ausc):
         )
 
 
+def r_by_draw(x, y, draws):
+    """Pearson r of every draw of the people, one row each, from the rows it takes;
+    None where a column is constant."""
+    found = []
+    for draw in draws.astype(int):
+        a, b = np.repeat(x, draw), np.repeat(y, draw)
+        constant = np.ptp(a) == 0 or np.ptp(b) == 0
+        found.append(None if constant else np.corrcoef(a, b)[0, 1])
+    return found
+
+
+def one_row_each(n):
+    pids = np.array([f"o{i:05d}" for i in range(n)])
+    table = SimpleNamespace(subject=pids, day=np.full(n, "return"), subjects=pids)
+    draws = draw_counts(400, n, np.random.Generator(np.random.PCG64(SEEDS["boot"])))
+    return table, SimpleNamespace(config=CONFIG, level=0.95), draws
+
+
+def test_a_draw_without_spread_has_no_correlation():
+    """Endpoint 10. Of seven people hardly any draw is of one value. Of thirty with one
+    who differs, a third of the draws are, and an interval over the others would be
+    about other people."""
+    table, study, draws = one_row_each(7)
+    x, y = np.random.default_rng(1).normal(size=(2, 7)).round(1)
+    x[:4] = x[0]
+    drawn = r_by_draw(x, y, draws)
+    found = pearson_r(table, x, y, study)
+    assert 0 < found["undefined_draws"] == drawn.count(None) <= 0.05 * 400
+    limits = np.quantile([r for r in drawn if r is not None], [0.025, 0.975])
+    assert (found["low"], found["high"]) == pytest.approx(limits, rel=1e-9)
+
+    table, study, draws = one_row_each(30)
+    x = np.r_[np.zeros(29), 1.0]
+    found = pearson_r(table, x, 1.0 - x, study)
+    assert found["r"] == pytest.approx(-1.0)
+    assert found["undefined_draws"] == np.sum(draws[:, -1] == 0) > 0.05 * 400
+    assert found["low"] is found["high"] is None
+
+
+def test_a_draw_with_hardly_any_spread_keeps_its_correlation():
+    """Values a billionth apart, beside others far away: the squares of the whole
+    sample leave nothing of their spread, the values themselves do."""
+    n = 6
+    _, _, draws = one_row_each(n)
+    small_x = np.array([0.0, 1e-9, 3e-9, 4e-9, 6.0, 8.0])
+    small_y = np.array([0.0, 2e-9, -1e-9, 1e-9, 3.0, -5.0])
+    x, y = small_x + 1.0, small_y + 2.0
+    drawn = r_by_draw(x - 1.0, y - 2.0, draws)
+    near = (draws[:, 4:] == 0).all(axis=1)
+    assert sum(near) > 20
+    found = paper1_analysis._drawn_r(x, y, np.ones(n), np.arange(n), draws)
+    assert (np.abs(found[np.isfinite(found)]) <= 1).all()
+    for r, expected in zip(found, drawn, strict=True):
+        if expected is None:
+            assert np.isnan(r)
+        else:
+            assert r == pytest.approx(expected, abs=1e-6)
+
+
 def test_repeatability_between_two_days_at_nearly_equal_pressure(made):
     """Endpoint 11: SD = sqrt(M / 2), M the mean over people of their mean square."""
     data, report = made
     found = report["secondary"]["e11"]
     squares, before = {}, 0
     for someone in data.people:
-        records = {
-            (r.phase, r.measurement): r
-            for visit in someone.visits.values()
-            for r in visit.measurements
-        }
+        records = records_of(someone)
         for first in PRIMARY_BASELINE_CANDIDATES[data.protocol]:
             for later in PRIMARY_RETURN_MEASUREMENTS[data.protocol]:
                 pair = [records.get(("initial", first)), records.get(("return", later))]
@@ -734,16 +901,27 @@ def test_the_other_intervals_decide_by_their_limits(osc, ausc):
                 assert set(result) == {"estimates"}
                 continue
 
-            def below(j, level):
-                return all(
-                    interval(values[None, :, j], draws, level, method)[1][0] < 0
-                    for values in d.values()
-                )
+            def limits(j, level):
+                return {
+                    name: interval(values[None, :, j], draws, level, method)[1][0]
+                    for name, values in d.items()
+                }
 
-            passed = [below(j, 1 - alpha) for j in (0, 1)]
+            taken = [[(1 - alpha, limits(j, 1 - alpha))] for j in (0, 1)]
+            passed = [max(steps[0][1].values()) < 0 for steps in taken]
             if any(passed):
-                passed = [p or below(j, 1 - 2 * alpha) for j, p in enumerate(passed)]
+                for j in (0, 1):
+                    if not passed[j]:
+                        high = limits(j, 1 - 2 * alpha)
+                        taken[j].append((1 - 2 * alpha, high))
+                        passed[j] = max(high.values()) < 0
             assert result["claimed_by_limits"] == dict(zip(OUTCOMES, passed))
+            for outcome, steps in zip(OUTCOMES, taken):
+                found_steps = result["holm_steps"][outcome]
+                for (level, high), one in zip(steps, found_steps, strict=True):
+                    assert one["level"] == level
+                    assert one["high"] == pytest.approx(high, rel=1e-6)
+                    assert one["passed"] == (max(high.values()) < 0)
             for outcome in OUTCOMES:
                 level = report["main"]["estimates"][outcome]["theta"]["level"]
                 assert result["estimates"][outcome]["theta"]["level"] == level
@@ -787,12 +965,35 @@ def test_the_other_intervals_need_both_comparisons_at_the_level_of_the_step():
     assert claimed(strong, strong, zero=(none, strong)) == (False, True)
 
 
+def test_the_limits_behind_a_claim_are_reported_at_its_own_level():
+    """p stops Holm at the first step, by a hair, so the main table has 97.5 % for both;
+    the percentile interval passes SBP there and DBP at 95 %. The limits shown beside
+    the claim on DBP have to be those at 95 %."""
+    values = (np.arange(100) - 49.5) / 10
+    differences = np.column_stack([values - 0.6602, values - 0.60])
+    zero = np.zeros_like(differences)
+    mae = {"ppg_pat": differences, "ppg": zero, "zero_change": zero}
+    config = CONFIG | {"inference": CONFIG["inference"] | {"bootstrap_draws": 10_000}}
+    study = replace(study_of(made_up("oscillometric", 5), 0.025), config=config)
+    scores = Scores(None, {}, mae, {}, 0)
+    decision = decide(study, scores)
+    assert decision["claimed"] == {"sbp": False, "dbp": False}
+    main = MainAnalysis(None, scores, {}, decision["ci_level"], decision)
+    found = other_intervals(study, main)["methods"]["percentile"]
+    assert found["claimed_by_limits"] == {"sbp": True, "dbp": True}
+    first, second = found["holm_steps"]["dbp"]
+    assert (first["level"], second["level"]) == (0.975, 0.95)
+    shown = found["estimates"]["dbp"]["theta"]
+    assert shown["high"] == first["high"]["theta"] > 0 > second["high"]["theta"]
+
+
 def test_xgboost_moves_the_estimate_and_says_what_moved(osc, ausc):
     """Endpoint 7: the same people and level as ridge; only a changed decision is
     called not robust."""
     for data, report in (osc, ausc):
         found, main = report["secondary"]["e7"], report["main"]
         rows = plain_rows(data)
+        larger_p = {}
         for j, outcome in enumerate(OUTCOMES):
             level = main["estimates"][outcome]["theta"]["level"]
             pat = plain_trees(data, rows, [*STATIC, *FOUR, "pat"], j)
@@ -802,6 +1003,13 @@ def test_xgboost_moves_the_estimate_and_says_what_moved(osc, ausc):
             )
             zero = minus(pat, plain_mae(data, rows, [], j))
             assert_estimate(found["estimates"][outcome]["theta_zero"], zero, level)
+            draws = draw_counts(
+                400, len(pat), np.random.Generator(np.random.PCG64(SEEDS["boot"]))
+            )
+            larger_p[outcome] = max(
+                one_sided_p([d[pid] for pid in sorted(d)], draws).p
+                for d in (minus(pat, ppg), zero)
+            )
         for outcome in OUTCOMES:
             for name, moved in found["against_ridge"][outcome].items():
                 new, old = (
@@ -815,12 +1023,19 @@ def test_xgboost_moves_the_estimate_and_says_what_moved(osc, ausc):
                     (new["high"] - new["low"]) - (old["high"] - old["low"])
                 )
         if main["decision"]:
+            decision = found["decision"]
+            assert decision["p_intersection_union"] == pytest.approx(larger_p)
+            low, high = sorted(larger_p.values())
+            claimed = {
+                o: low <= 0.0125 and p <= (0.0125 if p == low else 0.025)
+                for o, p in larger_p.items()
+            }
+            assert decision["claimed"] == claimed
             assert found["decision_changed"] == {
-                o: found["claimed"][o] != main["decision"]["claimed"][o]
-                for o in OUTCOMES
+                o: claimed[o] != main["decision"]["claimed"][o] for o in OUTCOMES
             }
         else:
-            assert "decision_changed" not in found
+            assert not {"decision", "decision_changed"} & found.keys()
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ subject; CAS-BP has D+7, D+14, D+21).
 - ``row_weights``: the training weights of section 6, built the same way: each
   subject sums to 1, split equally over its days, then over the rows of a day.
 - ``bootstrap_counts``: the one set of person draws for n people (section 7).
+- ``is_degenerate``: samples of d_s from which nothing is inferred (section 7).
 - ``one_sided_p``: p for H0: theta >= 0 against H1: theta < 0, the larger of the
   Student t and the bootstrap-t p (section 7); a degenerate sample gives p = 1.
   ``one_sided_tests`` does several samples of the same people in one pass over the
@@ -86,6 +87,27 @@ def bootstrap_counts(n, draws, seed):
     return draw_counts(draws, n, np.random.Generator(np.random.PCG64(seed)))
 
 
+# t and t* of the same value come out of two computations and can differ in the last
+# digit; so close, they are a tie, which counts as t* <= t (SAP section 7).
+T_TIE = 1e-9
+
+
+def is_degenerate(values):
+    """Whether nothing is inferred from a sample of d_s (SAP section 7): fewer than
+    three people (the bootstrap-t of two is not defined), all values equal, or SE 0.
+
+    "All values equal" is read from the values, not from the computed SE: ten values
+    of -0.1 have a mean that rounds off -0.1, so their SE comes out near 1e-18 instead
+    of 0 and t near -1e16 (the rounding that ``mean_intervals.constant_draws`` handles
+    for the draws; fixed 2026-12-13).
+    """
+    return (
+        len(values) < 3
+        or values.min() == values.max()
+        or not values.std(ddof=1) > 0
+    )
+
+
 @dataclass(frozen=True)
 class OneSidedTest:
     """One-sided test of H0: mean >= 0 on per-subject differences d_s."""
@@ -109,16 +131,12 @@ def one_sided_p(values, counts):
     - p_t = F_t(t; n - 1) with t = mean / SE;
     - p_bt = (1 + #{t*_b <= t}) / (B + 1), t*_b from ``studentized_draws``, which
       gives a draw of SE 0 the sign of its shift at the largest |t*| of the other
-      draws, the rule of the CI;
+      draws, the rule of the CI; t*_b within ``T_TIE`` of t is a tie;
     - p = max(p_t, p_bt).
 
-    A degenerate sample (n < 2, all values equal, SE 0, or a bootstrap-t that is
-    not defined) has no inference. "All values equal" is read from the values, not
-    from the computed SE: ten values of -0.1 have a mean that rounds off -0.1, so
-    their SE comes out near 1e-18 instead of 0 and t near -1e16 (the rounding that
-    ``mean_intervals.constant_draws`` handles for the draws). Such a sample has
-    status "degenerate", p = 1 so that Holm can still run, and the reading by
-    delta is "inconclusive" (fixed 2026-12-13).
+    A sample that ``is_degenerate``, or whose bootstrap-t is not defined, has status
+    "degenerate", p = 1 so that Holm can still run, and the reading by delta is
+    "inconclusive".
     """
     return one_sided_tests(np.asarray(values, dtype=float).reshape(1, -1), counts)[0]
 
@@ -141,12 +159,13 @@ def one_sided_tests(samples, counts):
     for values, drawn, no_bootstrap in zip(samples, t_draw, undefined):
         mean = float(values.mean())
         se = float(values.std(ddof=1) / np.sqrt(n))
-        if values.min() == values.max() or not se > 0 or no_bootstrap:
+        if is_degenerate(values) or no_bootstrap:
             tests.append(OneSidedTest(n, mean, se, nan, 1.0, 1.0, 1.0, "degenerate"))
             continue
         t = mean / se
         p_t = float(stats.t.cdf(t, n - 1))
-        p_bt = float((1 + np.count_nonzero(drawn <= t)) / (drawn.size + 1))
+        limit = t + T_TIE * max(1.0, abs(t))
+        p_bt = float((1 + np.count_nonzero(drawn <= limit)) / (drawn.size + 1))
         tests.append(
             OneSidedTest(n, mean, se, float(t), p_t, p_bt, max(p_t, p_bt), "ok")
         )

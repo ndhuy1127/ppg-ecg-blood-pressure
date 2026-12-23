@@ -149,6 +149,7 @@ def analysis_input(
     return AnalysisInput(
         dataset="aurora_bp",
         protocol=people[0][0].protocol,
+        synthetic=True,
         n_development=n_development,
         people=tuple(record for record, _ in people),
         features={k: v for _, signals in people for k, v in signals.items()},
