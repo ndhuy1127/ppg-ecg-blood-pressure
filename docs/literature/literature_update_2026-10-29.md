@@ -19,6 +19,7 @@
 > bài 1 chuyển sang [câu hỏi nghiên cứu bài 1](../research_questions_paper1.md). Cùng ngày: tra
 > IEEE Xplore theo bốn truy vấn (mục 2.5), tìm phụ lục N44 trong kho code của tác giả và tìm bản mở
 > của N20 (dòng N44, N20).
+> **Cập nhật 2026-12-23:** thêm N61, N62 (mục 3.5) cho nghiệm pháp tính nhẩm im lặng của bài thiết bị.
 >
 > **Cách làm:** tìm, sàng lọc và tóm tắt qua API PubMed E-utilities,
 > Europe PMC REST và OpenAlex; ngày 2026-12-11 thêm trang tìm của IEEE Xplore (mục 2.5) và API
@@ -655,6 +656,16 @@ lại hôm sau, hiệu chuẩn đầu ngày 1; chưa đối chiếu lại toàn 
 
 **Liên quan tới thiết kế:** N4 đã thêm PIR vào PTT (theo cách gọi của bài) và chấm qua 24 giờ, là
 phép thêm đặc trưng theo chiều ngược với RQ-A.
+
+### 3.5. Nguồn thêm ngày 2026-12-23 cho nghiệm pháp M2
+
+Tra nhanh trên web và PubMed để đóng việc "tìm nguồn cho bản tính nhẩm im lặng"
+([protocol](../protocol/protocol_outline_v0.2.md) mục 12). Không phải lượt tra có hệ thống.
+
+| Mã | Nguồn | DOI | Nội dung liên quan | Ý nghĩa cho M2 | Mức đã đọc |
+| --- | --- | --- | --- | --- | --- |
+| **N61** | Tomaka J, Blascovich J, Swart L. Effects of vocalization on cardiovascular and electrodermal responses during mental arithmetic. *Int J Psychophysiol* 1994;18(1):23–33 | [10.1016/0167-8760(84)90012-6](https://doi.org/10.1016/0167-8760%2884%2990012-6) | So lúc nói to với lúc nhẩm im lặng trong cùng bài tính nhẩm lặp lại. Nói to: HR và độ dẫn da cao hơn. Im lặng: phản ứng của PEP và cung lượng tim lớn hơn. SBP, DBP và sức cản ngoại vi không khác nhau giữa hai lúc. Abstract không nêu số người, tuổi hay biên độ | Có tiền lệ cho nhẩm im lặng. Im lặng không làm phản ứng BP yếu đi trong nghiên cứu này, nhưng làm PEP đổi nhiều hơn, nên ở M2 PAT dễ đổi vì PEP | Abstract (PubMed, 2026-12-23) |
+| **N62** | Linden W. What do arithmetic stress tests measure? Protocol variations and cardiovascular responses. *Psychophysiology* 1991;28(1):91–102 | [10.1111/j.1469-8986.1991.tb03393.x](https://doi.org/10.1111/j.1469-8986.1991.tb03393.x) | Ba nghiên cứu, mỗi bài tính 5 phút, nghỉ 3 phút. Trả lời bằng lời (so với viết) làm DBP tăng nhiều hơn. Phản ứng giảm từ bài thứ nhất sang bài thứ hai | Cách trả lời làm đổi phản ứng BP, nên phải giữ cố định cho mọi người và mọi buổi. Người đã quen bài có thể phản ứng yếu hơn ở buổi 2 | Abstract (PubMed, 2026-12-23) |
 
 ## 4. So sánh với thiết kế của nhóm
 

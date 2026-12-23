@@ -109,13 +109,18 @@ là hết phiên. CLI có hai nguồn:
   vì trên Windows không gửi Ctrl+C cho tiến trình con một cách tin cậy được. File được kiểm
   trước mỗi lần đọc, có byte hay không; thấy file thì kết thúc như hết `--duration-s`, với
   `stopped_by = "stop_file"`. File phải chưa có lúc bắt đầu; chỉ dùng với `--port`.
+- **Mất cổng giữa chừng** (rút cáp, bo tắt; thêm 2026-12-23): `SerialSource` coi đó là hết phiên, không
+  để lỗi làm dừng chương trình. Mọi byte đã nhận được giữ, manifest và file giải mã vẫn được viết, với
+  `stopped_by = "port_error"` và `source.port_error` là nội dung lỗi. Logger in cảnh báo và không tự mở
+  lại cổng; muốn đo tiếp thì tạo bản ghi mới. Không mở được cổng lúc bắt đầu thì vẫn báo lỗi như trước.
 - `--wait-port-s <giây>` (chốt 2026-12-05, cho khởi động nguội ở
   [phép thử đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 11.9): chạy logger
   trước, rồi mới cắm bo. Logger nạp sẵn các module, rồi thử mở cổng mỗi 5 ms tới khi mở được hoặc
   hết số giây này (thì dừng với lỗi). Lý do: lần chạy logger bằng tay 1–2 s sau khi COM4 hiện ra
   đã mất 10–13 gói ở khoảng 0,7 s thời gian thiết bị. Manifest thêm `source.port_wait = {wait_s,
   attempts, waited_s, opened_utc, first_byte_after_open_s}`; không dùng cờ này thì `source` như
-  cũ. Chỉ dùng với `--port`. Chưa kiểm trên bo khi cắm nguội.
+  cũ. Chỉ dùng với `--port`. Đã dùng cho các lượt khởi động nguội của phép đo đồng bộ
+  ([báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.10–12.16).
 - `--compress-tables` (thêm 2026-11-27): `packets.csv`, `samples.csv`, `rx_chunks.csv`,
   `t_rx_packets.csv` lưu thành `<tên>.gz` (gzip mức 6, header không tên và thời điểm 0, nên cùng
   nội dung thì cùng byte). `outputs_sha256` của manifest vẫn là SHA-256 của **nội dung chưa nén**;
@@ -731,7 +736,9 @@ config/metadata được so với manifest.
 
 ## Giới hạn
 
-- Chưa chạy với MCU thật hay cổng serial; chưa có dữ liệu `DEVICE`.
+- Đã ghi dữ liệu `DEVICE` qua cổng serial từ 2026-11-20, trên bàn và thử trên thành viên nhóm
+  ([báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md)); chưa có buổi đo nào với
+  người tham gia.
 - Không phát hiện được packet mất trước `SEQ` đầu tiên hoặc sau `SEQ` cuối cùng
   đã nhận. D5 nay đã chốt `SEQ` bắt đầu từ 0 mỗi phiên, nên logger có thể báo mất
   đầu phiên khi `SEQ` nhận đầu tiên lớn hơn 0; code hiện chưa dùng điều này.
@@ -915,8 +922,7 @@ PCB V1.
       tự kiểm bằng known-answer V0.2, packet V0.1 vẫn nằm trong fixture). Encoder C chạy thật trên máy
       tính trong `tests/test_firmware_c_encoder.py` (cần trình biên dịch C, xem
       `firmware/README.md`), cho cùng byte với `packet_wire.py` trên packet ngẫu
-      nhiên. Firmware tự kiểm lại trên bo lúc khởi động; phần này chưa chạy vì chưa
-      có bo.
+      nhiên. Firmware tự kiểm lại trên bo lúc khởi động (chạy trên bo từ 2026-11-20).
 - [x] Mã kênh (mục 7) và tên bit STATUS (mục 9) trong `packet_wire.py` khớp
       `firmware/include/packet_v01.h` (nay là `packet_wire.h`, thêm mã kênh và bit
       `STATUS` của V0.2).
