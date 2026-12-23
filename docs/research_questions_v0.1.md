@@ -188,6 +188,7 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 - **PEP thay đổi giữa các phiên** do căng thẳng, tư thế hay nhiệt độ, làm PAT thay đổi trong khi BP không đổi. Các nguồn bổ sung ngày 2026-10-30, đều mới đọc abstract ([tổng quan 2026-10-29](literature/literature_update_2026-10-29.md)):
   - stress tinh thần làm PEP giảm (N11);
   - phản ứng PEP mạnh hơn khi nhiệm vụ khó hơn (N30);
+  - phản ứng PEP mạnh hơn khi tính nhẩm im lặng so với nói to, còn SBP và DBP không khác (N61, thêm 2026-12-23); M2 là tính nhẩm im lặng;
   - với nhiệm vụ tinh thần, tương quan giữa thay đổi PAT và thay đổi SBP không có ý nghĩa thống kê trong nghiên cứu đó (N25, r = −0,12);
   - khi đau do lạnh, PTT giảm còn PEP không đổi (N29).
 - **PAT ở cổ tay chịu ảnh hưởng của sự co cơ trơn ở mạch ngoại vi**, độc lập với mức BP (Mukkamala et al., 2023).
@@ -202,7 +203,7 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 - Tối thiểu ≥ 15 người đạt chuẩn, mục tiêu ≥ 25 người đạt chuẩn, tuyển tối đa 35 người (sửa 2026-10-30 theo góp ý của thầy nên tăng cỡ mẫu; trước đó trần là 25). Các con số này chốt 2026-12-10. Số người cần tuyển được chốt sau pilot theo luật dừng tuyển ở [protocol](protocol/protocol_outline_v0.2.md) mục 4.1. Mỗi người đúng 2 phiên (1 phiên hiệu chuẩn + 1 phiên đánh giá), phiên 2 cách phiên 1 từ 7 ngày tới 4 tuần (protocol v0.3 mục 3, chốt 2026-11-19; bản 2026-10-29 là mục tiêu 3 phiên, tối thiểu 2). Mỗi phiên có ít nhất 2 lần cuff hợp lệ. Đơn vị phân tích cho kiểm định là người.
 - Các con số này là đề xuất dựa trên tính khả thi, chưa dựa trên phân tích power, và cần được tính lại từ pilot và mô phỏng độ nhạy ở mục E.
 - Yavarimanesh et al. (2022, N18, đọc toàn văn) ước tính cần 31 người cho một phép so sánh tương tự: mô hình PAT/đặc trưng PPG ngón tay so với baseline sau một năm, kiểm định t ghép cặp, mức 0,05, power 0,8. Vì vậy ≥ 15 người có thể không đủ nhạy, và con số này phải được đưa vào mô phỏng độ nhạy (bổ sung 2026-10-30).
-- **Hiện trạng:** chưa có prototype, chưa có phê duyệt đạo đức và chưa có dữ liệu cuff. PulseDB **không** trả lời được RQ1, vì nhãn là ABP xâm lấn chứ không phải cuff, và dữ liệu không có cấu trúc phiên theo thời gian. PulseDB chỉ dùng để phát triển và kiểm tra đặc trưng.
+- **Hiện trạng (2026-12-23):** thiết bị V1 đã chạy và đạt phép đo đồng bộ trên bàn (chốt 2026-12-10); chưa có phê duyệt đạo đức và chưa có dữ liệu cuff. PulseDB **không** trả lời được RQ1, vì nhãn là ABP xâm lấn chứ không phải cuff, và dữ liệu không có cấu trúc phiên theo thời gian. PulseDB chỉ dùng để phát triển và kiểm tra đặc trưng.
 
 ---
 
@@ -358,7 +359,7 @@ Tên B0/B1/B3 trong code không khớp với số thứ tự "Baseline 1/2/3" c�
 > - [x] **Đại lượng dự đoán** (chốt 2026-11-12, [SAP v1](protocol/sap_v1.md) mục 1)**:** xác nhận rằng RQ1 dự đoán ΔSBP/ΔDBP có hiệu chuẩn cá nhân, không làm BP tuyệt đối không hiệu chuẩn.
 > - [x] **Phép so sánh chính của RQ1** (chốt 2026-11-12, SAP v1 mục 3–4)**:** PPG-only so với PPG + PAT trên cùng tập lần đo, cùng thuật toán.
 > - [x] **Endpoint RQ1 khi có nghiệm pháp M0–M2** (đề xuất của nhóm 2026-10-29, chốt 2026-11-12 trong SAP v1 mục 2–3; mục 4.B): mọi lần cuff hợp lệ ở phiên ≥ 2, so với $`\text{BP}_0`$ = trung bình M0 phiên 1; nghiệm pháp là biến phân tầng; phân tích chỉ trên M0 là phân tích phụ.
-> - [x] **Cỡ mẫu và kiểm định** (quy tắc chốt 2026-11-12, SAP v1 mục 9; số người và số phiên tính sau pilot)**:** trần tuyển 35 người, mục tiêu ≥ 25 người đạt chuẩn, luật dừng tuyển và số phiên (mục 4.G; đề xuất 2026-10-29, sửa 2026-10-30). Tất cả được khóa trước khi mở test, dựa trên pilot.
+> - [x] **Cỡ mẫu và kiểm định** (quy tắc chốt 2026-11-12, SAP v1 mục 9; số người tính sau pilot; số phiên cố định là 2, chốt 2026-11-19)**:** trần tuyển 35 người, mục tiêu ≥ 25 người đạt chuẩn và luật dừng tuyển (mục 4.G; đề xuất 2026-10-29, sửa 2026-10-30). Tất cả được khóa trước khi mở test, dựa trên pilot.
 > - [x] **Tiêu chí kết luận RQ1 v0.4** (mục 4.E; chốt 2026-11-12 trong [SAP v1](protocol/sap_v1.md)):
 >   - cùng chuẩn CI cho so sánh với zero-change và với PPG-only (CI chính là khoảng bao của bootstrap-t và Student t, SAP mục 5);
 >   - phương án đa kiểm định A (giao–hợp, Holm giữa SBP/DBP), không chọn B;

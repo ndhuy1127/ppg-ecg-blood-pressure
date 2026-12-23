@@ -201,7 +201,7 @@ Không thay, gỡ hay cắt linh kiện, jumper nào trên module (`custom_board
 
 ## 7. MAX30001 trên bo đế
 
-Bước 2–6 dùng driver MAX30001 (từ 2026-10-25, chưa chạy trên chip): build
+Bước 2–6 dùng driver MAX30001 (từ 2026-10-25; chạy trên bo từ 2026-11-20): build
 `pio run -d firmware -e esp32s3_devkitc_ecg_real`; log UART0 in `INFO` và kết quả
 khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX30001").
 
@@ -306,7 +306,7 @@ khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX
    - kiểm dấu trục bằng trọng lực (A.3; thêm 2026-10-29): đặt bo cổ tay đứng yên lần
      lượt với trục +X, +Y, +Z của bo hướng lên, ghi gia tốc ba trục; dấu phải khớp ánh
      xạ trục bo = (−X, +Y, −Z) của BMI270 (Packet Schema V0.2 mục 2).
-   Driver BMI270 làm các việc này khi khởi động (từ 2026-10-25, chưa chạy trên chip):
+   Driver BMI270 làm các việc này khi khởi động (từ 2026-10-25; chạy trên chip từ 2026-11-22):
    build `pio run -d firmware -e esp32s3_devkitc_imu_real`, log UART0 in
    `BMI270 start` và tốc độ SPI ([firmware/README.md](../../firmware/README.md) mục
    "Driver BMI270"). Lên 2 MHz bằng `-DBOARD_IMU_SPI_HZ=2000000`.

@@ -64,7 +64,7 @@ ghi lại:
   `custom_board_proposal.md` A.2), phát xung vuông, chu kỳ 1 s, độ rộng khoảng
   50 ms.
   MCU gửi packet sự kiện mã `3` với `T_ANCHOR_US` tại cạnh lên.
-- **Firmware (chốt 2026-10-25, chưa chạy trên chip):** bản build
+- **Firmware (chốt 2026-10-25; loạt đo đã dùng `esp32s3_devkitc_sync_fifo`, mục 11):** bản build
   `pio run -d firmware -e esp32s3_devkitc_sync10` (ba chip thật, capture `SAMP` có
   bit 8 nhờ `BOARD_SAMP_VERIFIED=1`, xung bật bằng `BOARD_STIM=1`). Chỉ nạp bản này sau
   khi bring-up mục 7 đã xác nhận cạnh `SAMP` đầu tiên ứng với mẫu đầu tiên của FIFO;

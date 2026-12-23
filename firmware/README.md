@@ -6,17 +6,23 @@
 > bit 5; bước 2b: IMU giả sáu trục, chia phần tồn đọng, neo lại sau FIFO đầy; bước
 > 2c: mốc `SAMP` của ECG với bit 8, xung lấy từ nguồn ECG giả; bước 2d: PPG thức
 > theo ngắt `PPG_RDY`, đọc hết FIFO khi có 8 mẫu). Build được (2026-10-24, RAM 4,9 %,
-> flash 20,4 % của phân vùng 1 MB) nhưng **chưa chạy trên bo** (chưa có phần cứng).
+> flash 20,4 % của phân vùng 1 MB).
 > Bản build mặc định: mọi giá trị ECG/PPG/IMU và mọi xung `SAMP` là dữ liệu
 > **giả**, chỉ để kiểm đường packet MCU → USB → logger, không phải tín hiệu sinh
-> lý. MCPWM capture thật đã viết nhưng tắt và chưa chạy. Từ 2026-10-25 có driver
-> MAX30001 (mục "Driver MAX30001"), bật bằng bản build `esp32s3_devkitc_ecg_real`;
-> **chưa chạy trên chip**. Driver MAX30101 (mục "Driver MAX30101") bật bằng
-> `esp32s3_devkitc_ppg_real`, cũng chưa chạy trên chip. Driver BMI270 (mục "Driver
-> BMI270") bật bằng `esp32s3_devkitc_imu_real`, cũng chưa chạy trên chip. Từ
-> 2026-10-29: lệnh PC `MARK_EVENT` (sự kiện mã 2 và 4, mục "Cấu hình AFE `0xD2` và
-> lệnh từ PC") và bản build `esp32s3_devkitc_all_real` (ba chip thật, mục "Bản
-> build"); chưa chạy trên chip.
+> lý. Từ 2026-10-25 có driver MAX30001 (mục "Driver MAX30001", bản build
+> `esp32s3_devkitc_ecg_real`), MAX30101 (mục "Driver MAX30101",
+> `esp32s3_devkitc_ppg_real`) và BMI270 (mục "Driver BMI270",
+> `esp32s3_devkitc_imu_real`). Từ 2026-10-29: lệnh PC `MARK_EVENT` (sự kiện mã 2 và
+> 4, mục "Cấu hình AFE `0xD2` và lệnh từ PC") và bản build
+> `esp32s3_devkitc_all_real` (ba chip thật, mục "Bản build").
+>
+> **Đã chạy trên bo V1** ([báo cáo bring-up](../hardware/test_reports/2026-11-20_v1_bringup.md)):
+> bản mặc định và lệnh từ PC từ 2026-11-20 (mục 4); MAX30001 từ 2026-11-20 (mục 9);
+> MAX30101 và BMI270 từ 2026-11-22 (mục 10); ba chip cùng chạy trên bo cổ tay từ
+> 2026-11-26 (mục 12). Bản nghiên cứu là `esp32s3_devkitc_all_real_fifo`, đóng băng ở
+> commit `d4da796` ngày 2026-12-03
+> ([research_firmware.json](../configs/hardware/research_firmware.json)); chỉ nạp đúng
+> file đã lưu.
 
 - **app/**: `main.c` (task, hàng đợi, cổng USB, nút t0, thông tin thiết bị, đọc
   IMU, đọc ECG có mốc `SAMP`, task điều khiển), `imu_plan.c` (chỉ số, `STATUS` và cách chia packet
@@ -39,7 +45,8 @@
   `fake_afe.c`, nguồn mẫu giả thay cho MAX30001/MAX30101/BMI270
   (FIFO có độ sâu cấu hình được, đầy thì giữ nội dung và bỏ mẫu mới; ECG giả phát
   xung `SAMP`); `samp_edges.c`, bộ đệm vòng 64 cạnh `SAMP`; `samp_capture.c`, MCPWM
-  capture thật trên GPIO47 và quy đổi sang `esp_timer` (chưa chạy trên chip).
+  capture thật trên GPIO47 và quy đổi sang `esp_timer` (chạy trên bo từ 2026-11-23,
+  chỉ là công cụ đo trên bàn; bản nghiên cứu dùng mốc đọc FIFO).
 - **boards/**: `board_v1_module.h`, GPIO theo bảng A.7 của
   [custom_board_proposal.md](../configs/hardware/custom_board_proposal.md).
 - **include/**: header của từng file trong `app/` và `drivers/`: `packet_wire.h`,
@@ -233,7 +240,7 @@ USB chậm; khi đó bit 1 báo như thường.
 `PPG_RDY` giữ chân INT ở mức thấp tới khi đọc `Interrupt Status 1` (0x00), và mẫu
 đến khi cờ chưa xóa không tạo cạnh mới, nên driver phải đọc 0x00 sau **mỗi** ngắt
 (spec mục 7.6). Driver MAX30101 thật làm việc này: `max30101_latch` đọc 0x00 ở mỗi
-lần thức dậy, trước khi đọc con trỏ FIFO (có từ 2026-10-25, chưa chạy trên chip).
+lần thức dậy, trước khi đọc con trỏ FIFO (có từ 2026-10-25).
 Nguồn giả chỉ báo đúng một lần cho mỗi mẫu được lưu, không mô phỏng chân INT giữ mức
 thấp. Ngắt chỉ đánh thức
 task; số mẫu đang chờ lấy từ con trỏ FIFO (`fake_afe_waiting`), không từ số ngắt
@@ -283,7 +290,8 @@ một khoảng cỡ hai chu kỳ), số lần khởi động lại.
 
 **MCPWM capture thật** (`samp_capture.c`, bật bằng `BOARD_SAMP_CAPTURE=1` trong
 `board_v1_module.h`; cực tính cạnh `BOARD_SAMP_RISING_EDGE`, tạm cạnh xuống):
-**chưa chạy trên chip**. Kênh capture chốt bộ đếm MCPWM (80 MHz) tại cạnh GPIO47;
+chạy trên bo từ 2026-11-23 (báo cáo bring-up mục 9.6–9.7), chỉ để đo trên bàn. Kênh
+capture chốt bộ đếm MCPWM (80 MHz) tại cạnh GPIO47;
 kênh thứ hai không nối GPIO được chốt bằng phần mềm giữa hai lần đọc `esp_timer`
 (cặp kẹp, chỉ nhận khi hai lần đọc cách nhau dưới 2 µs) mỗi 100 ms; giá trị capture
 quy đổi theo tỉ lệ danh định từ cặp gần nhất (hai đồng hồ cùng thạch anh; spec mục
@@ -322,7 +330,7 @@ packet sự kiện gửi kế tiếp bật bit 1 (có thể đã mất một l�
 `events_lost_before_send` với số lượng không xác định). Packet sự kiện bị bỏ ở hàng
 đợi MCU thì đã có số thứ tự, nên logger đếm được số sự kiện mất.
 
-## Xung kích thích đồng bộ, sự kiện mã 3 (2026-10-25, chưa chạy trên chip)
+## Xung kích thích đồng bộ, sự kiện mã 3 (2026-10-25; dùng ở phép đo đồng bộ 12/2026)
 
 Cho phép đo đồng bộ 10 phút
 ([sync_10min_test_plan.md](../hardware/test_reports/sync_10min_test_plan.md) mục
@@ -547,7 +555,7 @@ breakout đã cắm vào bo đế.
 - Chưa có: đo độ trễ hiệu dụng `L` (bit 4 vẫn bật), lệnh chạy tự kiểm từ PC, ghi
   cấu hình thanh ghi vào metadata phiên.
 
-## Driver MAX30101 (2026-10-25, chưa chạy trên chip)
+## Driver MAX30101 (2026-10-25; chạy trên chip từ 2026-11-22)
 
 Bật bằng `pio run -d firmware -e esp32s3_devkitc_ppg_real` (`BOARD_PPG_REAL=1`); ECG
 và IMU vẫn là nguồn giả. Dùng ở bring-up mục 8. Datasheet MAX30101 19-8453 Rev 2
@@ -630,7 +638,7 @@ và IMU vẫn là nguồn giả. Dùng ở bring-up mục 8. Datasheet MAX30101 
   Các byte thanh ghi so với giá trị tính tay từ bảng tr. 11–23. Mô phỏng do dự án
   viết, nên chip thật kiểm ở bring-up mục 8.
 
-## Driver BMI270 (2026-10-25, chưa chạy trên chip)
+## Driver BMI270 (2026-10-25; chạy trên chip từ 2026-11-22)
 
 Bật bằng `pio run -d firmware -e esp32s3_devkitc_imu_real` (`BOARD_IMU_REAL=1`); ECG
 và PPG vẫn là nguồn giả. Dùng ở bring-up mục 8, bước 5. Datasheet BMI270
@@ -695,7 +703,7 @@ BST-BMI270-DS000-08 rev 1.6 (3/2026, SHA-256
   (ngắt, kiểm định kỳ, khởi động lại) không chạy trên máy tính. Mô phỏng do dự án
   viết, nên chip thật kiểm ở bring-up.
 
-## Cấu hình AFE `0xD2` và lệnh từ PC (2026-10-25, chưa chạy trên chip)
+## Cấu hình AFE `0xD2` và lệnh từ PC (2026-10-25; chạy trên bo từ 2026-11-20)
 
 Packet Schema V0.2 mục 12–13.
 
@@ -721,7 +729,7 @@ Packet Schema V0.2 mục 12–13.
   sau 2 s được rút lại (kết quả 4). Bản build PPG giả trả "không có chip". Vì vậy
   firmware có thể mất tới 2 s mới trả lời; logger chờ `SET_PPG_LED` 2,5 s (phía PC,
   chốt 2026-10-29; firmware không đổi).
-- **`MARK_EVENT` (`CMD_ID` 0x03, chốt 2026-10-29, chưa chạy trên chip):** tham số
+- **`MARK_EVENT` (`CMD_ID` 0x03, chốt 2026-10-29):** tham số
   1 byte; `cmd_exec.c` chỉ nhận mã 2 (`CUFF_END`) và 4 (`OPERATOR_MARK`), `LEN` khác 1
   là kết quả 2, mã khác là kết quả 8, không phụ thuộc chip PPG. Task điều khiển lấy
   `esp_timer` ngay sau lần `usb_serial_jtag_read_bytes` trả về byte của khung (lúc

@@ -15,6 +15,11 @@
 > `0x7F` cho cả nghiên cứu, PC cũng chặn; PC chờ `SET_PPG_LED` 2,5 s và ghi `late_ack`.
 > Đã triển khai ở codec, receiver, logger, `device_command.py` và firmware (chưa chạy
 > trên chip). Mục 10: quy ước offset giữa các khe PPG.**
+> **Cập nhật 2026-12-23:** firmware V0.2 đã chạy trên bo V1 từ 2026-11-20, với ba chip thật từ
+> 2026-11-26; phép đo đồng bộ trên bàn đạt, chốt 2026-12-10 (A8 không đánh giá được;
+> [báo cáo bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12). Các câu "chưa chạy
+> trên chip" trong tài liệu này là trạng thái tại ngày ghi cạnh chúng.
+>
 > V0.2 là bản sửa đổi của [V0.1](Packet_Schema_V0.1.md): mọi mục của V0.1 giữ
 > nguyên, trừ các thay đổi dưới đây. V0.1 vẫn là bản khóa cho dữ liệu đã ghi và
 > cho firmware chưa nâng cấp.

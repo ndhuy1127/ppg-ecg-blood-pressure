@@ -49,7 +49,7 @@ Raw thiết bị **không** đặt tên theo event (chốt 2026-10-29): một `r
 * **DBP (Huyết áp tâm trương):** $mmHg$
 
 ### Tần số lấy mẫu (Sampling Rate):
-* **Thiết bị prototype (ECG và PPG):** cấu hình V1 và lý do nằm ở [interface_power_sampling_v0.md, mục 4](../configs/hardware/interface_power_sampling_v0.md); quyết định còn mở (độ rộng xung PPG) ở mục 6 của tài liệu đó. Tài liệu này không lặp lại giá trị để tránh lệch nhau.
+* **Thiết bị prototype (ECG và PPG):** cấu hình V1 và lý do nằm ở [interface_power_sampling_v0.md, mục 4](../configs/hardware/interface_power_sampling_v0.md); độ rộng xung PPG chốt 411 µs ngày 2026-11-27 (mục 6 của tài liệu đó). Các giá trị khác không lặp lại ở đây để tránh lệch nhau.
 * **PulseDB Subset (dữ liệu công khai):** $125\,Hz$ cho cả ba kênh (suy ra từ 1250 mẫu/đoạn 10 giây, khớp với bài báo PulseDB; xem [provenance PulseDB](pulsedb_provenance.md), mục 6).
 
 ---

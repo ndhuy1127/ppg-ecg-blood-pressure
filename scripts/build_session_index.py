@@ -1,11 +1,14 @@
-"""Write the session index of one study session (``session-index-v1``).
+"""Write the session index of one session outside the app (``session-index-v2``).
 
 Reads the locked ``cuff_log.csv`` of the session and every ingest output of
 ``scripts/device_session.py`` for it (one per recording and MCU session index),
 checks that each cuff of the log comes out of exactly one of them, and writes
 ``session_index.json`` (a new file; never overwritten). ``run_rq1_analysis.py
 --session-indexes`` then refuses feature tables that do not match it (session
-app spec section 10.1, point 12, decided 2026-11-27).
+app spec section 10.1, point 12, decided 2026-11-27). For SYNTHETIC and bring-up
+sessions only: the index of a participant visit also holds the pilot choice, the
+participant fields, the LED codes and the corrections, and is written by the
+``ingest`` step of the app or of ``scripts/finalize_session.py``.
 """
 
 import argparse

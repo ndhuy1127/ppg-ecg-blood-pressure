@@ -92,8 +92,8 @@ conda activate ppg-ecg-env
 `requirements.txt`, `pyproject.toml` và `environment.yml` cố định phiên bản
 `mat73==0.65` (reader PulseDB), `h5py==3.16.0` (đọc từng phần file `.mat` v7.3, thêm
 2026-10-24), `pyserial==3.5` (logger đọc cổng serial, thêm 2026-10-24) và
-`xgboost==3.2.0` (baseline B3). PyTorch chưa có
-trong dependency; thành viên cần dùng sẽ bổ sung kèm phiên bản cố định.
+`xgboost==3.2.0` (baseline B3). PyTorch chỉ cần cho B5 nên nằm riêng ở
+`requirements-dl.txt`; không cài thì pytest bỏ qua `tests/test_b5_pipeline.py`.
 
 ## Chạy kiểm tra
 
@@ -137,16 +137,17 @@ lượng lớn, bí mật, token hay tệp môi trường. Chỉ dữ liệu m�
 
 ## Trạng thái dự án
 
-Dự án vừa đóng tuần 8 trong lộ trình 28 tuần (bắt đầu 2026-09-17; cập nhật 2026-11-16). Tóm tắt theo mức bằng chứng:
+Cập nhật 2026-12-23, đang ở Tuần 14 (bắt đầu 2026-09-17). Đề tài gồm hai bài: bài 1 trên dữ liệu công
+khai Aurora-BP và CAS-BP ([kế hoạch](docs/plans/PAPER1_PUBLIC_DATA_16W.md)), bài 2 trên thiết bị của nhóm
+([đề cương đo](docs/protocol/protocol_outline_v0.2.md)). Tóm tắt theo mức bằng chứng:
 
 | Mức | Nội dung |
 | --- | --- |
-| Có code và test cục bộ (dữ liệu giả lập) | Reader PulseDB; inventory và split theo người `pulsedb-split-v2`; baseline hằng số B0/B1; MAE/bias/SD; đặc trưng PPG/HR/PAT, SQI `features-sqi-v1` và bootstrap theo người (Tuần 4); pipeline B0/B3 (XGBoost, đặc trưng `pulsedb-simple-stats-v0`) trên split v2, fit trên train và chỉ chấm val ([hướng dẫn](docs/protocol/run_b3_pulsedb.md)); logger packet V0.1 và V0.2 (mốc `SAMP` bit 8, nhiệt độ `0xB1`, cấu hình AFE `0xD2`, lệnh và xác nhận `0xD3`, kênh im lặng), mô phỏng `synthetic-packet-v3`, mốc R/foot thứ hai và quy tắc PAT hợp lệ (Tuần 5); pipeline dữ liệu thiết bị (ECG 512 sps, PPG 200 sps ba khe) và phân tích RQ1 theo SAP v1, mới chạy trên SYNTHETIC ([hướng dẫn](docs/protocol/device_session_pipeline.md): `scripts/device_session.py`, `scripts/run_rq1_analysis.py`) |
-| Build được, chưa chạy trên bo | Firmware ESP32-S3 gửi packet V0.2 (`0xD1`, IMU, mốc `SAMP`, nhiệt độ `0xB1`, cấu hình AFE `0xD2`, lệnh từ PC, xung kích thích đồng bộ) từ nguồn AFE giả, và driver chip thật MAX30001, MAX30101, BMI270 chưa chạy trên chip ([firmware/](firmware/README.md)) |
-| Đã chạy sơ bộ trên dữ liệu công khai | B0 trên CSV nhãn PulseDB 1.000 đoạn (Tuần 3, lịch sử: tập AAMI Cal đã lộ test, xem [hướng dẫn](docs/protocol/run_b0_pulsedb_csv.md)); B0/B3 trên PulseDB VitalDB Train 400 người, chỉ chấm val, nhãn ABP công khai, không phải cuff ([Tuần 5](reports/weekly/week_05/pulsedb_b3_v1/README.md)); B2 v1 (nhân khẩu học, và thêm HR từ đỉnh R của ECG; [định nghĩa B2](docs/protocol/b2_pulsedb_definition.md)) trên cùng split, chỉ chấm val ngày 2026-11-07, chưa thấy khác biệt so với B0 ([Tuần 6](reports/weekly/week_06/pulsedb_b2_v1/README.md)); B3 chạy ba seed cho cùng kết quả ([theo dõi thí nghiệm](reports/weekly/week_06/experiment_tracking/README.md)); B5 (ResNet-18 1D của bài PulseDB, [định nghĩa](docs/protocol/b5_pulsedb_definition.md)) duyệt nguyên trạng rồi chạy trên val ngày 2026-11-11 ([Tuần 7](reports/weekly/week_07/pulsedb_b5_v0/README.md)); RQ2a (chia theo cửa sổ so với theo người, [định nghĩa](docs/protocol/rq2a_pulsedb_definition.md)) duyệt rồi chạy trên train ∪ val ngày 2026-11-14 ([Tuần 8](reports/weekly/week_08/pulsedb_rq2a_v0/README.md)). Nhãn là ABP công khai, không phải cuff. Chưa chấm test. Đánh dấu tay mốc R/foot trên PulseDB dừng ngày 2026-11-16 ở 69/80 đoạn, vì định nghĩa foot không vận hành được nhất quán; không làm B4 trên PulseDB ([Tuần 5](docs/protocol/week05_fiducials_pat_validity.md) mục 9.7) |
-| Bản thảo | Câu hỏi nghiên cứu, protocol v0.3 ([protocol_outline_v0.2.md](docs/protocol/protocol_outline_v0.2.md)), hồ sơ đạo đức (phương án của nhóm ngày 2026-10-29; ngày 2026-11-10 thầy cho biết chưa cần làm gấp), tổng quan tài liệu, danh sách mua; [SAP v1](docs/protocol/sap_v1.md) (mọi mục chốt 2026-11-12, chưa khóa, khóa bằng commit trước pilot) và [SQI v1](docs/protocol/sqi_specification_v1.md) (ngưỡng chưa có nguồn, khóa trên bản ghi G2) |
-| Phần cứng V1, chưa có trong tay | Thiết kế KiCad V1-draft5: PCB V1 đang đặt gia công ở CXT từ 2026-10-28. Bo Waveshare ESP32-S3-DEV-KIT-N8R8-M đã đặt 2026-10-27; các đơn còn lại (DigiKey, kit MAX30001, điện cực, cáp) được báo đã đặt ngày 2026-11-07, ngày giao chưa ghi ([báo cáo Tuần 6](reports/weekly/week_06/README.md)). Tiêu chí phần cứng (checklist bring-up, kế hoạch dòng rò/nhiệt/VLED, A1–A9) duyệt 2026-11-14; giới hạn dòng rò chưa đối chiếu IEC 60601-1. Breakout MAX30001 đã về nhưng là bản v2 03/24, chờ schematic; bo ESP32-S3, MAX30101, BMI270 chưa về, kế hoạch Tuần 8 dự kiến đầu Tuần 9 ([báo cáo Tuần 8](reports/weekly/week_08/README.md)) |
-| Chưa có | Phần cứng lắp ráp, bản ghi ECG/PPG của nhóm, dữ liệu cuff, mô hình ΔBP và mọi kết quả trả lời RQ1–RQ3 |
+| Có code và test (dữ liệu giả lập) | **Bài 1:** bộ đọc Aurora-BP che nhãn, xử lý tín hiệu, quy trình chỉnh với hai người đánh dấu, kiểm sai lầm loại I, mô hình và suy luận ([SAP bài 1](docs/protocol/sap_paper1_v0.md)). **Bài 2:** ứng dụng buổi đo ([đặc tả](docs/protocol/session_app_spec_v0.md)), logger, ingest, mốc và PAT theo lần cuff, phân tích RQ1 theo [SAP v1](docs/protocol/sap_v1.md) ([pipeline](docs/protocol/device_session_pipeline.md)). **PulseDB:** reader, split theo người, baseline B0–B3, B5 và RQ2a |
+| Đã chạy trên bo V1, không có huyết áp | Firmware ESP32-S3 với ba chip thật trên bo cổ tay từ 2026-11-26, bản nghiên cứu đóng băng ở `d4da796`; phép đo đồng bộ ECG–PPG trên bàn đạt, chốt 2026-12-10 (A8 không đánh giá được); vài lượt ghi thử trên thành viên nhóm ([báo cáo bring-up](hardware/test_reports/2026-11-20_v1_bringup.md)) |
+| Đã chạy trên dữ liệu công khai | PulseDB, nhãn ABP xâm lấn, không phải cuff, chỉ chấm trên train và val: B0/B3 ([Tuần 5](reports/weekly/week_05/pulsedb_b3_v1/README.md)), B2 ([Tuần 6](reports/weekly/week_06/pulsedb_b2_v1/README.md)), B5 ([Tuần 7](reports/weekly/week_07/pulsedb_b5_v0/README.md)), RQ2a ([Tuần 8](reports/weekly/week_08/pulsedb_rq2a_v0/README.md)). Chưa chấm test. Aurora-BP: mới đếm số cặp từ các cột không phải huyết áp, Cổng A đạt ([Tuần 12](reports/weekly/week_12/README.md)) |
+| Bản thảo | SAP bài 1 (khóa ở Cổng B, 27/12/2026); SAP v1 và [SQI v1](docs/protocol/sqi_specification_v1.md) của bài 2 (khóa trước buổi pilot đầu tiên); protocol v0.3; hồ sơ đạo đức; tổng quan tài liệu |
+| Chưa có | Số đo huyết áp của nhóm, người tham gia, mô hình ΔBP đã học trên dữ liệu thật và mọi kết quả trả lời câu hỏi nghiên cứu của hai bài |
 
 Kết quả trên dữ liệu giả lập chỉ kiểm tra code, không phải hiệu năng ước lượng
 huyết áp. Kế hoạch từng tuần nằm trong [docs/plans/](docs/plans/README.md); trạng
