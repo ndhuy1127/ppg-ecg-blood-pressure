@@ -168,8 +168,8 @@ EVENT_TYPES = ("ho", "nói", "chỉnh dây", "cử động khác", "khác")
 REMINDERS = {
     "close_attempt": "không bơm cuff nữa. Đóng lượt {value}: lưu nhãn nếu máy đã ra số, "
                      "không thì Hủy lượt",
-    "close_after_restart": "MCU đã khởi động lại: lượt {value} không nhận t0 nữa. Cuff đã "
-                           "bơm thì chờ ra số rồi lưu nhãn; chưa bơm thì Hủy lượt, mở lượt mới",
+    "close_after_restart": "MCU đã khởi động lại, lượt {value} không nhận t0 nữa. Cuff đã "
+                           "bơm: chờ ra số rồi lưu nhãn. Chưa bơm: Hủy lượt",
     "close_after_result": "lượt {value} đã gõ số đo mà không có t0: đừng bấm t0 nữa. Lưu nhãn, "
                           "hoặc Hủy lượt",
     "press_cuff_end": "cuff của {value} đã xả xong chưa? Bấm CUFF XẢ XONG",

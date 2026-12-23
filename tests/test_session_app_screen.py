@@ -222,6 +222,21 @@ def test_the_window_builds_and_the_stop_button_fits_a_small_screen(core, root):
     assert stop.cget("text") == "DỪNG BUỔI"
 
 
+def test_every_reminder_fits_a_small_screen(core, root, monkeypatch):
+    session_app.build_window(core, root)
+    monkeypatch.setattr(core.visit, "reminders",
+                        lambda now: [(kind, 118) for kind in session_app.REMINDERS])
+    for _ in range(30):
+        root.update()
+        time.sleep(0.02)
+        shown = [str(w.cget("text")) for w in widgets(root) if "text" in w.keys()]
+        if any("NHẮC: MCU đã khởi động lại" in text for text in shown):
+            break
+    else:
+        pytest.fail("the reminders were never drawn")
+    assert sum(w.winfo_reqwidth() for w in root.winfo_children()) <= 1366
+
+
 def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
     from tkinter import messagebox, simpledialog
 
