@@ -61,6 +61,7 @@ from software.device.session_index import (
     index_name,
     index_revision,
     journal_lines,
+    led_locks,
     locked_sha,
     read_journal,
     recordings,
@@ -564,7 +565,8 @@ def index(visit, outs):
                                  identity=(info["subject_id"] or "", info["session_id"] or "",
                                            sources.pop()),
                                  expected_runs=expected, facts={
-                                     **visit_facts(visit), "corrections": corrections(visit),
+                                     **visit_facts(visit), "led_locks": led_locks(visit),
+                                     "corrections": corrections(visit),
                                      "interrupted_recordings": without_manifest(visit)})
     before = current_index(visit)
     result["revision"] = 1 if before is None else index_revision(before) + 1

@@ -250,6 +250,22 @@ def rate_text(rates, config):
             f"TỐC ĐỘ LẤY MẪU LỆCH: {', '.join(off)}" if off else "")
 
 
+def checked_span_text(device_us, ingest):
+    """The clock of the MCU beside the time span over which the ECG-PPG offset was
+    checked (SAP v1 endpoint 15). A reminder only: a cuff outside it is measured, and
+    the ingest flags it."""
+    span, window_us = ingest["checked_time_span"], ingest["window"]["primary_pre_s"] * 1e6
+    wait_s = (span["start_us"] + window_us - device_us) / 1e6
+    left_s = (span["end_us"] - device_us) / 1e6
+    if wait_s > 0:
+        text = f"chờ {wait_s:.0f} s nữa rồi mới bấm cuff (miền thời gian đã kiểm)"
+    elif left_s >= 0:
+        text = f"trong miền thời gian đã kiểm, còn {left_s / 60:.0f} phút"
+    else:
+        text = "đã qua miền thời gian đã kiểm: vẫn đo, lần cuff mang cờ"
+    return f"Đồng hồ thiết bị {device_us / 60e6:.1f} phút: {text}"
+
+
 def participant_fields(texts):
     """The participant fields as typed or chosen on the preparation screen; an empty
     or unknown one stays None and ``prep.participant_record`` refuses it."""
@@ -850,6 +866,7 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     from software.session_app import breathing
 
     visit = core.visit
+    ingest = prep.load_json(REPO / prep.INGEST_CONFIG)
     title = {"demo": " — DEMO (SYNTHETIC)", "bringup": " — bring-up",
              "participant": " — NGƯỜI THAM GIA"}[core.mode]
     root.title(f"Buổi đo {visit.subject_id} {visit.session_id}{title}")
@@ -1258,6 +1275,8 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
             text.append(f"KHÔNG CÓ DỮ LIỆU MỚI từ {silent:.0f} s: kiểm tra cáp USB")
         rate, rate_warning = rate_text(core.live.rates(), core.config)
         text.extend(line for line in (rate, rate_warning) if line)
+        if core.live.device_us is not None:
+            text.append(checked_span_text(core.live.device_us, ingest))
         if core.tracker is not None:
             text.append("MÃ LED KHÓA: " + ("ĐÃ XÁC NHẬN" if visit.led_ready
                                            else "đang chờ xác nhận (0xD3 + 0xD2)"))

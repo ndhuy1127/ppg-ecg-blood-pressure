@@ -51,6 +51,11 @@ FLAG_COLUMNS = ("safety_stop", "led_readjusted", "pilot")
 # the cuff leaves the main, training and calibration sets and comes back in
 # endpoint 6 (SAP sections 2-4, amended 2026-11-15).
 LED_NOT_LOCKED = "ppg:led_not_locked"
+# Two more flags of the feature step that only endpoints 5 and 15 read: the IMU could
+# not say whether there was motion, and the window is not wholly inside the time since
+# MCU start over which the ECG-PPG offset was checked (added 2026-12-23).
+MOTION_UNKNOWN = "motion:not_evaluable"
+OUTSIDE_TIME_SPAN = "time:outside_checked_span"
 # SAP section 9, rule 3 of the sample-size choice: at least 15 eligible subjects.
 # Fewer still runs, but the report carries a warning.
 MIN_ELIGIBLE = 15
@@ -430,7 +435,7 @@ def prepare(rows, config, selection="first_valid", window_check=True):
             "start": _start_time(raw),
             "ecg_ok": _finite(raw.get("ecg_hr_bpm")),
             "pat_ok": _finite(raw.get("pat_ms")),
-            "flags": flags, "led_ok": LED_NOT_LOCKED not in flags,
+            "flags": flags, "led_ok": LED_NOT_LOCKED not in flags, "calibrates": False,
             "bp": np.array([float(raw[LABELS[t]]) if valid else np.nan for t in TARGETS]),
             "raw": {name: derive(raw, name) for name in names},
         })
@@ -465,6 +470,8 @@ def prepare(rows, config, selection="first_valid", window_check=True):
             excluded[s] = ("session1_m0_led_not_locked" if m0
                            else "no_valid_session1_m0")
             continue
+        for c in cal:
+            c["calibrates"] = True
         bp0 = np.mean([c["bp"] for c in cal], axis=0)
         feat0 = {}
         # BP0 uses every valid session-1 M0 cuff; each feature baseline uses those
@@ -511,7 +518,7 @@ def prepare(rows, config, selection="first_valid", window_check=True):
                         and not c["led_session"])
         c["trainable"] = c["eligible"] and c.get("main_ok", False) and not c["led_session"]
     return {"cuffs": cuffs, "subjects": subjects, "eligible": eligible,
-            "excluded": excluded, "names": names,
+            "excluded": excluded, "pilots": pilots, "names": names,
             "calibration_counts": calibration_counts,
             "led_readjusted_sessions": sorted(f"{s}|S{k:03d}" for s, k in readjusted),
             "slots": slots, "session_windows": windows, "selection": selection,
@@ -706,10 +713,11 @@ def check_delta_settings(config):
                              f"the cap, {cap} mmHg (SAP section 8)")
 
 
-def analyze(rows, config, people=None):
+def analyze(rows, config, people=None, planned=None):
     """Full SAP v1 analysis; returns a JSON-ready report. ``people``: what session 1
     says of each subject (``session_index.participants``), for endpoint 16 and the
-    description of the subjects."""
+    description of the subjects. ``planned``: the planned-visit log
+    (``session_index.read_planned_visits``), to count what was not measured."""
     check_delta_settings(config)
     prep = prepare(rows, config)
     main = _core(prep, config)
@@ -722,7 +730,9 @@ def analyze(rows, config, people=None):
               "warnings": ([f"Only {n} eligible subjects, below the {MIN_ELIGIBLE} of SAP "
                             "section 9; the CIs do not hold their level"]
                            if n < MIN_ELIGIBLE else []),
-              "counts": _counts(prep), "main": main, "secondary": {}}
+              "counts": {**_counts(prep), "flags": _flag_counts(prep),
+                         "planned": None if planned is None else _planned(prep, planned)},
+              "main": main, "secondary": {}}
     report["secondary"] = _secondary(rows, prep, config, main, people)
     report["participants"] = None if people is None else {
         "all": _participants(people, prep["subjects"]),
@@ -987,6 +997,52 @@ def _counts(prep):
             "session_windows": prep["session_windows"]}
 
 
+def _flag_counts(prep):
+    """Labelled cuffs of everyone who is not a pilot, with those that carry each flag and
+    those without PAT, by session and phase and by subject (SQI v1 section 7). The
+    excluded subjects are in: a poor signal is a reason to be excluded."""
+    out = {"by_phase": {}, "by_subject": {}}
+    for c in prep["cuffs"]:
+        if c["valid"] and c["subject"] not in prep["pilots"]:
+            for table, key in (("by_phase", f"S{c['session']:03d}|{c['phase']}"),
+                               ("by_subject", c["subject"])):
+                entry = out[table].setdefault(key, {"cuffs": 0, "without_pat": 0, "flags": {}})
+                entry["cuffs"] += 1
+                entry["without_pat"] += not c["pat_ok"]
+                for flag in sorted(c["flags"]):
+                    entry["flags"][flag] = entry["flags"].get(flag, 0) + 1
+    return out
+
+
+def _planned(prep, planned):
+    """Visits and cuffs planned against those measured, for everyone who is not a pilot
+    (SAP sections 4, 10 and 13; added 2026-12-23): a visit or a cuff that never took
+    place has no row in the feature tables. ``pressed``: slots with an attempt;
+    ``labelled``: slots with a chosen label."""
+    visits = {s: {"planned": 0, "missed": 0} for s in ("S001", "S002")}
+    cuffs = {f"{s}|{p}": dict.fromkeys(("planned", "planned_in_missed_visits", "pressed",
+                                        "labelled"), 0) for s in visits for p in PHASES}
+    missed = []
+    for (subject, session), row in sorted(planned.items()):
+        if row["pilot"]:
+            continue
+        lost = row["outcome"] == "missed"
+        visits[session]["planned"] += 1
+        visits[session]["missed"] += lost
+        if lost:
+            missed.append({"subject_id": subject, "session_id": session,
+                           "reason": row["reason"]})
+        for p in PHASES:
+            cuffs[f"{session}|{p}"]["planned"] += row[p.lower()]
+            cuffs[f"{session}|{p}"]["planned_in_missed_visits"] += row[p.lower()] * lost
+    for chain in prep["slots"]:
+        if chain[0]["subject"] not in prep["pilots"]:
+            entry = cuffs[f"S{chain[0]['session']:03d}|{chain[0]['phase']}"]
+            entry["pressed"] += 1
+            entry["labelled"] += any(c["selected"] for c in chain)
+    return {"visits": visits, "missed_visits": missed, "cuffs": cuffs}
+
+
 def _repeat_counts(prep):
     """SAP sections 2 and 3 (decided 2026-11-27): repeats by reason and phase,
     valid attempts not chosen for their slot, and slots without a label by phase
@@ -1045,21 +1101,38 @@ def _rerun(rows, config, keep, main_cuffs, main_prep=None, **options):
                 "slots_without_label_by_phase"], **out}
 
 
-def _filtered(prep, config, drop, main_cuffs):
-    """Endpoints 5 and 7 (SAP section 3, rule of 2026-11-14): BP0, the feature
+def _abs_delta_bp(cuffs):
+    """Median and quartiles of |delta BP| (mmHg) of ``cuffs``, by target."""
+    out = {}
+    for ti, target in enumerate(TARGETS):
+        values = [abs(c["delta_bp"][ti]) for c in cuffs]
+        out[target] = {"cuffs": len(values), "quartiles": [
+            float(q) for q in np.percentile(values, (25, 50, 75))] if values else None}
+    return out
+
+
+def _filtered(prep, config, drop, main_cuffs, left_out=()):
+    """Endpoints 5, 7 and 15 (SAP section 3, rule of 2026-11-14): BP0, the feature
     baseline and eligibility stay those of the main analysis; the cuffs ``drop``
     selects leave both the training and the evaluated sets, then the folds are
-    refitted. A subject left without evaluated cuffs has no d_s here (reported)."""
+    refitted. A subject left without evaluated cuffs has no d_s here (reported).
+    ``left_out``: subjects who leave with every cuff (endpoint 15). The |delta BP| of
+    the evaluated cuffs that left and stayed say whether the filter takes the large
+    changes away (SQI v1 section 7)."""
     cuffs = [dict(c) for c in prep["cuffs"]]
     flagged = from_training = from_evaluation = 0
+    gone, stayed = [], []
     for c in cuffs:
-        if drop(c):
+        out = c["subject"] in left_out or drop(c)
+        if c["in_main"]:
+            (gone if out else stayed).append(c)
+        if out:
             flagged += 1
             from_training += bool(c["trainable"])
             from_evaluation += bool(c["in_main"])
             c["in_main"] = c["trainable"] = False
     remaining = {c["subject"] for c in cuffs if c["in_main"]}
-    lost = [s for s in prep["eligible"] if s not in remaining]
+    lost = [s for s in prep["eligible"] if s not in remaining and s not in left_out]
     sub = {**prep, "cuffs": cuffs, "eligible": [s for s in prep["eligible"] if s in remaining]}
     main_per = {}
     for c in prep["cuffs"]:
@@ -1075,7 +1148,9 @@ def _filtered(prep, config, drop, main_cuffs):
             "dropped_from_evaluation": from_evaluation,
             "calibration": "main_analysis", "n_evaluated_subjects": n,
             "below_min_eligible": n < MIN_ELIGIBLE,
+            "subjects_left_out": sorted(left_out),
             "subjects_without_evaluated_cuffs": lost,
+            "abs_delta_bp": {"left": _abs_delta_bp(gone), "stayed": _abs_delta_bp(stayed)},
             "evaluated_cuffs_by_subject": {s: [kept_per.get(s, 0), n]
                                            for s, n in sorted(main_per.items())}}
     try:
@@ -1167,6 +1242,10 @@ def _secondary(rows, prep, config, main, people=None):
     main_cuffs = sum(c["in_main"] for c in prep["cuffs"])
     out["5_sqi_filtered"] = _filtered(prep, config, lambda c: bool(exclusion & c["flags"]),
                                       main_cuffs)
+    # SQI v1 section 5: a second time without the cuffs whose motion is not known.
+    stricter = exclusion | {MOTION_UNKNOWN}
+    out["5_sqi_filtered_motion_known"] = _filtered(
+        prep, config, lambda c: bool(stricter & c["flags"]), main_cuffs)
     # Endpoint 6 also takes back the cuffs measured without the locked LED codes,
     # in the calibration too (amended 2026-11-15).
     out["6_with_led_readjusted"] = _rerun(
@@ -1193,6 +1272,13 @@ def _secondary(rows, prep, config, main, people=None):
         "readmitted_early": [s for s in back if outside[s]["days"] < low],
         "readmitted_late": [s for s in back if outside[s]["days"] >= low],
         **_rerun(rows, config, lambda r: True, main_cuffs, prep, window_check=False)}
+    # Endpoint 15 (decided 2026-12-10): only windows inside the checked time span. A
+    # person with a calibration window outside it leaves as a whole, since a feature
+    # baseline from part of the M0 cuffs would not match BP0.
+    out["15_checked_time_span"] = _filtered(
+        prep, config, lambda c: OUTSIDE_TIME_SPAN in c["flags"], main_cuffs,
+        {c["subject"] for c in prep["cuffs"]
+         if c["eligible"] and c["calibrates"] and OUTSIDE_TIME_SPAN in c["flags"]})
     # Endpoint 16 (decided 2026-12-23) leaves out the people whose two arms differed at
     # screening; an unknown difference is no flag, the person stays and is counted.
     if people is None:

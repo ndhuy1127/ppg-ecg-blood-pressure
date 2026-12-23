@@ -48,6 +48,24 @@ def test_chunking_does_not_change_the_buffers(device_bytes):
     assert whole.trace(0xE1)[1].size == 2560 and whole.trace(0xF1)[1].size == 1000
     assert whole.trace(0xF1)[0][-1] == pytest.approx(-1 / 200)
     assert whole.led == {"red": 40, "ir": 44, "green_led3": 18, "green_led4": 18}
+    assert whole.device_us == pieces.device_us
+
+
+def test_the_device_clock_starts_again_with_the_mcu():
+    from dataclasses import replace
+
+    from software.data_io.packet_wire import encode_packet
+
+    device = FakeDevice(duration_s=5.0)
+    packets = [i.packet for i in StreamDecoder(supported_versions=(2,)).feed(device.read(6.0))]
+    live = LiveStream()
+    assert live.device_us is None
+    live.feed(b"".join(map(encode_packet, packets)))
+    before = live.device_us
+    assert before == max(p.t_anchor_us for p in packets)
+    first = min(packets, key=lambda p: p.t_anchor_us)
+    live.feed(encode_packet(replace(first, session_id=first.session_id + 1)))
+    assert live.device_us == first.t_anchor_us < before
 
 
 def test_measured_rates_come_from_the_device_clock():

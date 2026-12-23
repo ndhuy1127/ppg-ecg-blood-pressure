@@ -98,7 +98,8 @@ def test_device_recording_is_compared_with_the_setup_of_l(tmp_path, monkeypatch)
         assert stored["latency_setup_problems"] == summary["latency_setup_problems"]
         return summary["latency_setup_problems"], row
     problems, row = ingest("same", ["B1"])
-    assert problems == [] and row["pat_ms"] is not None and row["flags"] == ""
+    assert problems == [] and row["pat_ms"] is not None
+    assert row["flags"] == "motion:not_evaluable;time:outside_checked_span"
     problems, other = ingest("other", ["B2"])
     assert problems == ["board"] and other["pat_ms"] is None
     assert "pat:latency_setup_differs" in other["flags"].split(";")

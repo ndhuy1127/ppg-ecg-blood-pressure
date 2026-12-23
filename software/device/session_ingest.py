@@ -40,6 +40,9 @@ LOGGER_VERSION = "packet-logger-v3"
 TIME_UNIT = "us"
 DATA_CHANNELS = ("0xE1", "0xF1", "0xF2", "0xF3", "0xF4")
 PPG_KEYS = ("0xF1", "0xF2", "0xF3", "0xF4")
+# BMI270: acceleration X, Y, Z, angular rate X, Y, Z (Packet Schema V0.2 section 2). Read
+# apart from the channels above, for the motion flag only (software/device/motion.py).
+IMU_KEYS = ("0xA1", "0xA2", "0xA3", "0xA4", "0xA5", "0xA6")
 EVENT_NAMES = {1: "cuff_t0", 2: "cuff_end", 3: "sync_pulse", 4: "operator_mark"}
 STATUS_FLAGS = {0: "afe_fifo_overflow", 1: "mcu_buffer_overflow", 2: "ecg_lead_off",
                 3: "afe_error", 6: "ppg_alc_overflow"}
@@ -570,8 +573,9 @@ def _led_state(session):
     return widths.pop(), channels, None
 
 
-def session_series(recording, session_index=0, timebase_model="line"):
-    """Per data channel ``ChannelSeries`` of one decoded session (by position in
+def session_series(recording, session_index=0, timebase_model="line",
+                   keys=DATA_CHANNELS):
+    """Per channel of ``keys`` a ``ChannelSeries`` of one decoded session (by position in
     ``decode.json``), plus the timebase table and flags. ``timebase_model`` is one
     of ``TIMEBASE_MODELS`` (plan section 9): "line" by default (device-session-v1);
     ``PAIR_MODEL`` (ECG line, PPG segmented-10s) is the model decided 2026-11-26
@@ -589,7 +593,7 @@ def session_series(recording, session_index=0, timebase_model="line"):
         if (p["session_id"], p["version"]) == (sid, version) and p["chain_id"] is not None:
             by_chain.setdefault((p["channel_id"], p["chain_id"]), []).append(p)
     series, timebase = {}, []
-    for key in DATA_CHANNELS:
+    for key in keys:
         if (sid, version, key) not in recording["samples"]:
             continue
         chain, index, value = recording["samples"][(sid, version, key)]

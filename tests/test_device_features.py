@@ -678,7 +678,9 @@ def test_pat_is_withheld_on_another_setup(tmp_path):
     device = dict(source_type="DEVICE",
                   session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
     result, chosen, _, _ = _run(tmp_path / "same", spec, **device)
-    assert result["hardware_flags"] == [] and chosen["pat_validity"]["n_valid"] > 0
+    # 70 s after the start of the MCU: before the span checked for endpoint 15.
+    assert result["hardware_flags"] == ["time:outside_checked_span"]
+    assert chosen["pat_validity"]["n_valid"] > 0
     result, chosen, _, _ = _run(tmp_path / "other", spec, setup_problems=["board"], **device)
     _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
     assert result["hardware_quality"]["latency_setup_problems"] == ["board"]
@@ -691,6 +693,27 @@ def test_pat_is_withheld_on_another_setup(tmp_path):
                                 mutate_series=no_latency, **device)
     assert "pat:latency_setup_differs" not in result["hardware_flags"]
     assert "pat:upstream_delay_unknown" in chosen["flags"]
+
+
+@pytest.mark.parametrize("window_s, outside", [
+    # The two examples of SAP v1 endpoint 15, then the end of the span.
+    ((602.04, 632.04), False), ((602.00, 632.00), True),
+    ((4172.04, 4202.04), False), ((4172.05, 4202.05), True),
+])
+def test_window_outside_the_checked_time_span_is_flagged(tmp_path, window_s, outside):
+    device = dict(source_type="DEVICE",
+                  session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
+    spec = SessionSpec(duration_s=42, events=((1, 40.0),),
+                       start_us=round((window_s[1] - 40) * 1e6), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, **device)
+    assert ("time:outside_checked_span" in result["hardware_flags"]) is outside
+    assert chosen["pat_validity"]["n_valid"] > 0            # it stops nothing
+
+
+def test_config_without_the_checked_time_span_is_refused():
+    config = {k: v for k, v in CONFIG.items() if k != "checked_time_span"}
+    with pytest.raises(ValueError, match="checked_time_span"):
+        fe.load_config(config)
 
 
 # PPG orientation (2026-11-25): the MAX30101 reflectance counts fall with the

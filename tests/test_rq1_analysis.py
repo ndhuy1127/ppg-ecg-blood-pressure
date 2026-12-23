@@ -329,6 +329,19 @@ def _adjudication_file(path, rows, override=None):
     return path
 
 
+def _planned_visits(path, rows, extra=()):
+    """The planned-visit log of ``rows``: both sessions of everyone, 2/1/1 cuffs."""
+    from software.device.session_index import PLANNED_COLUMNS
+
+    done = {(r["subject_id"], r["session_id"]) for r in rows}
+    lines = [f"{s},{n},0,2026-12-01,2,1,1,{'done' if (s, n) in done else 'missed'},"
+             f"{'' if (s, n) in done else 'withdrew'}"
+             for s in sorted({s for s, _ in done}) for n in ("S001", "S002")]
+    path.write_text("\n".join([",".join(PLANNED_COLUMNS), *lines, *extra, ""]),
+                    encoding="utf-8")
+    return path
+
+
 def _visits(folder, rows):
     """The visit folders of ``rows`` as the finalizer leaves them: an empty table of the
     calibration recording ``cal1`` and the table of ``meas1``, each with its provenance,
@@ -369,6 +382,7 @@ def _visits(folder, rows):
         indexes[-1].write_text(json.dumps({
             "version": "session-index-v2", "subject_id": subject, "session_id": session,
             "event_ids": sorted(r["event_id"] for r in own), "ingests": ingests,
+            "led_locks": [[18, 36, 36]],
             "cuff_log_sha256": sha256_file(log), "pilot": False, "corrections": [],
             "interrupted_recordings": [], **person}))
     return tables, indexes
@@ -709,12 +723,21 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
     # Real data need the session indexes, then the adjudication table.
     with pytest.raises(ValueError, match="session index of every session"):
         run_rq1_analysis.run(tables, config_path, good / "out", adjudication)
+    # And the planned-visit log (SAP section 13).
+    with pytest.raises(ValueError, match="planned-visit log"):
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication,
+                             session_indexes=indexes)
+    # SYN_09 never came: only the log can tell.
+    planned = _planned_visits(good / "planned.csv", rows, [
+        f"SYN_09,{n},0,2026-12-0{d},2,1,1,missed,moved away" for n, d in (("S001", 2),
+                                                                         ("S002", 9))])
     lock = good / "lock.json"
     lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
                                 "sha256": "0" * 64, "locked_date": "2027-05-20"}))
     # The table must match the SHA-256 of the committed lock.
     with pytest.raises(ValueError, match="differs from the locked"):
-        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             planned)
     lock.write_text(json.dumps({"version": "session-adjudication-lock-v1",
                                 "sha256": digest(adjudication),
                                 "locked_date": "2027-05-20"}))
@@ -724,29 +747,44 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
     broken["event_ids"].append("E09")
     indexes[0].write_text(json.dumps(broken))
     with pytest.raises(ValueError, match="missing \\['E09'\\]"):
-        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             planned)
     indexes[0].write_text(whole)
     # So does the missing table of a calibration recording without a cuff, although
     # fifteen other visits have the same empty file (added 2026-12-23).
     with pytest.raises(ValueError, match="run cal1#0 given 0 times"):
         run_rq1_analysis.run(tables[1:], config_path, good / "out", adjudication, lock,
-                             indexes)
+                             indexes, planned)
     # And a table whose rows are of another visit than its provenance says.
     text = (tables[1].parent / "provenance.json").read_text()
     _provenance(tables[1], recording="meas1", session_index=0, subject_id="SYN_00",
                 session_id="S002")
     with pytest.raises(ValueError, match="provenance.json says"):
-        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             planned)
     (tables[1].parent / "provenance.json").write_text(text)
     # A cuff log corrected after the ingest.
     log = indexes[3].parent / "cuff_log.csv"
     kept = log.read_text()
     log.write_text(kept + "corrected\n")
     with pytest.raises(ValueError, match="ingest the visit again"):
-        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes)
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             planned)
     log.write_text(kept)
+    # A visit that was measured but written down as missed.
+    wrong = _planned_visits(good / "wrong.csv", [r for r in rows if (
+        r["subject_id"], r["session_id"]) != ("SYN_03", "S002")])
+    with pytest.raises(ValueError, match="not planned as done \\[\\('SYN_03', 'S002'\\)\\]"):
+        run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
+                             wrong)
     report = run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock,
-                                  indexes)
+                                  indexes, planned)
+    assert report["provenance"]["planned_visits_sha256"] == digest(planned)
+    measured = report["counts"]["planned"]
+    assert measured["visits"] == {n: {"planned": 9, "missed": 1} for n in ("S001", "S002")}
+    assert [m["subject_id"] for m in measured["missed_visits"]] == ["SYN_09"] * 2
+    assert measured["cuffs"]["S002|M0"] == {"planned": 18, "planned_in_missed_visits": 2,
+                                            "pressed": 16, "labelled": 16}
     assert report["session_indexes"]["n"] == 16
     assert report["session_adjudication"]["rows_by_disposition"]["keep"] == len(rows)
     assert len(report["session_adjudication"]["sha256"]) == 64
@@ -817,6 +855,98 @@ def test_filtered_endpoint_keeps_labels_features_and_drops_flagged_cuffs(monkeyp
     assert out["dropped_from_training"] == 2 and out["dropped_from_evaluation"] == 1
     assert out["confirmatory"] is False and out["n_evaluated_subjects"] == 20
     assert out["below_min_eligible"] is False
+
+
+def test_endpoint_5_a_second_time_without_the_cuffs_of_unknown_motion():
+    rows = table(12, sbp_pat=2.0)
+    for r in rows:
+        if r["session_id"] == "S002" and r["event_id"] == "E01":
+            r["flags"] = {"SYN_01": "motion", "SYN_02": "motion:not_evaluable"}.get(
+                r["subject_id"], "")
+    secondary = ra.analyze(rows, FAST)["secondary"]
+    first, second = (secondary[k] for k in ("5_sqi_filtered", "5_sqi_filtered_motion_known"))
+    assert (first["rows_dropped"], second["rows_dropped"]) == (1, 2)
+    assert first["evaluated_cuffs_by_subject"]["SYN_02"] == [4, 4]
+    assert second["evaluated_cuffs_by_subject"]["SYN_02"] == [3, 4]
+    # Which changes the filter takes away (SQI v1 section 7).
+    for endpoint, left in ((first, 1), (second, 2)):
+        parts = endpoint["abs_delta_bp"]
+        assert parts["left"]["SBP"]["cuffs"] == left
+        assert parts["stayed"]["SBP"]["cuffs"] == 80 - left
+    cuff, = [r for r in rows if (r["subject_id"], r["session_id"], r["event_id"])
+             == ("SYN_01", "S002", "E01")]
+    base = [r for r in rows if (r["subject_id"], r["session_id"], r["phase"])
+            == ("SYN_01", "S001", "M0")]
+    change = abs(cuff["sbp_mmhg"] - np.mean([r["sbp_mmhg"] for r in base]))
+    assert first["abs_delta_bp"]["left"]["SBP"]["quartiles"] == pytest.approx([change] * 3)
+
+
+def test_endpoint_15_keeps_only_the_checked_time_span():
+    """SAP section 3, endpoint 15 (decided 2026-12-10): a flagged calibration window takes
+    its person out; any other flagged cuff leaves training and evaluation; people and BP0
+    are otherwise those of the main analysis."""
+    rows, flag = table(13, sbp_pat=2.0), "time:outside_checked_span"
+    where = {("SYN_01", "S001", "E02"), ("SYN_02", "S001", "E03"), ("SYN_03", "S002", "E01")}
+    where |= {("SYN_04", "S002", f"E0{k}") for k in range(1, 5)}
+    for r in rows:
+        if (r["subject_id"], r["session_id"], r["event_id"]) in where:
+            r["flags"] = flag
+    phases = {(r["session_id"], r["event_id"]): r["phase"] for r in rows}
+    assert (phases["S001", "E02"], phases["S001", "E03"]) == ("M0", "M1")
+    report = ra.analyze(rows, FAST)
+    out = report["secondary"]["15_checked_time_span"]
+    assert out["subjects_left_out"] == ["SYN_01"]
+    assert out["subjects_without_evaluated_cuffs"] == ["SYN_04"]
+    assert out["n_evaluated_subjects"] == 18 and out["n_folds"] == 18
+    per = out["evaluated_cuffs_by_subject"]
+    assert [per[f"SYN_0{k}"] for k in (1, 2, 3, 4)] == [[0, 4], [4, 4], [3, 4], [0, 4]]
+    # Out of training: 8 cuffs of SYN_01, M1 of SYN_02, 1 of SYN_03, 4 of SYN_04.
+    assert (out["dropped_from_training"], out["dropped_from_evaluation"]) == (14, 9)
+    # The same as the main analysis of a study without SYN_01 for the cuffs that stay.
+    alone = [r for r in rows if r["subject_id"] != "SYN_01"]
+    again = ra.analyze(alone, FAST)["secondary"]["15_checked_time_span"]
+    assert again["subjects_left_out"] == []
+    assert again["targets"]["SBP"]["contrasts"] == out["targets"]["SBP"]["contrasts"]
+    assert report["main"]["n_folds"] == 20                 # the main analysis is untouched
+    # A calibration cuff that does not calibrate (LED not locked) takes nobody out.
+    for r in rows:
+        if (r["subject_id"], r["session_id"], r["event_id"]) == ("SYN_01", "S001", "E02"):
+            r["flags"] = f"{flag};ppg:led_not_locked"
+    prep = ra.prepare(rows, FAST)
+    cuff, = [c for c in prep["cuffs"] if (c["subject"], c["session"], c["event_id"])
+             == ("SYN_01", 1, "E02")]
+    assert not cuff["calibrates"]
+
+
+def test_flags_and_lost_cuffs_are_counted_for_everyone_but_the_pilots():
+    rows = table(14, n=6, sbp_pat=1.0)
+    for r in rows:
+        r["pilot"] = int(r["subject_id"] == "SYN_00")
+        if r["subject_id"] == "SYN_01" and r["session_id"] == "S002":
+            r.update(pat_ms="", ecg_hr_bpm="", flags="ecg:lead_off;motion")
+    # SYN_02 stopped before M2 of session 2: no row at all.
+    rows = [r for r in rows if (r["subject_id"], r["session_id"], r["phase"])
+            != ("SYN_02", "S002", "M2")]
+    prep = ra.prepare(rows, FAST)
+    assert prep["excluded"]["SYN_01"] == "session2_not_passing"      # and counted below
+    flags = ra._flag_counts(prep)
+    assert "SYN_00" not in flags["by_subject"]
+    assert flags["by_subject"]["SYN_01"] == {
+        "cuffs": 8, "without_pat": 4, "flags": {"ecg:lead_off": 4, "motion": 4}}
+    assert flags["by_phase"]["S002|M0"] == {
+        "cuffs": 10, "without_pat": 2, "flags": {"ecg:lead_off": 2, "motion": 2}}
+    assert flags["by_phase"]["S001|M0"] == {"cuffs": 10, "without_pat": 0, "flags": {}}
+    plan = {(f"SYN_0{k}", s): {"pilot": int(k == 0), "m0": 2, "m1": 1, "m2": 1,
+                               "outcome": "missed" if k == 6 else "done", "reason": "ill"}
+            for k in range(7) for s in ("S001", "S002")}
+    counts = ra._planned(prep, plan)
+    assert counts["visits"] == {s: {"planned": 6, "missed": 1} for s in ("S001", "S002")}
+    assert counts["cuffs"]["S002|M2"] == {"planned": 6, "planned_in_missed_visits": 1,
+                                          "pressed": 4, "labelled": 4}
+    assert counts["cuffs"]["S001|M0"] == {"planned": 12, "planned_in_missed_visits": 2,
+                                          "pressed": 10, "labelled": 10}
+    assert counts["missed_visits"] == [
+        {"subject_id": "SYN_06", "session_id": s, "reason": "ill"} for s in ("S001", "S002")]
 
 
 @pytest.mark.parametrize("lost, below", [(1, False), (2, True)])

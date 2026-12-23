@@ -29,9 +29,11 @@ if str(REPO) not in sys.path:
 
 from software._provenance import strict_json, text_file_sha256  # noqa: E402
 from software.device.session_index import (  # noqa: E402
+    check_planned_visits,
     check_session_indexes,
     check_visit_folder,
     participants,
+    read_planned_visits,
 )
 from software.device.session_ingest import sha256_file  # noqa: E402
 from software.evaluation.rq1_analysis import (  # noqa: E402
@@ -277,7 +279,7 @@ def read_lock(path, real):
 
 
 def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
-        session_indexes=None):
+        session_indexes=None, planned_visits=None):
     output = Path(output)
     if output.exists():
         raise ValueError(f"Output {output} exists; choose a new directory")
@@ -302,7 +304,11 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
     if real and adjudication is None:
         raise ValueError("Real data need the session adjudication table "
                          "(--adjudication; SAP section 2)")
-    indexed = people = None
+    if real and planned_visits is None:
+        raise ValueError("Real data need the planned-visit log (--planned-visits; SAP "
+                         "section 13, docs/data_convention.md section 4.7)")
+    indexed = people = planned = None
+    indexes = []
     if session_indexes:
         # On the raw session_id, before the adjudication: a missing or repeated
         # table of one session stops the run, and so does an index older than the
@@ -327,7 +333,12 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
                                                config["site_utc_offset"])
         adjudicated.update(sha256=digest, lock=str(lock_path),
                            locked_date=lock.get("locked_date"))
-    report = analyze(rows, config, people)
+    if planned_visits is not None:
+        # After the adjudication, which corrects a mistyped session number.
+        planned = read_planned_visits(planned_visits)
+        check_planned_visits(planned, {(r["subject_id"], r["session_id"]) for r in rows},
+                             indexes)
+    report = analyze(rows, config, people, planned)
     report["session_adjudication"] = adjudicated
     report["session_indexes"] = indexed
     report["source_types"] = sources
@@ -338,6 +349,7 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         "code_sha256": {p: text_file_sha256(REPO / p) for p in LOCKED},
         "git_commit": _git("rev-parse", "HEAD"),
         "approval_committed": committed,
+        "planned_visits_sha256": planned_visits and sha256_file(planned_visits),
         "feature_provenance": feature_provenance,
         "git_dirty": bool(_git("status", "--porcelain")),
         "python": platform.python_version()}
@@ -366,9 +378,12 @@ def main():
     parser.add_argument("--session-indexes", nargs="+", type=Path,
                         help="The newest session_index*.json of every visit folder "
                              "(required for real data)")
+    parser.add_argument("--planned-visits", type=Path,
+                        help="The planned-visit log, docs/data_convention.md section 4.7 "
+                             "(required for real data)")
     args = parser.parse_args()
     report = run(args.features, args.config, args.output, args.adjudication,
-                 args.adjudication_lock, args.session_indexes)
+                 args.adjudication_lock, args.session_indexes, args.planned_visits)
     print(json.dumps({t: report["main"]["targets"][t]["main_conclusion"]
                       for t in TARGETS}, indent=2))
 

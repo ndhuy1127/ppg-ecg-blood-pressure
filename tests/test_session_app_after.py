@@ -382,6 +382,7 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
     outs, first = finish(base, folder)
     assert first["revision"] == 1 and first["replaces"] is None
     assert first["pilot"] is False and first["participant"] == PERSON
+    assert first["led_locks"] == after.led_locks(folder) != []
     assert first["interarm"]["sbp_difference_mmhg"] == 12 and first["interarm"]["interarm_diff"]
     dest = tmp_path / "usb"
     dest.mkdir()

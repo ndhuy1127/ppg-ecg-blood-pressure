@@ -288,6 +288,18 @@ def test_measured_rates_warn_outside_the_tolerances_only():
     assert session_app.rate_text({}, CONFIG) == ("", "")
 
 
+def test_the_device_clock_beside_the_checked_time_span():
+    # SAP v1 endpoint 15: windows of 30 s wholly inside [602.04; 4202.04) s.
+    ingest = json.loads((session_app.REPO / prep.INGEST_CONFIG).read_text("utf-8"))
+
+    def text(seconds):
+        return session_app.checked_span_text(round(seconds * 1e6), ingest)
+    assert text(500) == ("Đồng hồ thiết bị 8.3 phút: chờ 132 s nữa rồi mới bấm cuff "
+                         "(miền thời gian đã kiểm)")
+    assert "chờ 0 s" in text(632.03) and "còn 60 phút" in text(632.04)
+    assert "còn 0 phút" in text(4202.04) and "đã qua" in text(4202.05)
+
+
 def test_typed_participant_fields():
     texts = {"age": "23", "sex": "nữ", "hand": "cả hai", "arm": "27,5", "cuff": " M "}
     fields = session_app.participant_fields(texts)

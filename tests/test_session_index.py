@@ -6,12 +6,16 @@ import json
 import pytest
 
 from software.device.session_index import (
+    PLANNED_COLUMNS,
     SessionIndexError,
     build_session_index,
+    check_planned_visits,
     check_session_indexes,
     check_visit_folder,
     current_index,
+    led_locks,
     read_journal,
+    read_planned_visits,
 )
 
 LOG_SHA = "a" * 64
@@ -82,8 +86,9 @@ def _rows(subject, session, events, source="DEVICE"):
              "source_type": source} for e in events]
 
 
+LED = [[0x12, 0x24, 0x24]]
 INDEX = {"version": "session-index-v2", "subject_id": "SUB001", "session_id": "S001",
-         "event_ids": ["E01", "E02", "E03"], "ingests": []}
+         "event_ids": ["E01", "E02", "E03"], "ingests": [], "led_locks": LED}
 
 
 def test_rq1_rows_must_match_the_index():
@@ -114,7 +119,7 @@ def test_tables_are_matched_on_whose_they_are():
     visits = [("SUB001", "S001"), ("SUB001", "S002"), ("SUB002", "S001")]
     runs = [("meas1", 0, "a"), ("cal1", 0, "e"), ("meas1", 1, "e")]
     indexes = [{"version": "session-index-v2", "subject_id": s, "session_id": n,
-                "event_ids": ["E01"], "ingests": [
+                "event_ids": ["E01"], "led_locks": LED, "ingests": [
                     {"recording": r, "session_index": k, "table_sha256": f"{s}{n}{h}"
                      if h == "a" else h} for r, k, h in runs]} for s, n in visits]
     rows = [r for s, n in visits for r in _rows(s, n, ["E01"])]
@@ -145,6 +150,104 @@ def test_a_subject_is_a_pilot_in_both_sessions_or_in_none():
     assert check_session_indexes(rows, visits(True, True)) == 2
     with pytest.raises(SessionIndexError, match="one session only: \\['SUB001'\\]"):
         check_session_indexes(rows, visits(True, False))
+
+
+def _two_sessions(first, second, readjusted="0"):
+    rows = _rows("SUB001", "S001", ["E01"]) + [
+        {**r, "led_readjusted": readjusted} for r in _rows("SUB001", "S002", ["E01"])]
+    return rows, [{**INDEX, "session_id": s, "event_ids": ["E01"], "led_locks": locks}
+                  for s, locks in (("S001", first), ("S002", second))]
+
+
+def test_both_sessions_are_measured_with_one_set_of_led_codes():
+    """SAP v1 section 13 (2026-11-15): the ingest only compares a recording with the
+    lock in its own metadata, so a session 2 locked to other codes passed unseen."""
+    other = [[0x16, 0x24, 0x24]]
+    assert check_session_indexes(*_two_sessions(LED, LED)) == 2
+    assert check_session_indexes(*_two_sessions(LED, [])) == 2      # stopped before meas1
+    for first, second in ((LED, other), (LED, LED + other), (LED + other, LED),
+                          ([None], LED), ([], LED)):
+        with pytest.raises(SessionIndexError, match="SUB001: LED codes"):
+            check_session_indexes(*_two_sessions(first, second))
+    # Readjusted in session 2 (protocol 6.1): the whole session is out of the main set.
+    assert check_session_indexes(*_two_sessions(LED, LED + other, "1")) == 2
+    with pytest.raises(SessionIndexError, match="SUB001: LED codes"):
+        check_session_indexes(*_two_sessions(LED + other, LED, "1"))
+
+
+def test_led_locks_of_a_visit_come_from_its_measurement_recordings(tmp_path):
+    lock = {"green": 0x12, "red": 0x24, "ir": 0x24, "outside_dc_range": []}
+    for name, value in (("cal1", None), ("meas1", lock), ("meas2", lock),
+                        ("meas10", {**lock, "green": 0x16, "outside_dc_range": ["green"]})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "session_metadata.json").write_text(
+            json.dumps({"ppg_led_lock": value}), encoding="utf-8")
+    assert led_locks(tmp_path) == [[0x12, 0x24, 0x24], [0x16, 0x24, 0x24]]
+
+
+PLAN = ("SUB001,S001,0,2027-03-01,2,1,1,done,",
+        "SUB001,S002,0,2027-03-15,2,1,1,missed,hủy hẹn",
+        "SUB002,S001,1,2027-02-20,2,0,0,done,", "SUB002,S002,1,2027-03-02,2,0,0,done,")
+
+
+def _plan(tmp_path, lines=PLAN, header=",".join(PLANNED_COLUMNS), encoding="utf-8"):
+    path = tmp_path / "planned_visits.csv"
+    path.write_bytes("\r\n".join([header, *lines, ""]).encode(encoding))
+    return path
+
+
+def test_planned_visits_are_read_with_their_numbers(tmp_path):
+    plan = read_planned_visits(_plan(tmp_path, encoding="utf-8-sig"))   # as Excel saves
+    assert list(plan) == [("SUB001", "S001"), ("SUB001", "S002"), ("SUB002", "S001"),
+                          ("SUB002", "S002")]
+    assert plan["SUB001", "S002"] == {
+        "subject_id": "SUB001", "session_id": "S002", "pilot": 0,
+        "planned_date": "2027-03-15", "m0": 2, "m1": 1, "m2": 1, "outcome": "missed",
+        "reason": "hủy hẹn"}
+
+
+@pytest.mark.parametrize("line, new, message", [
+    (0, "SUB001,S001,0,01/03/2027,2,1,1,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,2,1,,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,2,-1,1,done,", "line 2 needs"),
+    (0, "SUB001,S001,2,2027-03-01,2,1,1,done,", "line 2 needs"),
+    (0, "SUB001,S003,0,2027-03-01,2,1,1,done,", "line 2 needs"),
+    (0, "SUB001,S001,0,2027-03-01,2,1,1,,", "line 2 needs"),             # still open
+    (1, "SUB001,S002,0,2027-03-15,2,1,1,missed, ", "line 3 needs"),      # no reason
+    (1, "SUB001,S002,0,2027-03-15,2,1,1,missed", "line 3 needs 9 columns"),
+    (1, "SUB001,S002,0,2027-03-15,2,1,1,missed,bận, ốm", "line 3 needs 9 columns"),
+    (1, "SUB001,S001,0,2027-03-15,2,1,1,done,", "written twice"),
+    (1, "SUB001,S002,1,2027-03-15,2,1,1,done,", "one value of pilot: \\['SUB001'\\]"),
+    (1, "SUB003,S002,0,2027-03-15,2,1,1,done,", "\\['SUB001', 'SUB003'\\]"),
+])
+def test_planned_visits_with_an_error_are_refused(tmp_path, line, new, message):
+    lines = [new if n == line else old for n, old in enumerate(PLAN)]
+    with pytest.raises(SessionIndexError, match=message):
+        read_planned_visits(_plan(tmp_path, lines))
+    with pytest.raises(SessionIndexError, match="columns must be"):
+        read_planned_visits(_plan(tmp_path, header="subject_id,session_id"))
+
+
+def test_the_plan_and_the_measured_visits_agree(tmp_path):
+    plan = read_planned_visits(_plan(tmp_path))
+    held = {("SUB001", "S001"), ("SUB002", "S001"), ("SUB002", "S002")}
+    indexes = [{"subject_id": s, "session_id": n, "event_ids": ["E01"], "pilot": s == "SUB002"}
+               for s, n in sorted(held)]
+    check_planned_visits(plan, held, indexes)
+    # Dropped by the session adjudication, or stopped before a cuff: it was measured.
+    check_planned_visits(plan, held - {("SUB002", "S002")}, indexes)
+    empty = [{**i, "event_ids": []} if i["session_id"] == "S002" else i for i in indexes]
+    check_planned_visits(plan, held - {("SUB002", "S002")}, empty)
+    with pytest.raises(SessionIndexError, match="not measured \\[\\('SUB002', 'S002'\\)\\]"):
+        check_planned_visits(plan, held - {("SUB002", "S002")}, indexes[:-1])
+    for more in ("SUB001", "SUB003"):                      # written as missed, not written
+        with pytest.raises(SessionIndexError, match=f"not planned as done .*{more}.*S002"):
+            check_planned_visits(plan, held | {(more, "S002")}, indexes)
+        with pytest.raises(SessionIndexError, match=f"not planned as done .*{more}.*S002"):
+            check_planned_visits(plan, held, [*indexes, {
+                "subject_id": more, "session_id": "S002", "event_ids": [], "pilot": False}])
+    with pytest.raises(SessionIndexError, match="pilot differs from the visits of \\['SUB001'"):
+        check_planned_visits(plan, held, [{**i, "pilot": True} for i in indexes])
 
 
 def _visit_folder(tmp_path, log="E01,120\n"):

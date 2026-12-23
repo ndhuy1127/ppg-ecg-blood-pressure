@@ -104,6 +104,7 @@ class LiveStream:
         self.decoder = StreamDecoder(supported_versions=(WIRE_VERSION, WIRE_VERSION_V02))
         self.buffers, self.fs_hz = {}, {}
         self.session_id = None
+        self.device_us = None         # newest packet time on the clock of this MCU session
         # Gaps of SEQ per channel: ``lost`` while recording; ``lost_overflow`` those
         # whose next packet says the MCU buffer overflowed (bit 1), i.e. the device
         # ran while nobody read the port, as before a recording starts.
@@ -135,11 +136,12 @@ class LiveStream:
             # own place in the stream.
             self.monitor.observe([packet])
             if packet.session_id != self.session_id:
-                self.session_id = packet.session_id
+                self.session_id, self.device_us = packet.session_id, 0
                 self.last_seq.clear()
                 self.rate_marks.clear()
                 self.identity = self.max30101_registers = None
                 out.append(("session", packet.session_id))
+            self.device_us = max(self.device_us, int(packet.t_anchor_us))
             channel = packet.channel_id
             previous = self.last_seq.get(channel)
             if previous is not None and packet.seq > previous + 1:

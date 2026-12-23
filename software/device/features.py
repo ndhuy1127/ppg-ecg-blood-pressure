@@ -54,7 +54,10 @@ from software.signal_processing.pat_validity import (
 # (ecg_orientation, the rule P4 of the paper 1 SAP): ecg:inverted and
 # ecg:orientation_unclear stop PAT, nothing is turned over by software; and a
 # latency L is used only on the setup it was measured on (latency_setup_problems):
-# pat:latency_setup_differs stops PAT too.
+# pat:latency_setup_differs stops PAT too. Two flags that stop nothing: the motion
+# status of the window from the wrist IMU (motion.py, added by scripts/device_session.py)
+# and time:outside_checked_span, for a window that is not wholly inside the time since
+# MCU start over which the ECG-PPG offset was checked (SAP v1 endpoint 15).
 VERSION = "device-features-v6"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
@@ -73,6 +76,7 @@ A10_NOT_OK = ("flagged", "not_yet_scored")
 ECG_TIMING_FLAGS = ("ecg:timing_unverified", "ecg:afe_error")
 ORIENTATION_FLAGS = {"inverted": "ecg:inverted", "unclear": "ecg:orientation_unclear"}
 SETUP_FLAG = "pat:latency_setup_differs"
+TIME_SPAN_FLAG = "time:outside_checked_span"
 PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off", "ecg:fast_recovery",
                       *ORIENTATION_FLAGS.values(), SETUP_FLAG)
 # MAX30001 CNFG_ECG (0x15) ECG_GAIN, D17:D16 (p. 53): the full scale of
@@ -207,7 +211,8 @@ def load_config(config):
     """(SignalConfig, PatRules) from a device session config (the current one is
     ``configs/data/device_session_v2.json``; v1 has the same signal keys); refuses a
     config without the lead-off keys of device-features-v3, the ``pat_foot`` block
-    of device-features-v4 or the ``ecg_orientation`` block of device-features-v6."""
+    of device-features-v4 or the ``ecg_orientation`` and ``checked_time_span`` blocks of
+    device-features-v6."""
     missing = [k for k in LEAD_OFF_KEYS if k not in config.get("sqi_hardware", {})]
     if missing:
         raise ValueError(f"sqi_hardware lacks {missing} (device-features-v3, "
@@ -222,6 +227,9 @@ def load_config(config):
     if missing or direction.get("method") != ORIENTATION_METHOD:
         raise ValueError(f"ecg_orientation needs {list(ORIENTATION_KEYS)} with method "
                          f"{ORIENTATION_METHOD} (device-features-v6, 2026-12-23)")
+    if not {"start_us", "end_us"} <= set(config.get("checked_time_span", {})):
+        raise ValueError("checked_time_span needs start_us and end_us "
+                         "(device-features-v6, 2026-12-23)")
     return SignalConfig(**config["signal"]), PatRules(**config["pat_validity"])
 
 
@@ -597,6 +605,10 @@ def window_features(cuff, series, packets, session, config, identity):
         # Without any L there is no PAT to stop (pat:upstream_delay_unknown says so).
         if problems and any(s.latency_applied for s in series.values()):
             hw_flags = sorted({*hw_flags, SETUP_FLAG})
+        # The nominal window decides, not the filter padding (SAP v1 endpoint 15).
+        span = config["checked_time_span"]
+        if start < span["start_us"] or t0 > span["end_us"]:
+            hw_flags = sorted({*hw_flags, TIME_SPAN_FLAG})
     out = {"version": VERSION, "event_id": cuff["event_id"], "phase": cuff["phase"],
            "window_pre_s": pre, "hardware_flags": hw_flags,
            "hardware_quality": hw_quality, "led_lock_status": lock_status,

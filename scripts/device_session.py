@@ -37,6 +37,7 @@ if str(REPO) not in sys.path:
 from software._provenance import text_file_sha256  # noqa: E402
 from software.device import features as fe  # noqa: E402
 from software.data_io.packet_receiver import is_participant  # noqa: E402
+from software.device import motion as mo  # noqa: E402
 from software.device import session_ingest as si  # noqa: E402
 
 FEATURE_COLUMNS = (
@@ -55,8 +56,9 @@ CODE = ("scripts/device_session.py", "software/__init__.py",
         "software/device/__init__.py", "software/feature_extraction/__init__.py",
         "software/signal_processing/__init__.py", "software/data_io/__init__.py",
         "software/device/session_ingest.py", "software/device/features.py",
-        "software/device/ecg_anchor_residual.py",
+        "software/device/ecg_anchor_residual.py", "software/device/motion.py",
         "software/device/max30101.py", "software/feature_extraction/week04.py",
+        "software/feature_extraction/motion_sqi.py",
         "software/signal_processing/fiducials.py",
         "software/signal_processing/pat_validity.py", "software/data_io/live_monitor.py",
         "software/data_io/packet_receiver.py", "software/data_io/packet_wire.py",
@@ -202,9 +204,22 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
     packets = [p for p in recording["packets"]
                if (p["session_id"], p["version"]) == (session["session_id"], version)
                and p["chain_id"] is not None]
+    motion = mo.load_motion_config(config)
+    gap = config["signal"]["gap_factor"]
+    frames = mo.imu_frames(si.session_series(recording, session_index, timebase_model,
+                                             si.IMU_KEYS)[0], motion)
+    bias = mo.rest_bias(frames, windows, events, motion, gap)
+    summary["gyro_bias"] = bias
+    range_problem = mo.range_problem(session, manifest["source_type"])
     results, rows = [], []
     for cuff in windows:
         result = fe.window_features(cuff, series, packets, session, config, identity)
+        moved = mo.window_motion(frames, cuff["t0_us"] - config["window"]["primary_pre_s"] * 1e6,
+                                 cuff["t0_us"], bias, motion, gap, range_problem)
+        result["motion"] = moved
+        if moved["status"] in mo.FLAGS:
+            result["hardware_flags"] = sorted({*result["hardware_flags"],
+                                               mo.FLAGS[moved["status"]]})
         results.append(result)
         rows.append(fe.cuff_row(cuff, result, identity, config["pat_ppg_color"]))
     output.mkdir(parents=True)
