@@ -30,6 +30,9 @@ Theo [SAP bài 1](../../docs/protocol/sap_paper1_v0.md); thêm và sửa 2026-12
 | [paper1_marking_page.py](paper1_marking_page.py), [paper1_marking_page.html](paper1_marking_page.html) | Trang đánh dấu cho từng người và trang xem lại chung |
 | [paper1_models.py](paper1_models.py) | Chia fold, Ridge, dự đoán ngoài fold (mục 3.1, 6) |
 | [paper1_inference.py](paper1_inference.py) | MAE theo người, trọng số, giá trị p, Holm (mục 4.1, 7, 8) |
+| [paper1_simulation.py](paper1_simulation.py) | Kiểm sai lầm loại I và bảng khả năng phát hiện trên huyết áp mô phỏng (mục 7), chia ra nhiều tiến trình |
+| [paper1_boundary.py](paper1_boundary.py) | Các bước tìm biên của c và k; bộ đọc dùng lại để kiểm file mức quyết định |
+| [paper1_size_runs.py](paper1_size_runs.py) | Tập nguồn, báo cáo Cổng C, file mức quyết định (mục 2, 7) |
 
 Thứ tự của quy trình chỉnh, làm trên phần chỉnh trước rồi phần giữ lại:
 
@@ -39,8 +42,9 @@ Thứ tự của quy trình chỉnh, làm trên phần chỉnh trước rồi ph
 3. Hai người cùng xem lại, chỉ trên ECG, các R chưa ghép được hay cách nhau dưới 0,4 s.
 4. Khóa R chuẩn và sườn đồng thuận (`write_reference_file`), rồi mới chạy bộ tìm trên phần đó.
 5. Chọn cấu hình (`run_tuning_selection`): cấu hình đầu tiên đạt trên phần chỉnh được kiểm đúng một
-   lần trên phần giữ lại; file `<danh sách mẫu>_checked.json` ghi lại lần kiểm đó, nên một lần kiểm
-   khác bị từ chối. File cấu hình tín hiệu luôn được ghi, kể cả khi trượt.
+   lần trên phần giữ lại; file `paper1_holdout_checked.json` cạnh danh sách người của phần giữ lại ghi
+   lại lần kiểm đó, nên một lần kiểm khác bị từ chối, kể cả ở thư mục khác. File cấu hình tín hiệu
+   luôn được ghi, kể cả khi trượt.
 
 Thử cả năm bước bằng tín hiệu tổng hợp:
 `python scripts/paper1_tuning_tool.py synthetic-demo --output-dir tmp/marking_demo`. Trang đánh dấu

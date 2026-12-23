@@ -45,7 +45,10 @@ không có dataset thật hoặc dữ liệu người tham gia trong những tes
 | [test_aurora_bp_reader.py](test_aurora_bp_reader.py) | Bộ đọc Aurora-BP: che nhãn khi phân tích cú pháp, chặn người ngoài nhóm phát triển, lần chạy thử, pha đếm, pha phân tích, một cách chọn hàng | Bộ dữ liệu SYNTHETIC cùng cấu trúc file, có giá trị cấm để bắt lỗi rò |
 | [test_paper1_aurora_features.py](test_paper1_aurora_features.py) | Mốc, hướng tín hiệu, PAT, đặc trưng, ghép R (so với duyệt mọi khả năng), file cấu hình tín hiệu | Chỉ SYNTHETIC |
 | [test_paper1_tuning.py](test_paper1_tuning.py), [test_paper1_marking_page.py](test_paper1_marking_page.py) | Quy trình chỉnh: mẫu, nhãn, xem lại chung, R chuẩn, ba tiêu chí, chọn một lần; trang đánh dấu chỉ chứa tín hiệu đã lọc và cú pháp JavaScript đúng (cần `node`, không có thì bỏ qua) | Chỉ SYNTHETIC |
-| [test_paper1_models.py](test_paper1_models.py), [test_paper1_inference.py](test_paper1_inference.py) | Fold, Ridge, dự đoán ngoài fold; MAE theo người, giá trị p, Holm của bài 1 | Chỉ SYNTHETIC |
+| [test_paper1_tuning_tool.py](test_paper1_tuning_tool.py) | Các lệnh của `scripts/paper1_tuning_tool.py`: đi hết bốn lệnh cho cả hai phần của nhóm phát triển, chỉ nhận danh sách đúng SHA-256, cần bản kê Cổng B, thư mục ngoài repo, không ghi đè; lệnh `synthetic-demo` | Thư mục giống Aurora-BP tự tạo, nhãn đánh dấu mô phỏng |
+| [test_paper1_models.py](test_paper1_models.py), [test_paper1_inference.py](test_paper1_inference.py) | Fold, Ridge, dự đoán ngoài fold (so với cùng quy trình viết bằng scikit-learn); MAE theo người, giá trị p, Holm của bài 1 | Chỉ SYNTHETIC |
+| [test_paper1_simulation.py](test_paper1_simulation.py), [test_paper1_boundary.py](test_paper1_boundary.py) | Bộ mô phỏng của kiểm sai lầm loại I: so với một bản viết lại từng câu của SAP mục 7 bằng vòng lặp, với code phân tích chạy từng điểm một, và giữa các số tiến trình; các bước tìm biên | Chỉ SYNTHETIC |
+| [test_paper1_size_runs.py](test_paper1_size_runs.py) | Tập nguồn, báo cáo Cổng C, file mức quyết định và các lệnh của `scripts/paper1_size_check.py` | Thư mục giống Aurora-BP tự tạo bởi [aurora_bp_fixture.py](aurora_bp_fixture.py); các lượt mô phỏng thay bằng số tự đặt |
 
 Mock trong `test_pulsedb.py` chưa chứng minh reader đọc đúng mọi file PulseDB
 thật. Kết quả test không chứng minh split PulseDB, calibration hoặc phần cứng đã

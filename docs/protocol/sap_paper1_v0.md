@@ -41,9 +41,11 @@
 >   cách gộp tiêu chí 1, số nhịp tối thiểu của tiêu chí 2 và 3; bản ghi của P11), 6 (hàm mất mát của
 >   Ridge), 7 (cách rút bootstrap, luồng con và thứ tự rút, cách tìm biên), 8 (lặp lại khi trượt xác
 >   nhận; cách báo khi chỉ mô tả), 12 (bản sửa sau khóa là file riêng, theo từng bộ).
-> - **Sửa 2026-12-23 (chốt):** mục 2 (nhật ký mở nhãn ghi trước khi đọc nhãn), 5 (vị trí thống nhất
->   khi xem lại R, sườn của R chuẩn gộp từ nhiều dấu, làm rõ hai số báo thêm ở điểm 4), 12 (hai dòng
->   bắt buộc trong file bản sửa).
+> - **Sửa 2026-12-23 (chốt):** mục 2 (nhật ký mở nhãn ghi trước khi đọc nhãn; ba file của kiểm sai
+>   lầm loại I ở Cổng C; tên khóa của `diagnostics`; tìm lại biên khi kiểm file mức quyết định), 5 (vị
+>   trí thống nhất khi xem lại R, sườn của R chuẩn gộp từ nhiều dấu, làm rõ hai số báo thêm ở điểm 4),
+>   7 (ghi rõ các chỗ còn đọc được hai cách khi viết code mô phỏng), 12 (hai dòng bắt buộc trong file
+>   bản sửa).
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -180,7 +182,10 @@ bài 1 mục 5.1 có chỗ nào khác quy tắc này thì theo SAP.
   phần giữ lại ở mục 5), không nhận danh sách truyền thẳng; giai đoạn của bộ đọc đặt một lần lúc tạo
   và không đổi được sau đó (sửa 2026-12-20). Từ Cổng B trở đi (chạy thử, pha đếm, pha phân tích) bộ
   đọc chỉ nhận danh sách của **cả** nhóm phát triển: với danh sách một phần, những người còn lại của
-  nhóm sẽ bị tính là người được chấm (chốt 2026-12-23). Với người khác chỉ chạy kiểm toàn vẹn tự động
+  nhóm sẽ bị tính là người được chấm (chốt 2026-12-23). Quy trình chỉnh (mục 5) chạy sau khi đã kiểm
+  bản kê Cổng B nhưng vẫn dùng giai đoạn trước Cổng B của bộ đọc, với danh sách của phần đang làm
+  (phần chỉnh hay phần giữ lại): phần kia của nhóm và mọi người được chấm đều bị từ chối (chốt
+  2026-12-23). Với người khác chỉ chạy kiểm toàn vẹn tự động
   (mở được file, số mẫu, tần số, tên cột) và chỉ in số đếm đạt / không đạt; nhật ký và thông báo lỗi
   không chứa giá trị tín hiệu;
 - **từ bản kê Cổng B tới bản kê Cổng C (thêm 2026-12-10):** người ngoài nhóm phát triển chỉ được đọc
@@ -216,7 +221,8 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   trong thông báo lỗi, nhật ký (chốt 2026-12-08); test dùng giá trị cấm tổng hợp, kể cả dòng hỏng và
   nội dung của ngoại lệ.
 - Quy tắc lần cuff hợp lệ (mục 3.1) chỉ chạy trong lần mở nhãn, sau lần chạy thử của Cổng C. Số
-  người đếm trước đó là cận trên của bước lọc này. Lần mở nhãn có hai pha (sửa 2026-12-10). Pha
+  người đếm trước đó là cận trên của bước lọc này khi mỗi người chỉ có một ứng viên mốc (mục 7; sửa
+  2026-12-23). Lần mở nhãn có hai pha (sửa 2026-12-10). Pha
   đếm áp quy tắc này và chỉ xuất số người và số hàng chấm theo người (chia theo ngày; với CAS-BP
   kèm cấu trúc cuff dùng chung giữa các hàng còn chấm được, sửa 2026-12-17), không xuất nhãn, đặc trưng
   hay kết quả nào, để chạy kiểm sai lầm loại I ở n thật (mục 7). Pha phân tích chỉ chạy sau khi
@@ -247,13 +253,31 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   ghi, không chuẩn hóa. Bản kê Cổng B và Cổng C là JSON UTF-8, LF, lưu cùng dữ liệu, ngoài Git (bản kê
   Cổng C ghi commit khóa code nên không nằm trong commit đó). Bản kê Cổng C **bắt buộc** ghi thêm
   SHA-256 của file cấu hình tín hiệu (mục 5, quy trình chỉnh điều 4 và 5), kể cả khi không đạt tiêu
-  chí kỹ thuật; file này tách khỏi config phân tích của Cổng B (sửa 2026-12-22).
+  chí kỹ thuật; file này tách khỏi config phân tích của Cổng B (sửa 2026-12-22). Bắt buộc cả
+  `source_pool_sha256`, SHA-256 của tập nguồn dưới đây (chốt 2026-12-23).
 - Một lần chạy chỉ nạp một bộ; test chặn nạp hai nguồn trong cùng một tiến trình.
 - Lần chạy thử dùng nhãn tổng hợp sinh từ seed, không hoán vị nhãn thật (hoán vị cần đọc nhãn
   thật).
 - Mỗi lần mở nhãn ghi nhật ký: commit, thời điểm, SHA-256 của đầu vào và config. Dòng nhật ký ghi ra
   đĩa trước khi đọc nhãn và file nhật ký chỉ nối thêm, nên lần chạy hỏng giữa chừng vẫn để lại dấu
   (chốt 2026-12-23).
+- **Ba file của kiểm sai lầm loại I ở Cổng C (chốt 2026-12-23).** JSON UTF-8, xuống dòng LF, ngoài
+  Git, lập ở cùng một commit với cây làm việc sạch; mỗi file ghi commit đó.
+  - `paper1-dry-run-v1`: số đếm của lần chạy thử; số người có hàng chấm trong đó là n_C (mục 7).
+  - `paper1-source-pool-v1`: tập nguồn (mục 7), lập một lần khi đã có cấu hình tín hiệu và dùng cho cả
+    hai lần chạy kiểm. Mỗi người phát triển có cặp mốc–hàng chấm theo cấu trúc file là một phần tử:
+    mã, số hàng dùng được từng ngày (0 khi tín hiệu không cho cặp nào) và sáu đầu vào của từng hàng
+    (biến thời gian, bốn đặc trưng PPG, ΔPAT); CAS-BP thêm cặp hàng chia lần cuff. File có giá trị
+    của từng người nên lưu cùng dữ liệu, không đăng; SHA-256 của nó ghi trong báo cáo Cổng C, trong
+    bản kê Cổng C và trong `diagnostics` của file mức quyết định (khi khối này khác `null`).
+  - `paper1-gate-c-size-v1`: kết quả kiểm ở n_C và ⌈0,6 n_C⌉ (cùng các trường như file mức quyết
+    định), kiểm ở c = 0 và k = 0, bảng khả năng phát hiện và f_signal (mục 7). Chỉ có số tổng hợp nên
+    đăng nguyên file lên OSF.
+
+  Lần quyết định chỉ nhận tập nguồn có SHA-256 ghi trong bản kê Cổng C và lập ở đúng commit khóa
+  code; pha phân tích so SHA-256 trong file mức quyết định với bản kê đó. Đổi code sau khi lập thì
+  lập lại cả ba file. Lý do: đặc trưng của tập nguồn phụ thuộc code xử lý tín hiệu, nên file cũ có
+  thể không còn là đặc trưng của code đã khóa.
 - **Hai file của lần mở nhãn (chốt 2026-12-17).** Cả hai là JSON UTF-8, xuống dòng LF, khóa sắp
   xếp, một file mỗi bộ dữ liệu. SHA-256 tính trên đúng các byte của file đã ghi; không cần sinh lại
   file để khớp hash.
@@ -296,23 +320,27 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
     đúng cấu trúc cuff dùng chung của các hàng còn chấm được. Lúc đọc file để mô phỏng hay phân tích,
     code kiểm lại fold, chỉ số và dạng của các cặp (chốt 2026-12-23).
   - *Tên khóa của file mức quyết định (chốt 2026-12-20).* Mức và ngưỡng ghi dạng chuỗi thập phân như
-    trong SAP (ví dụ `"0.025"`, `"0.01125"`) để so khớp lưới không qua số thực; tỷ lệ không lưu, chỉ
-    lưu số lượt và tính lại.
+    trong SAP (ví dụ `"0.025"`, `"0.01125"`) để so khớp lưới không qua số thực; `size_runs` và
+    `false_claims` không lưu tỷ lệ, chỉ lưu số lượt để tính lại.
     - định danh: `schema_version` (`"paper1-decision-level-v1"`), `dataset`, `protocol`
       (`"oscillometric"` hay `"cas_bp"`), `counts_file_sha256`, `gate_c_manifest_sha256`,
       `git_commit`, `seeds` (`boundary` 20261214, `check` 20261215, `confirm` 20261216);
     - cỡ mẫu: `n_subjects` (số mã trong khối của file đếm; mọi mã vào cấu trúc mô phỏng, kể cả mã có
       mọi số đếm bằng 0, mục 7), `n_with_rows` (số mã có ít nhất một hàng chấm), `n_rows`,
-      `n_source_subjects` (số người nguồn khác nhau);
+      `n_source_subjects` (số người nguồn khác nhau; không vượt số người của nhóm phát triển, bằng 0
+      khi tập nguồn rỗng, `null` khi không đạt tiêu chí kỹ thuật; ghi rõ 2026-12-23);
     - `boundaries`: một phần tử cho mỗi (ρ, đầu ra, kịch bản) gồm `rho`, `outcome` (`"sbp"`,
       `"dbp"`), `scenario` (1, 2), `parameter` (`"c"`, `"k"`), `c`, `k` (giá trị dùng ở biên, cả
       hai), `estimate`, `mc_se`, `mc_lower95`, `mc_upper95` (mỗi cận là cận một phía 95 %, mục 7),
       `bracketed` (`false` khi không có điểm U của mục 7), `bracket_lower_value` (điểm L của mục 7, có
       cận dưới > 0; `null` khi không có điểm như vậy và lưới tinh bắt đầu từ 0; sửa 2026-12-22), `grid`
       (mọi điểm đã chạy: `stage` `"coarse"`, `"fine"` hay `"extension"`, `value`,
-      `n_runs`, `estimate`, `mc_se`, `mc_lower95`, `mc_upper95`) và `leave_largest_source_out`
-      (`value`, `estimate`, `mc_se`). Không kẹp được biên thì `c`, `k` ứng với biên là `null` và
-      `bracketed` = `false`;
+      `n_runs`, `estimate`, `mc_se`, `mc_lower95`, `mc_upper95`), `sign_changes` (số lần đổi dấu
+      của mục 7; thêm 2026-12-23) và `leave_largest_source_out` (`value`, `estimate`, `mc_se`). Không
+      kẹp được biên thì `c`, `k` và các ước lượng ở biên là `null` và `bracketed` = `false`. Đã tìm
+      biên thì luôn đủ 8 phần tử, theo thứ tự ρ, đầu ra, kịch bản; kịch bản 2 không chạy vì kịch bản
+      1 chưa kẹp được biên thì có `grid` rỗng và `sign_changes` = `null`. `leave_largest_source_out`
+      là `null` khi tập nguồn chỉ có một người hay khi có biên chưa kẹp được (ghi rõ 2026-12-23);
     - `size_runs`: một phần tử cho mỗi (bộ seed `"check"` hay `"confirm"`, ρ, đầu ra, kịch bản, a) gồm
       `seed_set`, `rho`, `outcome`, `scenario`, `a`, `n_runs` (2 000), `n_reject`, `cp_upper` (cận
       trên một phía 95 % Clopper–Pearson). a chạy qua 12 giá trị khác nhau của {2,5 %; 1,25 %} và
@@ -328,14 +356,22 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
       thử α′ nhỏ hơn trên bộ seed xác nhận;
     - `diagnostics`: SD của tổng bốn đặc trưng và R² của ΔPAT theo bốn đặc trưng cùng biến thời gian
       (bộ sinh, mục 7); tỷ lệ tuyên bố sai của cả quy trình ở hai kịch bản theo bộ seed và ρ; thời
-      gian chạy. Kiểm ở c = 0, k = 0 và khả năng phát hiện chỉ chạy ở Cổng C, không chạy lại ở n thật;
+      gian chạy. Kiểm ở c = 0, k = 0 và khả năng phát hiện chỉ chạy ở Cổng C, không chạy lại ở n thật.
+      Tên khóa (chốt 2026-12-23): `sd_sum_ppg_features`, `r2_pat_on_ppg_and_time` (`null` khi ΔPAT
+      không đổi), `n_estimable_subjects` (số người mô phỏng có dự đoán theo fold và N_train của mục 6),
+      `source_pool_sha256`, `false_claims` và `elapsed_seconds`. `false_claims` có một phần tử cho mỗi
+      (bộ seed, ρ, kịch bản, mức α của danh nghĩa và lưới α′) gồm `seed_set`, `rho`, `scenario`,
+      `alpha`, `n_runs`, `n_false`; `null` khi dừng vì chưa kẹp được biên. Ba lý do dừng trước đó
+      thì cả `diagnostics` là `null`;
     - kết quả: `status` (`"nominal"`, `"alpha_prime"`, `"descriptive_only"`), `reason_code` (`null`
       khi `nominal`; `"nominal_failed"` khi `alpha_prime`; khi `descriptive_only` một trong
       `"technical_acceptance_failed"` (xét trước mọi lý do khác), `"empty_source_pool"`,
       `"no_estimable_subjects"` (mục 7; thêm 2026-12-22), `"boundary_not_bracketed"`,
       `"no_alpha_prime_candidate"`, `"alpha_prime_confirmation_failed"`), `alpha_one_sided`
       (`"0.025"`, α′ hay `null`), `holm_levels` (`[α / 2, α]` hay `null`). Phần không chạy được vì lý
-      do trong `reason_code` để `null`.
+      do trong `reason_code` để `null`. Bốn lý do dừng xét theo thứ tự đã liệt kê: không đạt tiêu
+      chí kỹ thuật, tập nguồn rỗng, không ai ước lượng được, chưa kẹp được biên; ghi lý do đầu tiên
+      đúng (ghi rõ 2026-12-23).
   - Trước khi chạy pha phân tích, một người đối chiếu SHA-256 sẽ nhập với bản đã đăng OSF và ghi
     kết quả đối chiếu vào nhật ký: ai đối chiếu, ngày nào (không trước ngày lập bản ghi cho phép mở
     nhãn), giá trị đọc trên OSF (ghi rõ 2026-12-23). Pha phân tích tính lại SHA-256 của file mức quyết định và so với
@@ -347,8 +383,12 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
     `boundary_not_bracketed`); `reason_code` là `technical_acceptance_failed` khi và chỉ khi
     `technical_acceptance` của file cấu hình tín hiệu khác `"passed"` (thêm 2026-12-22); tính lại
     `cp_upper`, `criteria`, `alpha_prime_search`, `status` và mức từ `n_reject`, `n_runs` theo quy
-    tắc của mục 7, α′ phải thuộc lưới. Hash chỉ xác nhận đúng file, không xác nhận phép tính trong
-    file. Lệch bất kỳ điểm nào thì dừng toàn bộ, không chạy cả phần mô tả. File hợp lệ có `status`
+    tắc của mục 7, α′ phải thuộc lưới. Thêm (chốt 2026-12-23): tìm lại từng biên theo các bước của mục
+    7 trên bảng lưới đã ghi và so mọi số; tính lại số người ước lượng được từ file đếm, nên khi
+    không dừng vì hai lý do xét trước, `reason_code` là `no_estimable_subjects` khi và chỉ khi số đó
+    bằng 0; số lượt tuyên bố sai không vượt số lượt chạy và tổng số lượt bác bỏ của SBP và DBP ở
+    α / 2, không giảm khi α tăng. Hash chỉ xác nhận đúng file, không xác nhận phép
+    tính trong file. Lệch bất kỳ điểm nào thì dừng toàn bộ, không chạy cả phần mô tả. File hợp lệ có `status`
     = `descriptive_only` thì chỉ báo mô tả theo mục 8, không chạy phép kiểm.
 
 ## 3. Dữ liệu và tập phân tích
@@ -689,10 +729,12 @@ phát, không phải giá trị khóa.
   3. *Đúng một kết quả:* trên phần chỉnh, cấu hình đầu tiên theo thứ tự ưu tiên đạt mọi tiêu chí (mặc
      định đứng đầu) được chọn; chỉ cấu hình đó được kiểm **một lần** trên phần giữ lại. Trượt thì
      không thử cấu hình khác, kể cả khi còn cấu hình khác đạt trên phần chỉnh, và làm theo điều 5. Mọi
-     cấu hình đã thử ghi vào nhật ký kèm kết quả tổng hợp. Ngay trước khi chấm phần giữ lại, code ghi
-     cạnh danh sách mẫu của phần đó một file nêu cấu hình được kiểm và SHA-256 của mọi đầu vào và của
-     code. Đã có file này thì chỉ được chạy lại đúng lần kiểm đó, ví dụ sau khi máy dừng giữa chừng;
-     cấu hình, bản đánh dấu hay code khác thì code từ chối (thêm 2026-12-23).
+     cấu hình đã thử ghi vào nhật ký kèm kết quả tổng hợp. Tín hiệu của phần giữ lại chỉ mở khi phần
+     chỉnh đã có R chuẩn khóa. Ngay trước khi chấm phần giữ lại, code ghi một file nêu cấu hình được
+     kiểm, hướng PPG (P11) và SHA-256 của mọi đầu vào (kể cả tín hiệu) và của code. File nằm cạnh
+     danh sách người của phần giữ lại (giao thức dao động kế), nên làm lại ở thư mục khác vẫn gặp nó.
+     Đã có file này thì chỉ được chạy lại đúng lần kiểm đó, ví dụ sau khi máy dừng giữa chừng; cấu
+     hình, tín hiệu, bản đánh dấu hay code khác thì code từ chối (thêm 2026-12-23).
   4. *Hạn:* SHA-256 của file cấu hình tín hiệu (cấu hình được chọn, hay cấu hình theo điều 5) đăng OSF
      **trước lần chạy thử đầu tiên trên người được chấm** (kế hoạch bài 1, Tuần 17), vì lần chạy thử
      xuất số người và trạng thái (mục 2) có thể ảnh hưởng tới việc chọn; bản kê khóa của Cổng C dẫn
@@ -845,10 +887,12 @@ phát, không phải giá trị khóa.
     gian trơ của P3; có thể là hai dấu trên cùng một QRS). Mỗi R được xem lại có một trong ba kết
     luận: *R thật* (một vị trí thống nhất; hai dấu của cùng một nhịp gộp thành một), *không phải R*,
     hay *không phân định được* (không là R chuẩn). Vị trí thống nhất phải cách mọi R không thuộc diện
-    xem lại ít nhất 0,4 s; hai vị trí thống nhất cách nhau ≤ 15 ms là cùng một nhịp nên phải gộp (chốt
-    2026-12-23). Không bỏ một R chỉ vì một người đánh, vì như vậy sẽ che nhịp khó. Danh sách R chuẩn
-    khóa trước khi chạy bộ tìm trên mẫu của phần đó; mỗi bản ghi dùng 10 R chuẩn đầu tiên từ t₀. Báo
-    số R theo từng kết luận.
+    xem lại ít nhất 0,4 s, cách dấu đang xem dưới 0,4 s và không nằm sau đầu sườn đã đánh cho dấu đó;
+    hai vị trí thống nhất cách nhau ≤ 15 ms là cùng một nhịp nên phải gộp (chốt 2026-12-23). Không bỏ
+    một R chỉ vì một người đánh, vì như vậy sẽ che nhịp khó. Danh sách R chuẩn khóa trước khi chạy bộ
+    tìm trên mẫu của phần đó; mỗi lần dùng, code dựng lại nó từ hai bản đánh và bản xem lại, khác thì
+    từ chối (thêm 2026-12-23). Mỗi bản ghi dùng 10 R chuẩn đầu tiên từ t₀. Báo số R theo từng kết
+    luận.
   - *Sườn đồng thuận* (tiêu chí 2, 3): hai khoảng của cùng một R chuẩn chồng nhau ít nhất 50 % độ dài
     khoảng ngắn hơn; khoảng đồng thuận là phần giao. R chuẩn gộp từ nhiều dấu của cùng một người thì
     sườn của người đó là sườn đi với dấu gần vị trí thống nhất nhất, hòa thì dấu sớm hơn (chốt
@@ -1082,8 +1126,11 @@ phát, không phải giá trị khóa.
     trưng PPG + c × ΔPAT) + nhiễu; SBP và DBP tương quan ρ ∈ {0; 0,6}. Mỗi bộ (Aurora-BP, CAS-BP)
     kiểm riêng với nhóm phát triển của nó;
   - cỡ mẫu (sửa 2026-12-10): ở Cổng C chạy ở n_C (số người của tập chấm đếm ở lần chạy thử, trước
-    quy tắc cuff hợp lệ, mục 2, nên là cận trên của n thật) và ở ⌈0,6 n_C⌉, để biết sớm mức có giữ
-    không. Lần quyết định chạy ở n thật, với mọi n: pha đếm của lần mở nhãn (mục 2) chỉ xuất số
+    quy tắc cuff hợp lệ, mục 2) và ở ⌈0,6 n_C⌉, để biết sớm mức có giữ không. Ở giao thức dao động
+    kế, mỗi người chỉ có một ứng viên mốc nên n_C là cận trên của n thật. Khi có nhiều ứng viên
+    (CAS-BP) thì không chắc: cuff không hợp lệ làm mốc chuyển sang ứng viên sau, và ứng viên này có
+    thể cùng hướng ECG với hàng chấm trong khi ứng viên đầu thì không (sửa 2026-12-23). Lần quyết
+    định chạy ở n thật, với mọi n: pha đếm của lần mở nhãn (mục 2) chỉ xuất số
     người và số hàng chấm theo người (file đếm, mục 2); code đã khóa chạy lại đặt biên và phép kiểm ở
     đúng cấu trúc đó (cách chia fold và quy tắc N_train, mục 6) với các bộ seed đã khóa, không dùng
     nhãn thật. Mức
@@ -1106,8 +1153,12 @@ phát, không phải giá trị khóa.
     nói đúng như vậy. Để kiểm phần nào giả định đó, báo thêm tỷ lệ bác bỏ của từng thành phần ở c =
     0 (kịch bản 1: ΔPAT không mang tín hiệu) và k = 0 (kịch bản 2: ΔBP chỉ là nhiễu), thường là hai
     điểm sâu về phía H₀ của mô hình sinh, ở n_C và ρ = 0, 2 000 lượt; tỷ lệ ở đó cao hơn ở biên quá
-    hai sai số chuẩn Monte Carlo của hiệu thì ghi vào bảng sai lệch và nêu trong bài. Báo thêm tỷ lệ
-    tuyên bố sai của cả quy trình ở hai kịch bản;
+    hai sai số chuẩn Monte Carlo của hiệu thì ghi vào bảng sai lệch và nêu trong bài. Kiểm này dùng bộ
+    seed kiểm, ở a = α / 2 và a = α; mỗi lượt có cùng số ngẫu nhiên với lượt ở biên nên hiệu tính theo
+    cặp từng lượt, sai số chuẩn là SD (ddof 1) của hiệu chia căn số lượt (ghi rõ 2026-12-23). Báo thêm
+    tỷ lệ tuyên bố sai của cả quy trình ở hai kịch bản: cả hai đầu ra cùng ở biên của kịch bản đó, một
+    lượt tính là tuyên bố sai khi có ít nhất một đầu ra được tuyên bố sau giao–hợp và Holm (ghi rõ
+    2026-12-23);
   - đặt biên (sửa 2026-12-10): kịch bản 1 chỉnh c với k = 1; kịch bản 2 chỉnh k với c giữ ở giá trị
     của kịch bản 1; riêng từng đầu ra. c = 0 không làm θ bằng 0 (thêm một đặc trưng không mang tín
     hiệu thường làm sai số ngoài mẫu tăng nhẹ). Trên bộ seed tìm biên, θ (hay θ⁰) là kỳ vọng của
@@ -1189,8 +1240,9 @@ phát, không phải giá trị khóa.
         không phụ thuộc số hàng của người;
     - z hóa cho bộ sinh (ghi rõ 2026-12-22): biến thời gian, bốn đặc trưng PPG và ΔPAT đều trừ trung
       bình rồi chia SD (ddof 0, không trọng số), tính trên mọi hàng của tập nguồn; cột có SD bằng 0 thì
-      z = 0. Biến thời gian của hàng đích dùng cùng trung bình và SD đó. Ridge vẫn z hóa lại trong từng
-      fold (mục 6);
+      z = 0. Biến thời gian của hàng đích dùng cùng trung bình và SD đó. Khi chạy lại điểm biên mà bỏ
+      người nguồn có nhiều hàng nhất, trung bình và SD tính lại trên các người nguồn còn lại (ghi rõ
+      2026-12-23). Ridge vẫn z hóa lại trong từng fold (mục 6);
     - nhãn: BP₀ thật SBP ~ N(125; 15²), DBP ~ N(78; 10²). ΔBP thật = k × (biến thời gian + tổng bốn
       đặc trưng PPG + c × ΔPAT) + γ × (BP₀ thật − trung bình)/SD + phần riêng của người N(0; 4²) cho
       SBP, N(0; 3²) cho DBP (CAS-BP thêm phần riêng của ngày N(0; 3²), N(0; 2²)). Mỗi hệ số của từng
@@ -1221,9 +1273,13 @@ phát, không phải giá trị khóa.
       3. *điểm L:* điểm thô gần U nhất, nằm trước U, có cận dưới > 0. Không có điểm như vậy thì L = 0 và
          báo rõ;
       4. *lưới tinh:* từ L tới U, kể cả hai đầu, bước 0,1 (c) hay 0,05 (k). Biên là điểm tinh đầu tiên,
-         đi từ L, có cận trên ≤ 0; luôn có, vì U là một điểm tinh.
+         đi từ L, có cận trên ≤ 0; luôn có, vì U là một điểm tinh. Điểm tinh trùng một điểm thô thì
+         giữ số của điểm thô: chạy lại cho đúng các số đó (ghi rõ 2026-12-23).
 
-      θ̂ đổi dấu nhiều lần dọc lưới thì vẫn theo các bước trên, báo số lần đổi dấu.
+      Kịch bản 2 cần biên c của kịch bản 1, nên chỉ chạy khi cả bốn biên của kịch bản 1 (hai ρ, hai đầu
+      ra) đều kẹp được (ghi rõ 2026-12-23).
+      θ̂ đổi dấu nhiều lần dọc lưới thì vẫn theo các bước trên, báo số lần đổi dấu. Số lần đó đếm trên
+      mọi điểm đã chạy, xếp theo giá trị, bỏ qua điểm có θ̂ đúng bằng 0 (ghi rõ 2026-12-23).
       *Lý do 2 000 lượt:* bản trước chạy 200 lượt và dừng khi SE ≤ 0,05 mmHg, nhưng SD của trung bình d_s
       (hay d⁰_s) giữa các lượt chỉ khoảng 0,02–0,10 mmHg, nên 200 lượt luôn đạt. Ít lượt thì điểm được
       chọn lệch về phía H₁ khoảng 1,645/√R lần SD đó: phép kiểm đúng mức 2,5 % sẽ bác bỏ khoảng 3,3 % ở
@@ -1237,7 +1293,13 @@ phát, không phải giá trị khóa.
       hơn. Bài ghi rõ giả định này, và rằng bộ sinh không có điểm nào chắc chắn thuộc H₀ nên cỡ tại
       θ = 0 chưa được kiểm trực tiếp;
     - tính toán: giữ nguyên CV lồng, 2 000 lượt kiểm độc lập ở mỗi biên và 10 000 bootstrap khi tính
-      p; chạy thử thời gian trên một điểm trước Cổng C, ghi vào nhật ký chạy;
+      p; chạy thử thời gian trên một điểm trước Cổng C, ghi vào nhật ký chạy.
+      Cài đặt (2026-12-23): `software/evaluation/paper1_simulation.py` (bộ sinh, các lượt chạy),
+      `paper1_boundary.py` (các bước tìm biên, dùng chung với phép kiểm file mức quyết định),
+      `paper1_size_runs.py` (tập nguồn, báo cáo Cổng C, file mức quyết định) và
+      `scripts/paper1_size_check.py`; test so bộ sinh với một bản viết lại từng câu của mục này bằng
+      vòng lặp. Thử trên tín hiệu tổng hợp ở 501 người, 12 tiến trình, một ρ: lưới thô của c mất 11 giây,
+      một lần kiểm ở hai biên mất 27 giây;
     - đọc kết quả (sửa 2026-12-22): các mức sai số và hệ số ở đây là giả định. Chúng đổi vị trí biên, độ
       mạnh của phép kiểm, và có thể đổi cả tỷ lệ bác bỏ tại biên. Mô phỏng chỉ kiểm mức tại các biên
       tìm được với đúng các giá trị này, theo giới hạn đã nêu ở "đại lượng kiểm".
@@ -1247,14 +1309,16 @@ phát, không phải giá trị khóa.
     mốc–hàng chấm dùng được (cuff hợp lệ và tín hiệu dùng được) trên mẫu số. Mẫu số chính: 501 người
     có cặp theo cấu trúc file, ngoài nhóm phát triển ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
     mục 7.4). Kịch bản phụ: 224 người qua `optical_quality` ≥ 0,65. Cả hai mẫu số trừ thêm người mất
-    theo quy tắc lần cuff đo lại (mục 3.2). Lưới f ∈ {0,5; 0,6; 0,7; 0,8; 0,9}, n = ⌊f × mẫu số⌋;
+    theo quy tắc lần cuff đo lại (mục 3.2); quy tắc đó không loại hàng nào (kiểm 2026-12-17) nên hai
+    mẫu số giữ nguyên (ghi rõ 2026-12-23). Lưới f ∈ {0,5; 0,6; 0,7; 0,8; 0,9}, n = ⌊f × mẫu số⌋;
   - bộ sinh, code, cách chia fold và quy tắc N_train như kiểm sai lầm loại I ở trên (người mô phỏng
     theo cách của Cổng C); ρ ∈ {0; 0,6};
   - kịch bản hiệu ứng: c và k dùng cùng một giá trị cho cả SBP và DBP trong một ô, nên xác suất qua
     Holm của đầu ra này tính với đầu ra kia ở cùng hệ số. Kịch bản 1: k = 1, c trên lưới thô của mục
     7; kịch bản 2: c giữ ở giá trị biên của kịch bản 1 tìm ở n_C trong kiểm sai lầm loại I (riêng
     từng đầu ra; hai đầu ra khác giá trị thì dùng giá trị lớn hơn cho cả hai), k trên lưới thô. Lưới
-    thô ở đây không mở rộng; chưa kẹp được biên ở n_C thì không chạy kịch bản 2 (ghi rõ 2026-12-22).
+    thô ở đây không mở rộng. Ở ρ nào chưa kẹp được biên c của cả hai đầu ra thì không chạy kịch bản
+    2; biên k không dùng ở đây nên không xét (sửa 2026-12-23).
     Ở mỗi ô báo θ̂, θ̂⁰ của từng đầu ra và sai số chuẩn Monte Carlo;
   - đọc lực: riêng từng đầu ra, từng kịch bản và từng ρ, nội suy tuyến tính xác suất tuyên bố theo
     θ̂ của đầu ra đó (kịch bản 1) hay theo θ̂⁰ (kịch bản 2), tại θ = −δ và θ = −2δ (δ ở mục 9; θ⁰
@@ -1267,7 +1331,8 @@ phát, không phải giá trị khóa.
     20261217, luồng con như mục này;
   - báo thêm f_signal trên nhóm phát triển với cấu hình đã chọn: tỷ lệ người có cặp mốc–hàng chấm
     có tín hiệu dùng được, mẫu số là người phát triển của giao thức có cặp theo cấu trúc file (phần
-    chỉnh và phần giữ lại gộp lại; khoảng bootstrap 95 % lấy cụm theo người). f_signal không gồm
+    chỉnh và phần giữ lại gộp lại; khoảng bootstrap 95 % lấy cụm theo người: cách rút ở đầu mục này,
+    phân vị 2,5 % và 97,5 % của tỷ lệ; ghi rõ 2026-12-23). f_signal không gồm
     phần mất do cuff, vì cuff còn che; phần đó chỉ biết sau khi mở nhãn.
 - **Độ nhạy:** CI percentile, BCa, bootstrap-t riêng, Student t riêng.
 - **Giới hạn (chốt 2026-12-02):** bootstrap trên dự đoán ngoài fold đã cố định coi d_s của các người
@@ -1433,7 +1498,7 @@ chốt qua phụ lục ở mục 2 (sửa 2026-12-22).
 | Chẩn đoán bất thường của cột `t` và của PAT trong bản ghi Aurora-BP; k nhịp mỗi khối, ngưỡng bước nhảy s, tỷ lệ bản ghi dưới 2k nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P8 và P12): k = 10, s = 20 ms, bước `t` 2 ms ± 0,02 ms; tỷ lệ bản ghi dưới 2k nhịp đo trên phần chỉnh. **Sửa 2026-12-20:** dung sai số học 10⁻⁹ s (P12) và 10⁻⁶ ms (P8); PAT cần ít nhất 20 nhịp; P8 áp cả CAS-BP; "t bất thường" kiểm trên cả file và bỏ cả đặc trưng PPG | Dạng sóng nhóm phát triển | Mục 5 |
 | m_MAD; định nghĩa bốn đặc trưng thêm của endpoint 14 (thêm 2026-12-10). m_MAD: **chốt 2026-12-13** m_MAD = 5 (mục 5, P7). Bốn đặc trưng của endpoint 14 đã định nghĩa ở mục 4.3 | Dạng sóng nhóm phát triển | Mục 4.3, 5 |
 | Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10). ~~Cách kiểm~~ **Xong 2026-12-17** (mục 3.2): không có nhóm trùng (`pid`, `phase`, `measurement`) ở cả hai giao thức; không nhận ra được lần đo lại, không loại hàng nào, nêu là giới hạn | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |
-| Thiết kế kiểm sai lầm loại I: ~~bộ sinh, lưới c và k, bước lưới, ba bộ seed~~ **chốt 2026-12-13** (mục 7, "Giá trị đăng ký"); ~~định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10)~~ **chốt 2026-12-17** (mục 2, "Hai file của lần mở nhãn"; cấu trúc người mô phỏng ở n thật, mục 7); tên khóa của hai file, pha đếm chạy trọn đường xử lý, xác nhận α′ một lần **chốt 2026-12-20** (mục 2, 7). **Sửa 2026-12-22:** cách tìm biên và số lượt mỗi điểm lưới, luồng con, cách rút bootstrap (mục 7) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
+| Thiết kế kiểm sai lầm loại I: ~~bộ sinh, lưới c và k, bước lưới, ba bộ seed~~ **chốt 2026-12-13** (mục 7, "Giá trị đăng ký"); ~~định dạng file đếm và file mức quyết định của hai pha mở nhãn (thêm 2026-12-10)~~ **chốt 2026-12-17** (mục 2, "Hai file của lần mở nhãn"; cấu trúc người mô phỏng ở n thật, mục 7); tên khóa của hai file, pha đếm chạy trọn đường xử lý, xác nhận α′ một lần **chốt 2026-12-20** (mục 2, 7). **Sửa 2026-12-22:** cách tìm biên và số lượt mỗi điểm lưới, luồng con, cách rút bootstrap (mục 7). **Cài 2026-12-23:** code chạy kiểm và ba file của Cổng C (mục 2, 7) | Đăng ký cùng SAP; chạy ở Cổng C và ở n thật trước pha phân tích | Mục 2, 7, 8 |
 | ~~N_train của tập học ngoài và trong (thêm 2026-12-10)~~ **Chốt 2026-12-13: 20 người** cho cả fold ngoài và fold trong, kèm điều kiện đủ năm fold trong để chọn α | Như đề xuất; không dùng dữ liệu chấm. Với 60 người đạt, fold ngoài học trên khoảng 48 người, fold trong khoảng 38–39 | Mục 6 |
 | Định dạng bản kê khóa và file khóa môi trường; bộ đọc chặn theo mã người, kể cả giai đoạn từ Cổng B tới Cổng C (thêm 2026-12-10). **Tách 2026-12-17:** trước Cổng B cần mã bộ đọc chặn người được chấm có test (mục 5, quy trình chỉnh điều 1) và bản kê Cổng B; định dạng bản kê Cổng C và file khóa môi trường hoàn thiện trước Cổng C. **Chốt 2026-12-20:** cách tính SHA-256 (file trong Git chuẩn hóa LF, file ngoài Git theo byte), bản kê ngoài Git; danh sách nhóm phát triển chỉ nhận theo SHA-256, giai đoạn bộ đọc không đổi được; bản ghi cho phép mở nhãn Aurora-BP (`paper1-release-v1`). **Sửa 2026-12-22:** bản ghi này có thêm trạng thái `excluded`; bản kê Cổng C liệt kê bản sửa sau khóa và bắt buộc có hash của file cấu hình tín hiệu | Code và test | Mục 2, 5 |
 | Ban truy cập CAS-BP xác nhận năm điểm vượt chữ đề cương (thêm 2026-12-10) | Thư trả lời; điểm không được xác nhận làm theo mục 1 | Mục 1 |
