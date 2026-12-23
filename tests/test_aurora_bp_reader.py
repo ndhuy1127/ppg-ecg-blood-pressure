@@ -1,6 +1,6 @@
-"""Tests for the blinded Aurora-BP reader, SHA-256 inventory, and Paper 1 guard.
+"""Tests for the blinded Aurora-BP reader and its SHA-256 inventory.
 
-Covers SAP paper 1 sections 2, 3.1, 3.2, 5, 6 and 7 (updated 2026-12-20):
+Covers SAP paper 1 sections 2, 3.1, 3.2, 5 and 6 (updated 2026-12-23):
 - synthetic forbidden values (BP, observer columns, pressure_quality, non-dev
   duration, waveform pressure, features.tsv rows, participants.tsv rows),
   including malformed rows, tab-scan allowlist extraction (never slicing
@@ -11,32 +11,28 @@ Covers SAP paper 1 sections 2, 3.1, 3.2, 5, 6 and 7 (updated 2026-12-20):
 - non-dev structural waveform integrity check (never parses signal values to
   floats) and ``features.tsv`` missing-header rejection;
 - direct streaming from ZIP archives with zero disk extraction;
-- Gate B / Gate C raw-byte manifest hashing (no LF normalisation), mandatory
-  expected hashes, internal repo/Python/package resolution;
-- ``paper1-release-v1`` (CAS-BP waiting rule) before both Phase 1 & Phase 2;
-- Phase-1 full-pipeline ``run_aurora_unblinded_count`` across both protocols
-  using ``paper1_models.outer_folds`` (seed 20261209) writing ONLY the combined
-  ``paper1-unmask-counts-v1`` file and audit log (zero cuff-failure summaries);
-- ``verify_decision_level`` recomputing Clopper-Pearson upper bounds, criteria
-  (a)/(b), alpha' grid search, confirmation, and ``status`` from 192 size_runs;
+- the Gate B -> C dry run: the locked pipeline itself, counts by fixed words only;
+- the count phase and the analysis phase on complete synthetic recordings: log
+  entry on disk before the first label, labels of the development group never
+  parsed, one selection of rows shared with the dry run;
 - process-level single-source guard blocking a second dataset in one process.
+
+The locks themselves (manifests, amendments, release record, decision file) are
+tested in ``test_paper1_guard.py``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import date
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
-import platform
-import subprocess
+from types import SimpleNamespace
 import zipfile
 
 import numpy as np
 import pytest
 
-from software._provenance import text_file_sha256
 import software.data_io.aurora_bp as aurora_mod
 from software.data_io.aurora_bp import (
     SEED_OUTER,
@@ -44,6 +40,8 @@ from software.data_io.aurora_bp import (
     AuroraBPReader,
     InventoryError,
     MeasurementRecord,
+    ParticipantRecord,
+    VisitRecord,
     _split_checked_row,
     draw_dev_pids,
     format_dev_pid_list,
@@ -52,22 +50,14 @@ from software.data_io.aurora_bp import (
     is_extreme_cuff,
     is_valid_cuff,
     load_dev_pid_list,
+    primary_candidates,
+    row_exclusion,
     run_aurora_unblinded_count,
+    select_scored_rows,
 )
 import software.data_io.paper1_guard as guard_mod
 from software.data_io.paper1_guard import (
-    DECISION_LEVEL_SCHEMA,
-    ENV_LOCK_SCHEMA,
-    EXPECTED_OUTCOMES,
-    EXPECTED_RHOS,
-    EXPECTED_SCENARIOS,
-    EXPECTED_SEED_SETS,
-    EXPECTED_SEEDS,
-    EXPECTED_SIZE_A_VALUES,
-    GATE_B_SCHEMA,
-    GATE_C_SCHEMA,
-    RELEASE_RECORD_SCHEMA,
-    SIZE_N_RUNS,
+    UNBLIND_LOG_SCHEMA,
     UNMASK_COUNTS_SCHEMA,
     AccessStage,
     BlindingViolationError,
@@ -75,15 +65,11 @@ from software.data_io.paper1_guard import (
     LockManifestError,
     active_dataset_source,
     claim_dataset_source,
-    clopper_pearson_upper_95,
     reset_dataset_source,
     sha256_bytes_file,
-    verify_decision_level,
-    verify_gate_b_manifest,
-    verify_release_record,
-    write_canonical_json,
 )
 from software.evaluation.paper1_models import outer_folds as model_outer_folds
+from tests.paper1_lock_fixture import CONFIG_PATH, LockedRepo
 
 
 FORBIDDEN_SENTINELS = (
@@ -169,6 +155,11 @@ def _register_dev_lists(monkeypatch, osc_sha: str, ausc_sha: str) -> None:
             "auscultatory": frozenset({ausc_sha}),
         },
     )
+    monkeypatch.setattr(
+        aurora_mod,
+        "FULL_DEV_LIST_SHA256",
+        {"oscillometric": osc_sha, "auscultatory": ausc_sha},
+    )
 
 
 def _build_synthetic_aurora_dir(
@@ -179,7 +170,12 @@ def _build_synthetic_aurora_dir(
     protocol: str = "oscillometric",
     full_waveforms: bool = False,
 ) -> dict:
-    """Create a synthetic Aurora-BP directory with forbidden sentinels embedded."""
+    """Create a synthetic Aurora-BP directory with forbidden sentinels embedded.
+
+    The cuffs of the development group are never read, so they are sentinels even
+    with ``numeric_bp``. ``full_waveforms`` gives 112 s recordings and a fourth person
+    whose return file holds text where a number belongs.
+    """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "o" if protocol == "oscillometric" else "a"
     pid_dev = f"{prefix}00001"
@@ -203,8 +199,7 @@ def _build_synthetic_aurora_dir(
         encoding="utf-8",
     )
 
-    sbp_dev = "118.0" if numeric_bp else "FORBIDDEN_SBP_991"
-    dbp_dev = "76.0" if numeric_bp else "FORBIDDEN_DBP_882"
+    sbp_dev, dbp_dev = "FORBIDDEN_SBP_991", "FORBIDDEN_DBP_882"
     sbp_1 = "124.5" if numeric_bp else "FORBIDDEN_SBP_991"
     dbp_1 = "81.0" if numeric_bp else "FORBIDDEN_DBP_882"
     sbp_2_bad = "70.0" if numeric_bp else "FORBIDDEN_SBP_991"
@@ -246,6 +241,15 @@ def _build_synthetic_aurora_dir(
         f"{pid_eval_1}\treturn\tSitting arm lap\t{e1_ret_dt}\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.85\t{wf_e1_ret}\t1",
         f"{pid_eval_1}\treturn\tSitting arm down\t2018-01-02 11:05:00\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t-1\t\t0",
     ]
+    broken = {
+        phase: f"measurements_{protocol}/{prefix}00004/{prefix}00004.{phase}.Sitting arm lap.tsv"
+        for phase in ("initial", "return")
+    }
+    if full_waveforms:
+        rows += [
+            f"{prefix}00004\t{phase}\tSitting arm lap\t2018-01-0{day} 08:30:00\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.80\t{broken[phase]}\t1"
+            for day, phase in enumerate(("initial", "return"), start=1)
+        ]
     (root / f"measurements_{protocol}.tsv").write_text(
         "\n".join(rows) + "\n", encoding="utf-8"
     )
@@ -266,6 +270,13 @@ def _build_synthetic_aurora_dir(
             wf_e2_ret,
         ):
             zf.writestr(member, wf_text)
+        if full_waveforms:
+            zf.writestr(broken["initial"], wf_text)
+            zf.writestr(
+                broken["return"],
+                "t\tekg\toptical\tpressure\taccel_x\taccel_y\taccel_z\n"
+                "0.000\tSECRET_SIGNAL_12345\t1.0\tFORBIDDEN_PRESSURE_444\t0\t0\t1\n",
+            )
 
     # Counterpart auscultatory protocol (with a valid seated pair when full_waveforms=True).
     other = "auscultatory" if protocol == "oscillometric" else "oscillometric"
@@ -281,7 +292,7 @@ def _build_synthetic_aurora_dir(
     a_dbp = "78.0" if numeric_bp else "FORBIDDEN_DBP_882"
     (root / f"measurements_{other}.tsv").write_text(
         f"{header}\n"
-        f"{a_dev}\tinitial\tSeated calibration 1\t2018-01-01 08:00:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t\t0\n"
+        f"{a_dev}\tinitial\tSeated calibration 1\t2018-01-01 08:00:00\t{sbp_dev}\t{dbp_dev}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t\t0\n"
         f"{a_eval}\tinitial\tCalibration start 1\t2018-01-01 08:05:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t\t0\n"
         f"{a_eval}\tinitial\tSeated calibration 1\t2018-01-01 08:20:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t{a_init_wf}\t1\n"
         f"{a_eval}\treturn\tTemporal seated challenge 1\t2018-01-02 09:20:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t{a_ret_wf}\t1\n",
@@ -312,157 +323,6 @@ def _build_synthetic_aurora_dir(
         "dev_list_sha256": osc_sha,
         "dev_list_ausc": dev_list_ausc,
         "dev_list_ausc_sha256": ausc_sha,
-    }
-
-
-def _git(repo: Path, *args: str) -> str:
-    return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
-
-
-def _make_size_runs(
-    *,
-    check_reject_by_a: Mapping[str, int] | None = None,
-    confirm_reject_by_a: Mapping[str, int] | None = None,
-) -> list[dict]:
-    """Build a complete 192-entry ``size_runs`` list with exact Clopper-Pearson bounds."""
-    default_check = {a: 20 for a in EXPECTED_SIZE_A_VALUES}
-    default_confirm = {a: 20 for a in EXPECTED_SIZE_A_VALUES}
-    if check_reject_by_a:
-        default_check.update(check_reject_by_a)
-    if confirm_reject_by_a:
-        default_confirm.update(confirm_reject_by_a)
-
-    entries = []
-    for seed_set in EXPECTED_SEED_SETS:
-        mapping = default_check if seed_set == "check" else default_confirm
-        for rho in EXPECTED_RHOS:
-            for outcome in EXPECTED_OUTCOMES:
-                for scenario in EXPECTED_SCENARIOS:
-                    for a_str in sorted(EXPECTED_SIZE_A_VALUES):
-                        x = int(mapping[a_str])
-                        entries.append(
-                            {
-                                "seed_set": seed_set,
-                                "rho": rho,
-                                "outcome": outcome,
-                                "scenario": scenario,
-                                "a": a_str,
-                                "n_runs": SIZE_N_RUNS,
-                                "n_reject": x,
-                                "cp_upper": clopper_pearson_upper_95(x, SIZE_N_RUNS),
-                            }
-                        )
-    return entries
-
-
-def _create_locked_git_repo(tmp_path: Path, monkeypatch) -> dict:
-    """Create a real temporary git repo with Gate B, Gate C, env lock & release record."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _git(repo, "init")
-    _git(repo, "config", "user.email", "test@example.com")
-    _git(repo, "config", "user.name", "Test User")
-
-    sap = repo / "docs/protocol/sap_paper1_v0.md"
-    sap.parent.mkdir(parents=True)
-    sap.write_text("# SAP Paper 1 locked\n", encoding="utf-8")
-
-    cfg = repo / "configs/analysis/paper1_v1.json"
-    cfg.parent.mkdir(parents=True)
-    cfg.write_text('{"version": "paper1-v1"}\n', encoding="utf-8")
-
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "chore: lock gate b sap and config")
-    sap_commit = _git(repo, "rev-parse", "HEAD")
-
-    manifests_dir = tmp_path / "osf_manifests"
-    manifests_dir.mkdir()
-    gate_b_path = manifests_dir / "gate_b_manifest.json"
-    gate_b_sha = write_canonical_json(
-        gate_b_path,
-        {
-            "schema_version": GATE_B_SCHEMA,
-            "sap_commit": sap_commit,
-            "sap_path": "docs/protocol/sap_paper1_v0.md",
-            "sap_sha256": text_file_sha256(sap),
-            "config_path": "configs/analysis/paper1_v1.json",
-            "config_sha256": text_file_sha256(cfg),
-            "osf_registration": "https://osf.io/synthetic-test",
-        },
-    )
-
-    code_file = repo / "software/data_io/aurora_bp.py"
-    code_file.parent.mkdir(parents=True)
-    code_file.write_text("# locked analysis code stub\n", encoding="utf-8")
-
-    env_lock = repo / "configs/analysis/paper1_env_lock.json"
-    env_lock.write_text(
-        json.dumps(
-            {
-                "schema_version": ENV_LOCK_SCHEMA,
-                "python": platform.python_version(),
-                "packages": {"numpy": np.__version__},
-            },
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "chore: lock gate c code and env")
-    code_commit = _git(repo, "rev-parse", "HEAD")
-
-    sig_cfg = manifests_dir / "selected_signal_config.json"
-    sig_cfg_sha = write_canonical_json(sig_cfg, {"config_id": "C0"})
-
-    gate_c_path = manifests_dir / "gate_c_manifest.json"
-    gate_c_sha = write_canonical_json(
-        gate_c_path,
-        {
-            "schema_version": GATE_C_SCHEMA,
-            "gate_b_manifest_path": str(gate_b_path),
-            "gate_b_manifest_sha256": gate_b_sha,
-            "code_commit": code_commit,
-            "code_files": {
-                "software/data_io/aurora_bp.py": text_file_sha256(code_file),
-            },
-            "signal_config_path": str(sig_cfg),
-            "signal_config_sha256": sig_cfg_sha,
-            "env_lock_path": "configs/analysis/paper1_env_lock.json",
-            "env_lock_sha256": text_file_sha256(env_lock),
-        },
-    )
-
-    release_path = manifests_dir / "release_record.json"
-    release_sha = write_canonical_json(
-        release_path,
-        {
-            "schema_version": RELEASE_RECORD_SCHEMA,
-            "created_date": "2027-02-21",
-            "aurora_gate_c_manifest_sha256": gate_c_sha,
-            "cas_bp_state": "gate_c_passed",
-            "cas_bp_gate_c_manifest_sha256": "a" * 64,
-        },
-    )
-
-    # Point guard's internal repo resolver to the temporary git repo.
-    monkeypatch.setattr(guard_mod, "_repo_root", lambda: repo)
-
-    return {
-        "repo": repo,
-        "manifests_dir": manifests_dir,
-        "sap": sap,
-        "cfg": cfg,
-        "code_file": code_file,
-        "env_lock": env_lock,
-        "sap_commit": sap_commit,
-        "code_commit": code_commit,
-        "gate_b_path": gate_b_path,
-        "gate_b_sha256": gate_b_sha,
-        "gate_c_path": gate_c_path,
-        "gate_c_sha256": gate_c_sha,
-        "release_path": release_path,
-        "release_sha256": release_sha,
     }
 
 
@@ -520,6 +380,11 @@ def test_registered_dev_list_only_and_immutable_stage(tmp_path, monkeypatch):
         setattr(reader, "dev_pids", frozenset({info["pid_eval_1"]}))
     with pytest.raises(AttributeError):
         del reader.stage  # type: ignore[misc]
+    # Setting it up again must not unlock it, even when that fails half way.
+    with pytest.raises(AttributeError, match="set up once"):
+        reader.__init__(ds, "invalid", dev_list_path=info["dev_list"])
+    with pytest.raises(AttributeError):
+        reader._stage = AccessStage.UNBLINDED_ANALYSIS
     assert reader.stage == AccessStage.PRE_GATE_B
 
 
@@ -588,6 +453,13 @@ def test_features_tsv_missing_header_is_rejected(tmp_path):
     blank_col_feat.write_text("pid\t\tphase\n", encoding="utf-8")
     with pytest.raises(AuroraBPFormatError):
         inspect_features_header_file(blank_col_feat)
+
+    # Without a header the first line is a row of values: refused, and not shown.
+    values = tmp_path / "features_values.tsv"
+    values.write_text("o00002\treturn\t124.5\t81.0\n", encoding="utf-8")
+    with pytest.raises(AuroraBPFormatError, match="not a header") as refused:
+        inspect_features_header_file(values)
+    assert "124.5" not in str(refused.value) and "81.0" not in str(refused.value)
 
 
 def test_non_dev_integrity_check_is_structural_only_and_never_parses_signals(
@@ -703,7 +575,7 @@ def test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values(
 
 
 # ---------------------------------------------------------------------------
-# 2. All three access stages, fixed dry-run vocabulary, release & decision gates
+# 2. The access stages: before Gate B, dry run, count phase, analysis phase
 # ---------------------------------------------------------------------------
 
 
@@ -744,357 +616,425 @@ def test_stage1_pre_gate_b_blocks_non_dev_waveforms_and_duration(tmp_path, monke
         reader.read_waveform(forged)
 
     with pytest.raises(BlindingViolationError):
-        reader.run_gate_c_dry_run(lambda r, w, y: {"status": "ok"}, seed=1)
+        reader.run_gate_c_dry_run(seed=1)
+    with pytest.raises(BlindingViolationError, match="Labels cannot be read"):
+        reader._load_catalog_internal(read_labels=True)
 
 
-def test_stage2_gate_b_to_c_fixed_dry_run_vocab_and_byte_hash(tmp_path, monkeypatch):
-    ds = tmp_path / "aurora_s2"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
-    locks = _create_locked_git_repo(tmp_path, monkeypatch)
+@pytest.fixture(scope="module")
+def unblinding(tmp_path_factory):
+    """Complete recordings, a locked repository and its files outside Git.
 
-    # Gate B manifest hash is raw-byte (CRLF vs LF differs!).
-    crlf_manifest = tmp_path / "gate_b_crlf.json"
-    lf_bytes = locks["gate_b_path"].read_bytes()
-    crlf_manifest.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
-    with pytest.raises(LockManifestError):
-        verify_gate_b_manifest(
-            crlf_manifest, expected_manifest_sha256=locks["gate_b_sha256"]
+    Oscillometric, outside the development group: o00002 has a valid baseline and
+    return, the baseline cuff of o00003 is invalid (SBP < DBP), the return file of
+    o00004 cannot be read. Auscultatory: a00002 is valid.
+    """
+    root = tmp_path_factory.mktemp("unblinding")
+    with pytest.MonkeyPatch.context() as patch:
+        info = _build_synthetic_aurora_dir(
+            root / "aurora", patch, numeric_bp=True, full_waveforms=True
+        )
+        locks = LockedRepo(root / "locks")
+        patch.setattr(guard_mod, "_repo_root", lambda: locks.repo)
+        gate_c = locks.gate_c()
+        yield SimpleNamespace(
+            info=info,
+            data=root / "aurora",
+            locks=locks,
+            gate_c=gate_c,
+            gate_b_sha256=locks.gate_b()[1],
+            release=locks.release(gate_c[1], created_date="2026-12-20"),
         )
 
-    reader = AuroraBPReader(
-        ds,
-        "oscillometric",
-        dev_list_path=info["dev_list"],
-        stage=AccessStage.GATE_B_TO_GATE_C,
-        gate_b_manifest_path=locks["gate_b_path"],
-        expected_gate_b_manifest_sha256=locks["gate_b_sha256"],
-    )
+
+def _dry_run_reader(case, **changes) -> AuroraBPReader:
+    gate_b, gate_b_sha = case.locks.gate_b()
+    signal, signal_sha = case.locks.signal_config()
+    arguments = {
+        "dev_list_path": case.info["dev_list"],
+        "stage": AccessStage.GATE_B_TO_GATE_C,
+        "gate_b_manifest_path": gate_b,
+        "expected_gate_b_manifest_sha256": gate_b_sha,
+        "signal_config_path": signal,
+        "expected_signal_config_sha256": signal_sha,
+        **changes,
+    }
+    return AuroraBPReader(case.data, "oscillometric", **arguments)
+
+
+def _unblinding_arguments(case, log: Path) -> dict:
+    return {
+        "gate_c_manifest_path": case.gate_c[0],
+        "expected_gate_c_manifest_sha256": case.gate_c[1],
+        "expected_gate_b_manifest_sha256": case.gate_b_sha256,
+        "release_record_path": case.release[0],
+        "expected_release_sha256": case.release[1],
+        "audit_log_path": log,
+    }
+
+
+def _log_entries(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+
+
+def test_dry_run_reports_counts_by_fixed_words_only(unblinding):
+    reader = _dry_run_reader(unblinding)
+    summary = reader.run_gate_c_dry_run(seed=20261223)
+    assert summary.subjects_total == summary.subjects_with_seated_row == 3
+    assert summary.subjects_with_baseline == 3
+    # n_C comes before the valid-cuff rule, so o00003 is in; o00004 has no return.
+    assert (summary.subjects_scored, summary.rows_scored) == (2, 2)
+    assert summary.rows_processed == 7
+    assert summary.status_counts == {"error": 1, "no_waveform": 1, "ok": 5}
+    assert summary.flag_counts == {"pat_ok": 5, "ppg_ok": 5}
+    assert summary.error_type_counts == {"AuroraBPFormatError": 1}
+    assert summary.signal_config_id == "C0"
+    blob = json.dumps(summary.to_dict())
+    _assert_no_forbidden_text(blob, (*FORBIDDEN_SENTINELS, "SECRET_SIGNAL", "o0000"))
+
+    # Nothing else is open in this stage.
     catalog = reader.load_catalog()
-    nondev_rec = (
-        catalog.participants[info["pid_eval_1"]].get_visit("initial").measurements[0]
-    )
+    assert all(m.sbp is None and m.dbp is None for m in catalog.iter_measurements())
+    other = catalog.participants[unblinding.info["pid_eval_1"]].get_visit("initial")
     with pytest.raises(BlindingViolationError):
-        reader.read_waveform(nondev_rec)
-
-    summary = reader.run_gate_c_dry_run(
-        lambda r, w, y: {"status": "ok", "flags": ["ppg_ok", "pat_ok"]},
-        seed=20261217,
-    )
-    assert summary.subjects_processed == 2
-    assert summary.rows_processed == 4
-    assert summary.status_counts == {"ok": 4}
-    assert summary.flag_counts == {"pat_ok": 4, "ppg_ok": 4}
-
-    # Free-form status or flag outside fixed vocabulary is rejected!
-    with pytest.raises(BlindingViolationError):
-        reader.run_gate_c_dry_run(
-            lambda r, w, y: {"status": "pat=195.2"},
-            seed=1,
-        )
-    with pytest.raises(BlindingViolationError):
-        reader.run_gate_c_dry_run(
-            lambda r, w, y: {"status": "ok", "flags": ["sbp=142"]},
-            seed=1,
-        )
-
-    # Processor exceptions record ONLY exception type name.
-    err_summary = reader.run_gate_c_dry_run(
-        lambda r, w, y: (_ for _ in ()).throw(ValueError("SECRET_SIGNAL_12345")),
-        seed=1,
-    )
-    assert err_summary.error_type_counts == {"ValueError": 4}
-    assert "SECRET_SIGNAL_12345" not in json.dumps(err_summary.to_dict())
+        reader.read_waveform(other.measurements[0])
+    with pytest.raises(BlindingViolationError, match="Labels cannot be read"):
+        reader._load_catalog_internal(read_labels=True)
 
 
-def test_release_record_enforces_cas_bp_cutoff_and_gate_c(tmp_path, monkeypatch):
-    locks = _create_locked_git_repo(tmp_path, monkeypatch)
-
-    # not_received_by_cutoff BEFORE 2027-02-21 VN time -> rejected!
-    cutoff_rel = tmp_path / "release_cutoff.json"
-    cutoff_sha = write_canonical_json(
-        cutoff_rel,
-        {
-            "schema_version": RELEASE_RECORD_SCHEMA,
-            "created_date": "2027-02-20",
-            "aurora_gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "cas_bp_state": "not_received_by_cutoff",
-        },
-    )
-    monkeypatch.setattr(guard_mod, "_current_vn_date", lambda: date(2027, 2, 20))
-    with pytest.raises(LockManifestError):
-        verify_release_record(
-            cutoff_rel,
-            expected_release_sha256=cutoff_sha,
-            expected_aurora_gate_c_sha256=locks["gate_c_sha256"],
-        )
-
-    # On 2027-02-21 VN time -> accepted!
-    monkeypatch.setattr(guard_mod, "_current_vn_date", lambda: date(2027, 2, 21))
-    verified = verify_release_record(
-        cutoff_rel,
-        expected_release_sha256=cutoff_sha,
-        expected_aurora_gate_c_sha256=locks["gate_c_sha256"],
-    )
-    assert verified.cas_bp_state == "not_received_by_cutoff"
-
-    # gate_c_passed missing cas_bp_gate_c_manifest_sha256 -> rejected!
-    bad_rel = tmp_path / "release_bad.json"
-    bad_sha = write_canonical_json(
-        bad_rel,
-        {
-            "schema_version": RELEASE_RECORD_SCHEMA,
-            "created_date": "2027-01-30",
-            "aurora_gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "cas_bp_state": "gate_c_passed",
-        },
-    )
-    with pytest.raises(LockManifestError):
-        verify_release_record(
-            bad_rel,
-            expected_release_sha256=bad_sha,
-            expected_aurora_gate_c_sha256=locks["gate_c_sha256"],
-        )
+def test_dry_run_needs_the_signal_config_whose_hash_is_posted(unblinding):
+    no_signal = {"signal_config_path": None, "expected_signal_config_sha256": None}
+    reader = _dry_run_reader(unblinding, **no_signal)
+    with pytest.raises(LockManifestError, match="posted on OSF"):
+        reader.run_gate_c_dry_run(seed=1)
+    with pytest.raises(LockManifestError, match="Signal config SHA-256 mismatch"):
+        _dry_run_reader(unblinding, expected_signal_config_sha256="0" * 64)
+    with pytest.raises(LockManifestError, match="needs its path"):
+        _dry_run_reader(unblinding, expected_signal_config_sha256=None)
 
 
-def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
-    tmp_path, monkeypatch
+def test_a_config_that_is_not_what_the_code_runs_is_refused(
+    unblinding, tmp_path, monkeypatch
 ):
-    ds = tmp_path / "aurora_s3"
-    info = _build_synthetic_aurora_dir(
-        ds, monkeypatch, numeric_bp=True, full_waveforms=True
-    )
-    locks = _create_locked_git_repo(tmp_path, monkeypatch)
+    locks = LockedRepo(tmp_path)
+    config = json.loads((locks.repo / CONFIG_PATH).read_text("utf-8"))
+    config["seeds"]["outer"] += 1
+    locks.write(CONFIG_PATH, json.dumps(config, ensure_ascii=False))
+    locks.sap_commit = locks.commit("lock a config with another seed")
+    monkeypatch.setattr(guard_mod, "_repo_root", lambda: locks.repo)
+    changed = SimpleNamespace(**{**vars(unblinding), "locks": locks})
+    with pytest.raises(LockManifestError, match="seeds.outer: config 20261210"):
+        _dry_run_reader(changed)
 
-    # Phase 1: full pipeline across BOTH protocols, seed_outer = 20261209!
-    counts_file = tmp_path / "unmask_counts.json"
-    audit_log_file = tmp_path / "unblind_count_audit.json"
-    out = run_aurora_unblinded_count(
-        ds,
-        dev_list_auscultatory=info["dev_list_ausc"],
-        dev_list_oscillometric=info["dev_list"],
-        gate_c_manifest_path=locks["gate_c_path"],
-        expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
-        release_record_path=locks["release_path"],
-        expected_release_sha256=locks["release_sha256"],
-        counts_output_path=counts_file,
-        audit_log_output_path=audit_log_file,
-        fixed_ppg_polarity=1,
-        seed_outer=SEED_OUTER,
+
+def test_half_of_the_development_group_opens_nothing_but_its_own_signals(
+    unblinding, tmp_path, monkeypatch
+):
+    # o00002 stands for the half that the list leaves out.
+    half = tmp_path / "tuning_half.txt"
+    half.write_bytes(format_dev_pid_list([unblinding.info["pid_dev"]]) + b"o00009\n")
+    registered = {
+        "oscillometric": frozenset(
+            {unblinding.info["dev_list_sha256"], sha256_bytes_file(half)}
+        ),
+        "auscultatory": frozenset({unblinding.info["dev_list_ausc_sha256"]}),
+    }
+    monkeypatch.setattr(aurora_mod, "REGISTERED_DEV_LIST_SHA256", registered)
+    reader = AuroraBPReader(unblinding.data, "oscillometric", dev_list_path=half)
+    person = reader.load_catalog().participants[unblinding.info["pid_eval_1"]]
+    with pytest.raises(BlindingViolationError, match="non-dev"):
+        reader.read_waveform(person.get_visit("initial").measurements[0])
+
+    log = tmp_path / "log.jsonl"
+    with pytest.raises(BlindingViolationError, match="whole development group"):
+        _dry_run_reader(unblinding, dev_list_path=half)
+    for stage in (AccessStage.UNBLINDED_COUNT, AccessStage.UNBLINDED_ANALYSIS):
+        with pytest.raises(BlindingViolationError, match="whole development group"):
+            AuroraBPReader(
+                unblinding.data,
+                "oscillometric",
+                dev_list_path=half,
+                stage=stage,
+                **_unblinding_arguments(unblinding, log),
+            )
+    assert not log.exists()
+
+
+@pytest.fixture(scope="module")
+def counted(unblinding, tmp_path_factory):
+    """The count phase, run once; what the log held when labels were first read."""
+    folder = tmp_path_factory.mktemp("counted")
+    log = folder / "unblinding_log.jsonl"
+    log_at_first_label = []
+    load = AuroraBPReader._load_catalog_internal
+
+    def spy(self, **kwargs):
+        if kwargs.get("read_labels"):
+            log_at_first_label.append(_log_entries(log))
+        return load(self, **kwargs)
+
+    reset_dataset_source()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AuroraBPReader, "_load_catalog_internal", spy)
+        output = run_aurora_unblinded_count(
+            unblinding.data,
+            dev_list_auscultatory=unblinding.info["dev_list_ausc"],
+            dev_list_oscillometric=unblinding.info["dev_list"],
+            gate_c_manifest_path=unblinding.gate_c[0],
+            expected_gate_c_manifest_sha256=unblinding.gate_c[1],
+            expected_gate_b_manifest_sha256=unblinding.gate_b_sha256,
+            release_record_path=unblinding.release[0],
+            expected_release_sha256=unblinding.release[1],
+            counts_output_path=folder / "counts.json",
+            audit_log_output_path=log,
+        )
+    return SimpleNamespace(
+        path=folder / "counts.json",
+        log=log,
+        output=output,
+        log_at_first_label=log_at_first_label[0],
     )
+
+
+def test_count_phase_writes_only_people_folds_and_row_numbers(unblinding, counted):
+    raw = counted.path.read_bytes()
+    assert b"\r\n" not in raw
+    payload = json.loads(raw)
+    protocols = payload.pop("protocols")
+    assert payload == {
+        "schema_version": UNMASK_COUNTS_SCHEMA,
+        "dataset": "aurora_bp",
+        "gate_c_manifest_sha256": unblinding.gate_c[1],
+        "git_commit": unblinding.locks.head(),
+    }
+    folds = model_outer_folds(["o00002", "o00003", "o00004"], 20261209)
     assert SEED_OUTER == 20261209
-    raw_counts_text = counts_file.read_text(encoding="utf-8")
-    assert b"\r\n" not in counts_file.read_bytes()
-    counts_payload = json.loads(raw_counts_text)
-    assert counts_payload["schema_version"] == UNMASK_COUNTS_SCHEMA
-    assert counts_payload["dataset"] == "aurora_bp"
-    assert counts_payload["gate_c_manifest_sha256"] == locks["gate_c_sha256"]
-    assert counts_payload["git_commit"] == locks["code_commit"]
-    assert set(counts_payload["protocols"].keys()) == {"auscultatory", "oscillometric"}
+    assert protocols == {
+        "oscillometric": [
+            {"pid": pid, "outer_fold": folds[pid], "scored_rows_by_day": [n_rows]}
+            for pid, n_rows in (("o00002", 1), ("o00003", 0), ("o00004", 0))
+        ],
+        "auscultatory": [{"pid": "a00002", "outer_fold": 0, "scored_rows_by_day": [1]}],
+    }
 
-    # Verify outer_fold matches paper1_models.outer_folds(..., 20261209) AND exact scored counts:
-    # pid_eval_1 has valid baseline+return -> [1]; pid_eval_2 has invalid baseline cuff -> [0].
-    expected_osc_folds = model_outer_folds(
-        [info["pid_eval_1"], info["pid_eval_2"]], SEED_OUTER
-    )
-    osc_rows = counts_payload["protocols"]["oscillometric"]
-    assert osc_rows == [
-        {
-            "outer_fold": expected_osc_folds[info["pid_eval_1"]],
-            "pid": info["pid_eval_1"],
-            "scored_rows_by_day": [1],
-        },
-        {
-            "outer_fold": expected_osc_folds[info["pid_eval_2"]],
-            "pid": info["pid_eval_2"],
-            "scored_rows_by_day": [0],
-        },
-    ]
-    ausc_rows = counts_payload["protocols"]["auscultatory"]
-    assert ausc_rows == [
-        {"outer_fold": 0, "pid": info["a_eval"], "scored_rows_by_day": [1]}
-    ]
-    # Phase 1 outputs NO cuff failure counts or BP values!
-    assert "invalid_cuff" not in raw_counts_text
-    assert "out_of_range" not in raw_counts_text
-    assert "124.5" not in raw_counts_text
-    assert audit_log_file.is_file()
 
-    # Decision-level file (nominal pass, 192 size_runs).
-    decision_path = locks["manifests_dir"] / "decision_nominal.json"
-    decision_sha = write_canonical_json(
-        decision_path,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": _make_size_runs(),
-            "status": "nominal",
-            "reason_code": None,
-            "alpha_one_sided": "0.025",
-            "holm_levels": ["0.0125", "0.025"],
-        },
-    )
+def test_log_entry_is_on_disk_before_the_first_label(unblinding, counted):
+    opened = counted.log_at_first_label
+    assert [entry["event"] for entry in opened] == ["labels_opened"] * 2
+    assert {entry["protocol"] for entry in opened} == {"auscultatory", "oscillometric"}
+    for entry in opened:
+        assert entry["schema_version"] == UNBLIND_LOG_SCHEMA
+        assert entry["unblind_phase"] == "unblinded_count"
+        assert entry["git_commit"] == unblinding.locks.head()
+        assert entry["typed_sha256"] == {
+            "gate_b_manifest": unblinding.gate_b_sha256,
+            "gate_c_manifest": unblinding.gate_c[1],
+            "release_record": unblinding.release[1],
+            "decision_level": None,
+        }
+        assert entry["signal_config"]["config_id"] == "C0"
+        assert entry["config_sha256"] == unblinding.locks.sha(CONFIG_PATH)
+        table = f"measurements_{entry['protocol']}.tsv"
+        assert entry["input_sha256"][table] == sha256_bytes_file(
+            unblinding.data / table
+        )
+    entries = _log_entries(counted.log)
+    assert entries[:2] == opened
+    assert entries[2]["event"] == "counts_written"
+    assert entries[2]["counts_file_sha256"] == sha256_bytes_file(counted.path)
+    assert counted.output.audit_log_sha256 == sha256_bytes_file(counted.log)
+    _assert_no_forbidden_text(counted.log.read_text("utf-8"))
 
-    # Phase 2 succeeds with verified release record + counts file + decision file.
-    analysis_reader = AuroraBPReader(
-        ds,
+
+def test_count_phase_does_not_open_labels_twice_for_one_file(unblinding, counted):
+    before = counted.log.read_bytes()
+    with pytest.raises(FileExistsError):
+        run_aurora_unblinded_count(
+            unblinding.data,
+            dev_list_auscultatory=unblinding.info["dev_list_ausc"],
+            dev_list_oscillometric=unblinding.info["dev_list"],
+            gate_c_manifest_path=unblinding.gate_c[0],
+            expected_gate_c_manifest_sha256=unblinding.gate_c[1],
+            expected_gate_b_manifest_sha256=unblinding.gate_b_sha256,
+            release_record_path=unblinding.release[0],
+            expected_release_sha256=unblinding.release[1],
+            counts_output_path=counted.path,
+            audit_log_output_path=counted.log,
+        )
+    assert counted.log.read_bytes() == before
+
+
+def test_analysis_phase_opens_labels_of_the_scored_people_only(
+    unblinding, counted, tmp_path
+):
+    log = tmp_path / "log.jsonl"
+    count_stage = AuroraBPReader(
+        unblinding.data,
         "oscillometric",
-        dev_list_path=info["dev_list"],
-        stage=AccessStage.UNBLINDED_ANALYSIS,
-        gate_c_manifest_path=locks["gate_c_path"],
-        expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
-        release_record_path=locks["release_path"],
-        expected_release_sha256=locks["release_sha256"],
-        counts_file_path=counts_file,
-        decision_level_path=decision_path,
-        expected_decision_level_sha256=decision_sha,
+        dev_list_path=unblinding.info["dev_list"],
+        stage=AccessStage.UNBLINDED_COUNT,
+        **_unblinding_arguments(unblinding, log),
     )
-    assert analysis_reader.decision_level is not None
-    assert analysis_reader.decision_level.allows_confirmatory_tests
-    assert analysis_reader.decision_level.holm_levels == ("0.0125", "0.025")
-    a_cat = analysis_reader.load_catalog()
-    e1_init = (
-        a_cat.participants[info["pid_eval_1"]].get_visit("initial").measurements[0]
+    # In the count phase labels and waveforms stay inside the count itself.
+    assert all(m.sbp is None for m in count_stage.load_catalog().iter_measurements())
+    decision = unblinding.locks.decision(
+        count_stage.gate_c, (counted.path, counted.output.counts_file_sha256)
     )
-    assert e1_init.sbp == pytest.approx(124.5)
-    assert e1_init.dbp == pytest.approx(81.0)
-    assert not hasattr(analysis_reader.read_waveform(e1_init), "pressure")
-
-    # Tampered status in decision file (claims alpha_prime when size_runs pass nominal) -> refused!
-    tampered_dec = locks["manifests_dir"] / "decision_tampered.json"
-    tampered_sha = write_canonical_json(
-        tampered_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": _make_size_runs(),
-            "status": "alpha_prime",
-            "reason_code": "nominal_failed",
-            "alpha_one_sided": "0.02",
-            "holm_levels": ["0.01", "0.02"],
+    arguments = {
+        "dev_list_path": unblinding.info["dev_list"],
+        "stage": AccessStage.UNBLINDED_ANALYSIS,
+        **_unblinding_arguments(unblinding, log),
+        "counts_file_path": counted.path,
+        "decision_level_path": decision[0],
+        "expected_decision_level_sha256": decision[1],
+        "decision_osf_check": {
+            "checked_by": "annotator_a",
+            "checked_on": "2026-12-23",
+            "osf_sha256": decision[1],
         },
+    }
+    entries = len(_log_entries(log))
+    for missing, message in (
+        ("decision_osf_check", "decision_osf_check"),
+        ("counts_file_path", "counts_file_path"),
+        ("audit_log_path", "audit_log_path"),
+        ("release_record_path", "release_record_path"),
+        ("expected_gate_b_manifest_sha256", "expected_gate_b_manifest_sha256"),
+    ):
+        with pytest.raises(LockManifestError, match=message):
+            AuroraBPReader(
+                unblinding.data, "oscillometric", **{**arguments, missing: None}
+            )
+    for changes, message in (
+        ({"signal_config_path": "x.json"}, "from the Gate C manifest"),
+        ({"gate_b_manifest_path": "b.json"}, "through the Gate C one"),
+        ({"expected_gate_b_manifest_sha256": "0" * 64}, "another Gate B manifest"),
+        (
+            {
+                "decision_osf_check": {
+                    **arguments["decision_osf_check"],
+                    "checked_on": "2026-12-19",
+                }
+            },
+            "before the release record",
+        ),
+    ):
+        with pytest.raises(LockManifestError, match=message):
+            AuroraBPReader(unblinding.data, "oscillometric", **{**arguments, **changes})
+    assert len(_log_entries(log)) == entries
+
+    reader = AuroraBPReader(unblinding.data, "oscillometric", **arguments)
+    assert reader.decision_level.holm_levels == ("0.0125", "0.025")
+    last = _log_entries(log)[-1]
+    assert last["unblind_phase"] == "unblinded_analysis"
+    assert last["decision_level_status"] == "nominal"
+    assert last["typed_sha256"]["decision_level"] == decision[1]
+    assert last["decision_osf_check"]["checked_by"] == "annotator_a"
+
+    people = reader.load_catalog().participants
+    scored = people["o00002"].get_visit("initial").measurements[0]
+    assert (scored.sbp, scored.dbp) == (124.5, 81.0)
+    assert not hasattr(reader.read_waveform(scored), "pressure")
+    for record in people[unblinding.info["pid_dev"]].all_measurements():
+        assert record.sbp is None and record.dbp is None
+
+
+def _record(name, hour, *, phase="initial", protocol="auscultatory", index=0, **given):
+    return MeasurementRecord(
+        pid=f"{protocol[0]}00009",
+        protocol=protocol,
+        phase=phase,
+        measurement=name,
+        date_time=None if hour is None else datetime(2018, 1, 1, hour),
+        date_time_raw="",
+        optical_quality=0.9,
+        waveforms_generated=given.get("generated", True),
+        waveform_file_path=given.get("path", "file.tsv"),
+        row_index=index,
+        is_dev=False,
     )
-    with pytest.raises(LockManifestError):
-        verify_decision_level(
-            tampered_dec,
-            expected_sha256=tampered_sha,
-            expected_dataset="aurora_bp",
-            expected_protocol="oscillometric",
-            expected_gate_c_sha256=locks["gate_c_sha256"],
-            expected_git_commit=locks["code_commit"],
-            counts_file_path=counts_file,
+
+
+def _person(*records) -> ParticipantRecord:
+    visits = {
+        phase: VisitRecord(
+            pid=records[0].pid,
+            phase=phase,
+            measurements=tuple(r for r in records if r.phase == phase),
+        )
+        for phase in ("initial", "return")
+    }
+    return ParticipantRecord(
+        pid=records[0].pid, protocol=records[0].protocol, is_dev=False, visits=visits
+    )
+
+
+def test_candidates_follow_the_locked_order_not_the_file():
+    supine = _record("Calibration start 2", 9, index=0)
+    records = [
+        supine,
+        _record("Static seated challenge 1", 12, index=1),
+        _record("Seated calibration 2", 11, index=2),
+        _record("Seated calibration 1", 9, index=3),  # not after the supine one
+        _record("Seated calibration 3", 10, index=4, generated=False),
+        _record("Static seated challenge 2", None, index=5),
+        _record("Temporal seated challenge 2", 14, phase="return", index=6),
+        _record("Temporal seated challenge 1", 15, phase="return", index=7),
+        _record("Seated calibration 1", 13, phase="return", index=8),
+    ]
+    person = _person(*records)
+    visit = person.get_visit("initial")
+    assert [row_exclusion(visit, r) for r in visit.measurements[1:]] == [
+        None,
+        None,
+        "not_after_supine",
+        "no_waveform",
+        "no_date_time",
+    ]
+    baselines, returns = primary_candidates(person)
+    assert [r.row_index for r in baselines] == [2, 1]
+    assert [r.row_index for r in returns] == [6, 7]
+
+
+def test_scored_rows_come_after_the_first_usable_baseline(monkeypatch):
+    lap = "Sitting arm lap"
+    records = [
+        _record(lap, 8, protocol="oscillometric", index=0),  # invalid cuff
+        _record(lap, 9, protocol="oscillometric", index=1),  # no usable features
+        _record(lap, 10, protocol="oscillometric", index=2),  # the baseline
+        _record(lap, 11, protocol="oscillometric", index=3),  # never looked at
+        _record(lap, 10, protocol="oscillometric", phase="return", index=4),
+        _record(lap, 12, protocol="oscillometric", phase="return", index=5),
+        _record(lap, 13, protocol="oscillometric", phase="return", index=6),
+        _record(lap, 14, protocol="oscillometric", phase="return", index=7),
+        _record(lap, 15, protocol="oscillometric", phase="return", index=8),
+    ]
+    cuffs = {0: (80.0, 90.0), 6: (None, None)}
+    looked_at = []
+
+    def features_of(record):
+        looked_at.append(record.row_index)
+        if record.row_index == 7:
+            return None  # a file that cannot be read
+        return SimpleNamespace(
+            has_absolute_features=record.row_index != 1, index=record.row_index
         )
 
-    # Valid alpha_prime selection (nominal fails check: 70 rejects at 0.025;
-    # 0.0225 fails point: 60 rejects > 2.5%; 0.02 passes point & confirm!).
-    ap_runs = _make_size_runs(
-        check_reject_by_a={"0.025": 70, "0.0225": 60, "0.02": 40, "0.01": 15},
-        confirm_reject_by_a={"0.02": 40, "0.01": 15},
+    monkeypatch.setattr(
+        aurora_mod,
+        "compute_delta_features",
+        lambda baseline, row: SimpleNamespace(
+            has_primary_features=(baseline.index, row.index) != (2, 8)
+        ),
     )
-    ap_dec = locks["manifests_dir"] / "decision_ap.json"
-    ap_sha = write_canonical_json(
-        ap_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": ap_runs,
-            "status": "alpha_prime",
-            "reason_code": "nominal_failed",
-            "alpha_one_sided": "0.02",
-            "holm_levels": ["0.01", "0.02"],
-        },
+    selected = select_scored_rows(
+        _person(*records),
+        features_of=features_of,
+        cuff_of=lambda record: cuffs.get(record.row_index, (120.0, 80.0)),
     )
-    verified_ap = verify_decision_level(
-        ap_dec,
-        expected_sha256=ap_sha,
-        expected_dataset="aurora_bp",
-        expected_protocol="oscillometric",
-        expected_gate_c_sha256=locks["gate_c_sha256"],
-        expected_git_commit=locks["code_commit"],
-        counts_file_path=counts_file,
-    )
-    assert verified_ap.status == "alpha_prime"
-    assert verified_ap.alpha_one_sided == "0.02"
-
-    # Confirmation fails on confirm seed set -> descriptive_only!
-    fail_conf_runs = _make_size_runs(
-        check_reject_by_a={"0.025": 70, "0.0225": 60, "0.02": 40, "0.01": 15},
-        confirm_reject_by_a={"0.02": 80, "0.01": 15},
-    )
-    fc_dec = locks["manifests_dir"] / "decision_fc.json"
-    fc_sha = write_canonical_json(
-        fc_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": fail_conf_runs,
-            "status": "descriptive_only",
-            "reason_code": "alpha_prime_confirmation_failed",
-            "alpha_one_sided": None,
-            "holm_levels": None,
-        },
-    )
-    verified_fc = verify_decision_level(
-        fc_dec,
-        expected_sha256=fc_sha,
-        expected_dataset="aurora_bp",
-        expected_protocol="oscillometric",
-        expected_gate_c_sha256=locks["gate_c_sha256"],
-        expected_git_commit=locks["code_commit"],
-        counts_file_path=counts_file,
-    )
-    assert not verified_fc.allows_confirmatory_tests
-
-    # Negative environment & git lock checks (via monkeypatch, never caller kwargs!).
-    monkeypatch.setattr(guard_mod, "_current_python_version", lambda: "3.10.0")
-    with pytest.raises(LockManifestError):
-        AuroraBPReader(
-            ds,
-            "oscillometric",
-            dev_list_path=info["dev_list"],
-            stage=AccessStage.UNBLINDED_COUNT,
-            gate_c_manifest_path=locks["gate_c_path"],
-            expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
-            release_record_path=locks["release_path"],
-            expected_release_sha256=locks["release_sha256"],
-        )
-    monkeypatch.setattr(guard_mod, "_current_python_version", platform.python_version)
-
-    # Ancestor commit (HEAD moved past code_commit) -> rejected!
-    extra = locks["repo"] / "notes.txt"
-    extra.write_text("later commit\n", encoding="utf-8")
-    _git(locks["repo"], "add", "notes.txt")
-    _git(locks["repo"], "commit", "-m", "chore: move head past locked commit")
-    with pytest.raises(LockManifestError):
-        AuroraBPReader(
-            ds,
-            "oscillometric",
-            dev_list_path=info["dev_list"],
-            stage=AccessStage.UNBLINDED_COUNT,
-            gate_c_manifest_path=locks["gate_c_path"],
-            expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
-            release_record_path=locks["release_path"],
-            expected_release_sha256=locks["release_sha256"],
-        )
+    assert selected.baseline.row_index == 2
+    assert [row.record.row_index for row in selected.rows] == [5]
+    assert looked_at == [1, 2, 5, 7, 8]
 
 
 # ---------------------------------------------------------------------------
@@ -1123,6 +1063,8 @@ def test_dev_pid_draw_determinism_and_list_sha256(tmp_path):
     drawn_2 = draw_dev_pids(reversed(pids), seed=20261208)
     assert drawn_1 == drawn_2
     assert len(drawn_1) == 28
+    order = np.random.Generator(np.random.PCG64(20261208)).permutation(548)
+    assert drawn_1 == tuple(pids[i] for i in order[:28])
 
     path = tmp_path / "dev_osc.txt"
     payload = format_dev_pid_list(drawn_1)
@@ -1169,7 +1111,9 @@ def test_valid_and_extreme_cuff_rules_no_dbp_gt_zero():
     assert not is_valid_cuff(80.0, 80.0)
     assert not is_valid_cuff(70.0, 90.0)
     assert not is_valid_cuff(None, 80.0)
-    assert not is_valid_cuff(float("nan"), 80.0)
+    for value in (float("nan"), float("inf"), float("-inf")):
+        assert not is_valid_cuff(value, 80.0)
+        assert not is_valid_cuff(120.0, value)
 
     assert not is_extreme_cuff(120.0, 80.0)
     assert is_extreme_cuff(265.0, 80.0)

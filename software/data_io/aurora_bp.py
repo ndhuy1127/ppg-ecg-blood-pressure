@@ -1,7 +1,7 @@
 """Blinded reader, hierarchical catalog, and SHA-256 inventory for Aurora-BP.
 
 Implements the data-access, blinding, and unblinding rules of
-``docs/protocol/sap_paper1_v0.md`` (sections 2, 3.1, 3.2, 5; updated 2026-12-20):
+``docs/protocol/sap_paper1_v0.md`` (sections 2, 3.1, 3.2, 5, 12; updated 2026-12-23):
 
 - **Default blinded mode (``PRE_GATE_B``):** only allowlisted measurement columns
   are sliced at parse time via tab scanning (forbidden columns are never even
@@ -17,15 +17,21 @@ Implements the data-access, blinding, and unblinding rules of
 - **Non-dev structural integrity check:** verifies openability, header columns,
   column counts, sample count, and timebase ``t`` without parsing ``ekg``,
   ``optical``, ``accel_*``, or ``pressure`` values into numbers.
-- **Gate B -> C dry-run:** streams non-dev waveforms with seed-generated
-  synthetic BP labels; accepts ONLY fixed-vocabulary ``status`` and ``flags``
-  values so no signal value can leak through free-form strings.
+- **Gate B -> C dry-run:** the locked pipeline itself (not a caller's function)
+  over the seated rows of non-dev people, with seed-generated synthetic BP labels
+  and the signal configuration whose SHA-256 is already posted; outputs ONLY
+  counts, including the number of people of the scored set (n_C).
 - **Unblinding (``UNBLINDED_COUNT`` -> ``UNBLINDED_ANALYSIS``):** both require
-  verified Gate C manifest AND verified ``paper1-release-v1`` (CAS-BP waiting
-  rule). Phase 1 runs the full locked pipeline for both protocols using
-  ``paper1_models.outer_folds`` and outputs ONLY the combined
-  ``paper1-unmask-counts-v1`` file plus the unblinding audit log file (zero
-  cuff-failure or out-of-range summaries).
+  verified Gate C manifest AND verified ``paper1-release-v1`` (state of CAS-BP),
+  and append to the unblinding log before the first label is read. The signal
+  configuration, the PPG sign and the outer-fold seed come from the locked files,
+  never from an argument. Phase 1 runs the full locked pipeline for both protocols
+  using ``paper1_models.outer_folds`` and outputs ONLY the combined
+  ``paper1-unmask-counts-v1`` file plus the log (zero cuff-failure or out-of-range
+  summaries).
+- **Labels of the development group are never read, in any stage.**
+- **One selection of baseline and scored rows** (``primary_candidates``,
+  ``select_scored_rows``) for the dry run, the count phase and the analysis phase.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import io
 import math
 import os
@@ -45,30 +51,39 @@ import numpy as np
 
 from software._provenance import strict_json
 from software.data_io.paper1_guard import (
+    UNBLIND_LOG_SCHEMA,
     UNMASK_COUNTS_SCHEMA,
     AccessStage,
     BlindingViolationError,
+    EffectiveRules,
     LockManifestError,
+    OsfCheck,
     VerifiedDecisionLevel,
     VerifiedGateB,
     VerifiedGateC,
     VerifiedReleaseRecord,
+    append_unblind_log,
     build_unblind_audit_record,
+    check_unmask_counts,
     claim_dataset_source,
     hash_bytes_file,
     is_hex_sha256,
+    load_signal_config,
+    resolve_effective_rules,
     sha256_bytes_file,
     verify_decision_level,
     verify_gate_b_manifest,
     verify_gate_c_manifest,
+    verify_osf_check,
     verify_release_record,
     write_canonical_json,
-    write_unblind_audit_log,
 )
 from software.evaluation.paper1_models import outer_folds as compute_outer_folds
 from software.feature_extraction.paper1_aurora import (
-    PAPER1_CONFIGS,
-    Paper1SignalConfig,
+    WINDOW_STATUSES,
+    DeltaFeatureResult,
+    LockedSignalConfig,
+    WindowFeatureResult,
     compute_delta_features,
     extract_aurora_window_features,
 )
@@ -104,6 +119,13 @@ REGISTERED_DEV_LIST_SHA256: dict[str, frozenset[str]] = {
     ),
 }
 
+# The whole group. From Gate B on nothing else will do: with half a list the other
+# half would count as scored people (SAP section 2, 2026-12-23).
+FULL_DEV_LIST_SHA256 = {
+    "oscillometric": "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
+    "auscultatory": "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
+}
+
 # Primary RQ-A baseline & scored measurement labels (SAP paper 1 section 3.2).
 PRIMARY_BASELINE_CANDIDATES: dict[str, tuple[str, ...]] = {
     "oscillometric": ("Sitting arm lap",),
@@ -125,6 +147,19 @@ PRIMARY_RETURN_MEASUREMENTS: dict[str, frozenset[str]] = {
             "Temporal seated challenge 3",
         }
     ),
+}
+
+# Every seated measurement an endpoint of SAP paper 1 may use (section 3.2, rows
+# considered); the dry run goes through all of them, not only the primary set.
+SEATED_MEASUREMENTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "oscillometric": {
+        "initial": ("Sitting arm lap", "Sitting arm up", "Sitting arm down"),
+        "return": ("Sitting arm lap", "Sitting arm up", "Sitting arm down"),
+    },
+    "auscultatory": {
+        "initial": PRIMARY_BASELINE_CANDIDATES["auscultatory"],
+        "return": tuple(sorted(PRIMARY_RETURN_MEASUREMENTS["auscultatory"])),
+    },
 }
 
 EXPECTED_ZENODO_FILES = (
@@ -154,32 +189,20 @@ UNBLINDED_LABEL_COLUMNS = ("sbp", "dbp")
 # Waveform allowlist NEVER includes ``pressure`` (tonometry wrist pressure tracks BP).
 WAVEFORM_ALLOWED_COLUMNS = ("t", "ekg", "optical", "accel_x", "accel_y", "accel_z")
 
-# Fixed vocabularies for Gate C dry-run (prevents leaking values via free strings).
-ALLOWED_DRY_RUN_STATUSES = frozenset(
-    {
-        "ok",
-        "no_waveform",
-        "bad_timebase",
-        "short_file",
-        "posture_changed",
-        "bad_ppg_polarity",
-        "bad_ecg_polarity",
-        "no_pat",
-        "no_ppg_features",
-        "error",
-    }
-)
-ALLOWED_DRY_RUN_FLAGS = frozenset(
-    {
-        "accel_missing",
-        "ppg_ok",
-        "pat_ok",
-        "pat_jump",
-        "below_n_min",
-        "between_n_min_and_2k",
-        "ambiguous_ecg_polarity",
-        "ambiguous_ppg_polarity",
-    }
+# Reasons a seated row is out from the file structure alone (SAP section 3.2).
+ROW_EXCLUSIONS = ("no_waveform", "no_date_time", "not_after_supine")
+# The only words a dry run can report: no signal value can leave through a string.
+DRY_RUN_STATUSES = (*ROW_EXCLUSIONS, *WINDOW_STATUSES, "error")
+DRY_RUN_FLAGS = (
+    "accel_missing",
+    "ppg_ok",
+    "pat_ok",
+    "pat_jump",
+    "below_n_min",
+    "between_n_min_and_2k",
+    "bad_ecg_signal",
+    "too_few_ecg_candidates",
+    "ambiguous_ecg_polarity",
 )
 
 # SAP paper 1 section 3.1: reporting-only extreme-BP bounds (never used to drop rows
@@ -190,7 +213,6 @@ EXTREME_DBP_RANGE = (30.0, 160.0)
 _TRUE_TOKENS = frozenset(("1", "true"))
 _FALSE_TOKENS = frozenset(("0", "false", ""))
 _EMPTY_FLOAT_TOKENS = frozenset(("", "na", "nan", "null", "none"))
-_ALLOWED_DRY_RUN_KEYS = frozenset(("status", "flags"))
 
 
 class AuroraBPFormatError(ValueError):
@@ -666,11 +688,21 @@ class IntegritySummary:
 
 @dataclass(frozen=True)
 class DryRunSummary:
-    """Aggregate-only Gate C dry-run summary on synthetic labels (SAP section 2)."""
+    """Aggregate-only Gate C dry-run summary on synthetic labels (SAP section 2).
+
+    ``subjects_scored`` is n_C of the type I error check: people of the primary
+    scored set before the valid-cuff rule (SAP section 7).
+    """
 
     protocol: str
     seed: int
-    subjects_processed: int
+    signal_config_sha256: str
+    signal_config_id: str
+    subjects_total: int
+    subjects_with_seated_row: int
+    subjects_with_baseline: int
+    subjects_scored: int
+    rows_scored: int
     rows_processed: int
     status_counts: Mapping[str, int]
     flag_counts: Mapping[str, int]
@@ -682,7 +714,13 @@ class DryRunSummary:
             {
                 "protocol": self.protocol,
                 "seed": self.seed,
-                "subjects_processed": self.subjects_processed,
+                "signal_config_sha256": self.signal_config_sha256,
+                "signal_config_id": self.signal_config_id,
+                "subjects_total": self.subjects_total,
+                "subjects_with_seated_row": self.subjects_with_seated_row,
+                "subjects_with_baseline": self.subjects_with_baseline,
+                "subjects_scored": self.subjects_scored,
+                "rows_scored": self.rows_scored,
                 "rows_processed": self.rows_processed,
                 "status_counts": dict(sorted(self.status_counts.items())),
                 "flag_counts": dict(sorted(self.flag_counts.items())),
@@ -794,12 +832,21 @@ def count_participants_file(participants_path: str | os.PathLike[str]) -> int:
     return count
 
 
+def _reads_as_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
 def inspect_features_header_file(
     features_path: str | os.PathLike[str],
 ) -> tuple[str, ...]:
     """Read ONLY the header line of ``features.tsv`` (SAP paper 1 section 2).
 
-    Refuses empty, missing, duplicate, or blank column names.
+    Refuses empty, missing, duplicate, or blank column names, and a first line with a
+    number in it: that is a row of values, not a header.
     """
     target = Path(features_path)
     if not target.is_file():
@@ -814,6 +861,8 @@ def inspect_features_header_file(
         raise AuroraBPFormatError("features.tsv:1: blank column name in header")
     if len(set(cols)) != len(cols):
         raise AuroraBPFormatError("features.tsv:1: duplicate column names")
+    if any(_reads_as_number(c) for c in cols):
+        raise AuroraBPFormatError("features.tsv:1: a row of values, not a header")
     return cols
 
 
@@ -990,58 +1039,122 @@ def is_extreme_cuff(sbp: float, dbp: float) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Shared primary-set eligibility helper (Phase 1 count & Phase 2 analysis)
+# Selection of baseline and scored rows (dry run, count phase, analysis phase)
 # ---------------------------------------------------------------------------
 
 
-def _select_primary_candidates(
+def row_exclusion(visit: VisitRecord, record: MeasurementRecord) -> str | None:
+    """Why a seated row cannot be used, from the file structure alone, else None
+    (one of ``ROW_EXCLUSIONS``; no cuff or waveform value is read here).
+
+    Auscultatory rows must come strictly after every supine ("start") measurement
+    of the same visit, or their posture is unknown (SAP section 3.2, time order 1).
+    """
+    if not record.waveforms_generated or not record.waveform_file_path:
+        return "no_waveform"
+    if record.date_time is None:
+        return "no_date_time"
+    if record.protocol == "auscultatory" and any(
+        m.date_time >= record.date_time
+        for m in visit.measurements
+        if "start" in m.measurement.lower() and m.date_time is not None
+    ):
+        return "not_after_supine"
+    return None
+
+
+def primary_candidates(
     participant: ParticipantRecord,
-) -> tuple[list[MeasurementRecord], list[MeasurementRecord]]:
-    """Apply SAP paper 1 section 3.2 row selection & time ordering (no cuff or
-    waveform values read here). Returns ``(baseline_candidates, return_candidates)``."""
+) -> tuple[tuple[MeasurementRecord, ...], tuple[MeasurementRecord, ...]]:
+    """``(baseline candidates, return rows)`` of the primary set of one person, in
+    the locked order, from the file structure alone (SAP section 3.2).
+
+    A person seen at one visit only has the other list empty; the marking sample
+    keeps such people (SAP section 5), the scored set drops them by itself.
+    """
+
+    def usable(phase: str, name: str) -> list[MeasurementRecord]:
+        visit = participant.get_visit(phase)
+        if visit is None:
+            return []
+        return [r for r in visit.by_name(name) if row_exclusion(visit, r) is None]
+
     protocol = participant.protocol
-    init_visit = participant.get_visit("initial")
-    ret_visit = participant.get_visit("return")
-    if init_visit is None or ret_visit is None:
-        return [], []
-
-    def _usable_meta(rec: MeasurementRecord) -> bool:
-        return (
-            rec.waveforms_generated
-            and bool(rec.waveform_file_path)
-            and rec.date_time is not None
-        )
-
-    # Auscultatory time-order rule (1): seated measurements must be strictly
-    # after all supine ("start") measurements of the same visit.
-    def _after_supine(visit: VisitRecord, rec: MeasurementRecord) -> bool:
-        if protocol != "auscultatory":
-            return True
-        if rec.date_time is None:
-            return False
-        supine_times = [
-            m.date_time
-            for m in visit.measurements
-            if "start" in m.measurement.lower() and m.date_time is not None
-        ]
-        return all(rec.date_time > st for st in supine_times)
-
-    base_order = PRIMARY_BASELINE_CANDIDATES[protocol]
-    baseline_candidates: list[MeasurementRecord] = []
-    for meas_name in base_order:
-        for rec in init_visit.by_name(meas_name):
-            if _usable_meta(rec) and _after_supine(init_visit, rec):
-                baseline_candidates.append(rec)
-
-    ret_allowed = PRIMARY_RETURN_MEASUREMENTS[protocol]
-    return_candidates = [
-        rec
-        for rec in ret_visit.measurements
-        if rec.measurement in ret_allowed
-        and _usable_meta(rec)
-        and _after_supine(ret_visit, rec)
+    baselines = [
+        record
+        for name in PRIMARY_BASELINE_CANDIDATES[protocol]
+        for record in usable("initial", name)
     ]
-    return baseline_candidates, return_candidates
+    returns = [
+        record
+        for name in PRIMARY_RETURN_MEASUREMENTS[protocol]
+        for record in usable("return", name)
+    ]
+    returns.sort(key=lambda record: record.row_index)
+    return tuple(baselines), tuple(returns)
+
+
+@dataclass(frozen=True)
+class ScoredRow:
+    """One scored row: the record, its features and their change from baseline."""
+
+    record: MeasurementRecord
+    features: WindowFeatureResult
+    delta: DeltaFeatureResult
+
+
+@dataclass(frozen=True)
+class ScoredSet:
+    """Baseline and scored rows of one person; no baseline means no scored row."""
+
+    baseline: MeasurementRecord | None
+    baseline_features: WindowFeatureResult | None
+    rows: tuple[ScoredRow, ...]
+
+
+def select_scored_rows(
+    participant: ParticipantRecord,
+    *,
+    features_of: Callable[[MeasurementRecord], WindowFeatureResult | None],
+    cuff_of: Callable[[MeasurementRecord], tuple[float | None, float | None]],
+) -> ScoredSet:
+    """The primary scored set of RQ-A for one person (SAP sections 3.1 and 3.2).
+
+    The one implementation for the dry run (synthetic cuffs), the count phase and
+    the analysis phase, so n_C, the counts file and the analysis cannot select
+    rows differently. ``features_of`` returns None for an unreadable waveform.
+
+    - Baseline: the first candidate, in the locked order, with a valid cuff and
+      usable absolute features; no later row is looked at.
+    - Scored row: a return row strictly after that baseline, with a valid cuff,
+      from which delta PAT (same ECG orientation) and the four PPG changes exist.
+    """
+    candidates, returns = primary_candidates(participant)
+    baseline: MeasurementRecord | None = None
+    baseline_features: WindowFeatureResult | None = None
+    for record in candidates:
+        if not is_valid_cuff(*cuff_of(record)):
+            continue
+        features = features_of(record)
+        if features is not None and features.has_absolute_features:
+            baseline, baseline_features = record, features
+            break
+    if baseline is None or baseline_features is None:
+        return ScoredSet(None, None, ())
+
+    rows: list[ScoredRow] = []
+    for record in returns:
+        if record.date_time <= baseline.date_time or not is_valid_cuff(
+            *cuff_of(record)
+        ):
+            continue
+        features = features_of(record)
+        if features is None:
+            continue
+        delta = compute_delta_features(baseline_features, features)
+        if delta.has_primary_features:
+            rows.append(ScoredRow(record, features, delta))
+    return ScoredSet(baseline, baseline_features, tuple(rows))
 
 
 # ---------------------------------------------------------------------------
@@ -1055,8 +1168,16 @@ class AuroraBPReader:
     - Defaults to ``AccessStage.PRE_GATE_B``.
     - ``stage`` and governance attributes are immutable once constructed.
     - Dev-set list is accepted ONLY from a file whose raw-byte SHA-256 matches
-      ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5).
+      ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5); from Gate B
+      on only the list of the whole group.
     - Every instance claims ``aurora_bp`` on the process-level single-source guard.
+    - From Gate B on, the analysis config in force must equal the values the code
+      runs with (``paper1_config.check_analysis_config``).
+    - The dry run needs ``signal_config_path`` and the SHA-256 posted on OSF; the
+      unblinded stages take the signal configuration from the Gate C manifest.
+    - The unblinded stages need ``audit_log_path``: their entry is on disk before
+      the constructor returns, so before any label can be read. They also need the
+      registered SHA-256 of the Gate B manifest; its path is in the Gate C manifest.
     """
 
     def __init__(
@@ -1076,10 +1197,17 @@ class AuroraBPReader:
         counts_file_path: str | os.PathLike[str] | None = None,
         decision_level_path: str | os.PathLike[str] | None = None,
         expected_decision_level_sha256: str | None = None,
-        check_git: bool = True,
+        decision_osf_check: OsfCheck | Mapping[str, str] | None = None,
+        signal_config_path: str | os.PathLike[str] | None = None,
+        expected_signal_config_sha256: str | None = None,
+        audit_log_path: str | os.PathLike[str] | None = None,
         enforce_pid_prefix: bool = True,
     ) -> None:
-        object.__setattr__(self, "_frozen", False)
+        if getattr(self, "_frozen", False):
+            raise AttributeError(
+                "AuroraBPReader is set up once (SAP paper 1 section 2)"
+            )
+        object.__setattr__(self, "_frozen", True)
         claim_dataset_source(DATASET_SOURCE)
         if protocol not in PROTOCOLS:
             raise ValueError(f"protocol must be one of {PROTOCOLS}, got {protocol!r}")
@@ -1101,12 +1229,26 @@ class AuroraBPReader:
             expected_sha256=expected_dev_list_sha256,
             require_registered=True,
         )
+        if (
+            stage != AccessStage.PRE_GATE_B
+            and dev_list_sha != FULL_DEV_LIST_SHA256[protocol]
+        ):
+            raise BlindingViolationError(
+                f"{stage.value} needs the list of the whole development group; with a "
+                "part of it the others would count as scored people (SAP paper 1 "
+                "section 2)"
+            )
 
         # Verify stage lock manifests upfront before any data access.
         gate_b: VerifiedGateB | None = None
         gate_c: VerifiedGateC | None = None
+        rules: EffectiveRules | None = None
         release_rec: VerifiedReleaseRecord | None = None
         decision_level: VerifiedDecisionLevel | None = None
+        osf_check: OsfCheck | None = None
+        signal_config: LockedSignalConfig | None = None
+        signal_config_sha: str | None = None
+        input_sha: dict[str, str] = {}
 
         if stage == AccessStage.GATE_B_TO_GATE_C:
             if gate_b_manifest_path is None or expected_gate_b_manifest_sha256 is None:
@@ -1117,22 +1259,54 @@ class AuroraBPReader:
             gate_b = verify_gate_b_manifest(
                 gate_b_manifest_path,
                 expected_manifest_sha256=expected_gate_b_manifest_sha256,
-                check_git=check_git,
             )
+            rules = resolve_effective_rules(gate_b, DATASET_SOURCE)
+            if (
+                signal_config_path is not None
+                or expected_signal_config_sha256 is not None
+            ):
+                _, signal_config = load_signal_config(
+                    signal_config_path,
+                    expected_sha256=expected_signal_config_sha256,
+                    dataset=DATASET_SOURCE,
+                )
+                signal_config_sha = expected_signal_config_sha256
         elif stage in (AccessStage.UNBLINDED_COUNT, AccessStage.UNBLINDED_ANALYSIS):
-            if gate_c_manifest_path is None or expected_gate_c_manifest_sha256 is None:
+            if signal_config_path is not None:
                 raise LockManifestError(
-                    f"{stage.value} requires gate_c_manifest_path and "
-                    "expected_gate_c_manifest_sha256"
+                    f"{stage.value} takes the signal config from the Gate C manifest"
+                )
+            if gate_b_manifest_path is not None:
+                raise LockManifestError(
+                    f"{stage.value} finds the Gate B manifest through the Gate C one"
+                )
+            if (
+                gate_c_manifest_path is None
+                or expected_gate_c_manifest_sha256 is None
+                or expected_gate_b_manifest_sha256 is None
+            ):
+                raise LockManifestError(
+                    f"{stage.value} requires gate_c_manifest_path, "
+                    "expected_gate_c_manifest_sha256 and "
+                    "expected_gate_b_manifest_sha256"
+                )
+            if audit_log_path is None:
+                raise LockManifestError(
+                    f"{stage.value} requires audit_log_path (SAP paper 1 section 2)"
                 )
             gate_c = verify_gate_c_manifest(
                 gate_c_manifest_path,
                 expected_manifest_sha256=expected_gate_c_manifest_sha256,
+                expected_gate_b_manifest_sha256=expected_gate_b_manifest_sha256,
+                dataset=DATASET_SOURCE,
             )
             gate_b = gate_c.gate_b
+            rules = gate_c.rules
+            signal_config = gate_c.signal_config
+            signal_config_sha = gate_c.signal_config_sha256
 
-            # SAP section 2 (2026-12-20): paper1-release-v1 is required before
-            # BOTH Phase 1 (count) and Phase 2 (analysis) on Aurora-BP.
+            # SAP section 2: paper1-release-v1 is required before BOTH Phase 1
+            # (count) and Phase 2 (analysis) on Aurora-BP.
             if release_record_path is None or expected_release_sha256 is None:
                 raise LockManifestError(
                     f"{stage.value} requires release_record_path and "
@@ -1141,7 +1315,8 @@ class AuroraBPReader:
             release_rec = verify_release_record(
                 release_record_path,
                 expected_release_sha256=expected_release_sha256,
-                expected_aurora_gate_c_sha256=gate_c.manifest_sha256,
+                dataset=DATASET_SOURCE,
+                expected_gate_c_sha256=gate_c.manifest_sha256,
             )
 
             if stage == AccessStage.UNBLINDED_ANALYSIS:
@@ -1149,21 +1324,51 @@ class AuroraBPReader:
                     counts_file_path is None
                     or decision_level_path is None
                     or expected_decision_level_sha256 is None
+                    or decision_osf_check is None
                 ):
                     raise LockManifestError(
                         "UNBLINDED_ANALYSIS requires counts_file_path, "
-                        "decision_level_path, and expected_decision_level_sha256 "
-                        "(SAP paper 1 section 2)"
+                        "decision_level_path, expected_decision_level_sha256 and "
+                        "decision_osf_check (SAP paper 1 section 2)"
                     )
                 decision_level = verify_decision_level(
                     decision_level_path,
                     expected_sha256=expected_decision_level_sha256,
-                    expected_dataset=DATASET_SOURCE,
-                    expected_protocol="oscillometric",
-                    expected_gate_c_sha256=gate_c.manifest_sha256,
-                    expected_git_commit=gate_c.code_commit,
+                    gate_c=gate_c,
                     counts_file_path=counts_file_path,
                 )
+                osf_check = verify_osf_check(
+                    decision_osf_check,
+                    expected_sha256=decision_level.sha256,
+                    not_before=release_rec.created_date,
+                )
+
+        if rules is not None:
+            # Imported here because that module checks the constants of this one.
+            from software.evaluation.paper1_config import check_analysis_config
+
+            check_analysis_config(rules.config)
+
+        if gate_c is not None:
+            if not zip_path.is_file():
+                raise InventoryError(f"Waveform zip archive not found: {zip_path}")
+            input_sha = {
+                meas_path.name: sha256_bytes_file(meas_path),
+                zip_path.name: sha256_bytes_file(zip_path),
+                f"dev_list_{protocol}": dev_list_sha,
+            }
+            append_unblind_log(
+                audit_log_path,
+                build_unblind_audit_record(
+                    protocol=protocol,
+                    unblind_phase=stage.value,
+                    gate_c=gate_c,
+                    release_record=release_rec,
+                    input_sha256=input_sha,
+                    decision_level=decision_level,
+                    decision_osf_check=osf_check,
+                ),
+            )
 
         object.__setattr__(self, "dataset_dir", root_dir)
         object.__setattr__(self, "protocol", protocol)
@@ -1175,9 +1380,11 @@ class AuroraBPReader:
         object.__setattr__(self, "dev_list_sha256", dev_list_sha)
         object.__setattr__(self, "gate_b", gate_b)
         object.__setattr__(self, "gate_c", gate_c)
+        object.__setattr__(self, "rules", rules)
+        object.__setattr__(self, "signal_config", signal_config)
+        object.__setattr__(self, "signal_config_sha256", signal_config_sha)
         object.__setattr__(self, "release_record", release_rec)
         object.__setattr__(self, "decision_level", decision_level)
-        object.__setattr__(self, "_frozen", True)
 
     @property
     def stage(self) -> AccessStage:
@@ -1211,6 +1418,14 @@ class AuroraBPReader:
         include_dev_duration: bool = False,
         read_labels: bool = False,
     ) -> ProtocolCatalog:
+        if read_labels and self.stage not in (
+            AccessStage.UNBLINDED_COUNT,
+            AccessStage.UNBLINDED_ANALYSIS,
+        ):
+            raise BlindingViolationError(
+                f"Labels cannot be read in stage {self.stage.value!r} (SAP paper 1 "
+                "section 2)"
+            )
         source_sha = sha256_bytes_file(self.measurements_path)
         context = self.measurements_path.name
         prefix = PROTOCOL_PID_PREFIX[self.protocol]
@@ -1242,11 +1457,14 @@ class AuroraBPReader:
                     f"{context}:1: requested include_dev_duration but column 'duration' "
                     "is absent"
                 )
-            base_map = {k: idx_map[k] for k in MEASUREMENT_ALLOWED_COLUMNS}
+            # Two column maps: 'duration' exists only for the development group, the
+            # labels only for everyone else (cuffs of the group are never read, SAP
+            # section 7), so neither is ever sliced out of the wrong row.
+            dev_map = {k: idx_map[k] for k in MEASUREMENT_ALLOWED_COLUMNS}
+            scored_map = dict(dev_map)
             if read_labels:
-                base_map["sbp"] = idx_map["sbp"]
-                base_map["dbp"] = idx_map["dbp"]
-            dev_map = dict(base_map)
+                scored_map["sbp"] = idx_map["sbp"]
+                scored_map["dbp"] = idx_map["dbp"]
             if include_dev_duration:
                 dev_map["duration"] = idx_map["duration"]
             pid_only_map = {"pid": idx_map["pid"]}
@@ -1254,7 +1472,7 @@ class AuroraBPReader:
             for line_no, raw_line in enumerate(handle, start=2):
                 if not raw_line.strip():
                     continue
-                # Extract pid first so non-dev rows NEVER slice 'duration'.
+                # Extract pid first: it decides which columns the row may give.
                 pid_probe = _split_checked_row(
                     raw_line,
                     expected_cols=expected_cols,
@@ -1273,11 +1491,10 @@ class AuroraBPReader:
                         f"{self.protocol!r}"
                     )
                 is_dev = pid in self.dev_pids
-                row_map = dev_map if (include_dev_duration and is_dev) else base_map
                 row = _split_checked_row(
                     raw_line,
                     expected_cols=expected_cols,
-                    index_map=row_map,
+                    index_map=dev_map if is_dev else scored_map,
                     context_name=context,
                     line_no=line_no,
                 )
@@ -1313,7 +1530,7 @@ class AuroraBPReader:
 
                 sbp_val = None
                 dbp_val = None
-                if read_labels:
+                if read_labels and not is_dev:
                     sbp_val = _parse_optional_float(
                         row["sbp"],
                         context_name=context,
@@ -1376,8 +1593,9 @@ class AuroraBPReader:
     def load_catalog(self, *, include_dev_duration: bool = False) -> ProtocolCatalog:
         """Build the ``participant -> visit (phase) -> measurement`` catalog.
 
-        BP columns are parsed ONLY in ``AccessStage.UNBLINDED_ANALYSIS``;
-        ``duration`` is parsed ONLY for dev participants when requested.
+        BP columns are parsed ONLY in ``AccessStage.UNBLINDED_ANALYSIS`` and never
+        for dev participants; ``duration`` is parsed ONLY for dev participants when
+        requested.
         """
         return self._load_catalog_internal(
             include_dev_duration=include_dev_duration,
@@ -1720,265 +1938,197 @@ class AuroraBPReader:
             return "unexpected_sampling_rate"
         return None
 
-    def run_gate_c_dry_run(
+    def _window_features(
         self,
-        processor: Callable[
-            [MeasurementRecord, WaveformData, tuple[float, float]],
-            Mapping[str, object],
-        ],
-        *,
-        seed: int,
-        records: Iterable[MeasurementRecord] | None = None,
-    ) -> DryRunSummary:
-        """Automated Gate C dry-run over non-dev participants using synthetic BP
-        labels generated from ``seed`` (SAP paper 1 section 2).
+        zf: zipfile.ZipFile,
+        namelist_set: frozenset[str],
+        record: MeasurementRecord,
+    ) -> WindowFeatureResult:
+        """The locked pipeline on one waveform, with the locked signal config."""
+        if self.signal_config is None:
+            raise LockManifestError(
+                "No signal configuration is locked for this reader (SAP paper 1 "
+                "section 5, step 4)"
+            )
+        wf = self._read_waveform_from_zip(zf, namelist_set, record)
+        return extract_aurora_window_features(
+            wf.t,
+            wf.ekg,
+            wf.optical,
+            wf.accel_x,
+            wf.accel_y,
+            wf.accel_z,
+            config=self.signal_config.config,
+            fixed_ppg_polarity=self.signal_config.fixed_ppg_polarity,
+        )
 
-        - Requires ``AccessStage.GATE_B_TO_GATE_C``.
-        - ``processor`` must return ``status`` in ``ALLOWED_DRY_RUN_STATUSES``
-          and optional ``flags`` each in ``ALLOWED_DRY_RUN_FLAGS`` (fixed
-          vocabularies prevent smuggling values via free-form strings).
+    def run_gate_c_dry_run(self, *, seed: int) -> DryRunSummary:
+        """The locked pipeline over every seated row of the people outside the
+        development group, with synthetic BP labels drawn from ``seed`` (SAP paper 1
+        section 2, between Gate B and Gate C).
+
+        What runs is fixed: the signal configuration given to the constructor, whose
+        SHA-256 must already be on OSF (SAP section 5, step 4), and the selection the
+        count phase uses. Only counts by a fixed vocabulary and the run time come
+        out; an exception leaves its type name and nothing else. Any error makes its
+        row unusable here, so one run shows them all; the count phase accepts only an
+        unreadable file and stops on anything else, so fix the others before Gate C.
         """
         if self.stage != AccessStage.GATE_B_TO_GATE_C:
             raise BlindingViolationError(
                 "run_gate_c_dry_run requires AccessStage.GATE_B_TO_GATE_C with a "
                 "verified Gate B manifest (SAP paper 1 section 2)"
             )
-        if not self.zip_path.is_file():
-            raise InventoryError(f"Waveform zip archive not found: {self.zip_path}")
-
-        if records is None:
-            catalog = self.load_catalog()
-            target_records = [
-                m
-                for m in catalog.iter_measurements(
-                    include_dev=False, include_non_dev=True
-                )
-                if m.waveforms_generated
-            ]
-        else:
-            target_records = [
-                m for m in records if (not m.is_dev) and m.waveforms_generated
-            ]
-
-        rng = np.random.Generator(np.random.PCG64(int(seed)))
-        status_counts: Counter[str] = Counter()
-        flag_counts: Counter[str] = Counter()
-        error_type_counts: Counter[str] = Counter()
-        subjects_seen: set[str] = set()
-        t0 = time.monotonic()
-
-        with zipfile.ZipFile(self.zip_path, "r") as zf:
-            namelist_set = frozenset(zf.namelist())
-            for record in target_records:
-                subjects_seen.add(record.pid)
-                synth_sbp = float(np.clip(rng.normal(120.0, 12.0), 90.0, 180.0))
-                synth_pp = float(np.clip(rng.normal(45.0, 8.0), 15.0, 80.0))
-                synth_dbp = synth_sbp - synth_pp
-                try:
-                    wf = self._read_waveform_from_zip(zf, namelist_set, record)
-                    outcome = processor(record, wf, (synth_sbp, synth_dbp))
-                except Exception as exc:
-                    error_type_counts[type(exc).__name__] += 1
-                    status_counts["error"] += 1
-                    continue
-
-                if not isinstance(outcome, Mapping):
-                    raise BlindingViolationError(
-                        "Gate C dry-run processor must return a mapping of status/flags only"
-                    )
-                extra_keys = set(outcome.keys()) - _ALLOWED_DRY_RUN_KEYS
-                if extra_keys:
-                    raise BlindingViolationError(
-                        f"Gate C dry-run processor returned disallowed keys: "
-                        f"{sorted(extra_keys)}; per-subject values are forbidden before Gate C"
-                    )
-                status = outcome.get("status")
-                if (
-                    not isinstance(status, str)
-                    or status not in ALLOWED_DRY_RUN_STATUSES
-                ):
-                    raise BlindingViolationError(
-                        "Gate C dry-run processor returned a status outside the fixed "
-                        "ALLOWED_DRY_RUN_STATUSES vocabulary"
-                    )
-                status_counts[status] += 1
-                flags = outcome.get("flags", ())
-                if flags is not None:
-                    if isinstance(flags, (str, bytes)):
-                        raise BlindingViolationError(
-                            "'flags' must be an iterable of fixed flag tokens"
-                        )
-                    for flag in flags:
-                        if (
-                            not isinstance(flag, str)
-                            or flag not in ALLOWED_DRY_RUN_FLAGS
-                        ):
-                            raise BlindingViolationError(
-                                "Gate C dry-run processor returned a flag outside the "
-                                "fixed ALLOWED_DRY_RUN_FLAGS vocabulary"
-                            )
-                        flag_counts[flag] += 1
-
-        elapsed = time.monotonic() - t0
-        return DryRunSummary(
-            protocol=self.protocol,
-            seed=int(seed),
-            subjects_processed=len(subjects_seen),
-            rows_processed=len(target_records),
-            status_counts=dict(sorted(status_counts.items())),
-            flag_counts=dict(sorted(flag_counts.items())),
-            error_type_counts=dict(sorted(error_type_counts.items())),
-            elapsed_seconds=elapsed,
-        )
-
-    def build_audit_record(self, *, unblind_phase: str | None = None) -> dict:
-        """Build an audit log entry for unblinded runs (SAP paper 1 section 2)."""
-        if self.gate_c is None:
-            raise LockManifestError("Audit record requires a verified Gate C manifest")
-        inputs = {
-            self.measurements_path.name: sha256_bytes_file(self.measurements_path),
-            f"dev_list_{self.protocol}": self.dev_list_sha256,
-        }
-        if self.zip_path.is_file():
-            inputs[self.zip_path.name] = sha256_bytes_file(self.zip_path)
-        return build_unblind_audit_record(
-            source=DATASET_SOURCE,
-            protocol=self.protocol,
-            unblind_phase=unblind_phase or self.stage.value,
-            gate_c=self.gate_c,
-            input_sha256=inputs,
-            release_record=self.release_record,
-            decision_level=self.decision_level,
-        )
-
-    def _compute_protocol_unmask_counts(
-        self,
-        *,
-        signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
-        fixed_ppg_polarity: int | None = None,
-        seed_outer: int = SEED_OUTER,
-    ) -> tuple[SubjectCountEntry, ...]:
-        """Run the full locked Phase-1 pipeline for this protocol and return ONLY
-        ``SubjectCountEntry`` records (no cuff counts, no labels, no loss table).
-
-        Shared logic for both Phase 1 (count) and Phase 2 verification.
-        """
-        if self.stage not in (
-            AccessStage.UNBLINDED_COUNT,
-            AccessStage.UNBLINDED_ANALYSIS,
-        ):
-            raise BlindingViolationError(
-                "Unblinded count requires AccessStage.UNBLINDED_COUNT or "
-                "UNBLINDED_ANALYSIS with verified Gate C and release record"
+        if self.signal_config is None or self.signal_config_sha256 is None:
+            raise LockManifestError(
+                "The dry run requires signal_config_path and the SHA-256 posted on OSF "
+                "(SAP paper 1 section 5, step 4)"
             )
         if not self.zip_path.is_file():
             raise InventoryError(f"Waveform zip archive not found: {self.zip_path}")
 
-        catalog = self._load_catalog_internal(
-            include_dev_duration=False, read_labels=True
+        catalog = self.load_catalog()
+        people = [p for p in catalog.participants.values() if not p.is_dev]
+        rng = np.random.Generator(np.random.PCG64(int(seed)))
+        status_counts: Counter[str] = Counter()
+        flag_counts: Counter[str] = Counter()
+        error_type_counts: Counter[str] = Counter()
+        rows_processed = rows_scored = 0
+        with_seated_row = with_baseline = scored_people = 0
+        t0 = time.monotonic()
+
+        with zipfile.ZipFile(self.zip_path, "r") as zf:
+            namelist_set = frozenset(zf.namelist())
+            for person in people:
+                features: dict[int, WindowFeatureResult | None] = {}
+                cuffs: dict[int, tuple[float, float]] = {}
+                for phase, names in SEATED_MEASUREMENTS[self.protocol].items():
+                    visit = person.get_visit(phase)
+                    if visit is None:
+                        continue
+                    for record in visit.measurements:
+                        if record.measurement not in names:
+                            continue
+                        rows_processed += 1
+                        sbp = float(np.clip(rng.normal(120.0, 12.0), 90.0, 180.0))
+                        pulse = float(np.clip(rng.normal(45.0, 8.0), 15.0, 80.0))
+                        cuffs[record.row_index] = (sbp, sbp - pulse)
+                        features[record.row_index] = None
+                        status = row_exclusion(visit, record)
+                        if status is None:
+                            try:
+                                result = self._window_features(zf, namelist_set, record)
+                            except Exception as exc:
+                                error_type_counts[type(exc).__name__] += 1
+                                status = "error"
+                            else:
+                                features[record.row_index] = result
+                                status = result.window_status
+                                flag_counts.update(_dry_run_flags(result))
+                        status_counts[status] += 1
+                with_seated_row += bool(cuffs)
+                selected = select_scored_rows(
+                    person,
+                    features_of=lambda record: features[record.row_index],
+                    cuff_of=lambda record: cuffs[record.row_index],
+                )
+                with_baseline += selected.baseline is not None
+                scored_people += bool(selected.rows)
+                rows_scored += len(selected.rows)
+
+        unknown = (set(status_counts) - set(DRY_RUN_STATUSES)) | (
+            set(flag_counts) - set(DRY_RUN_FLAGS)
         )
-        non_dev_pids = sorted(
-            pid for pid, p in catalog.participants.items() if not p.is_dev
+        if unknown:
+            raise BlindingViolationError(
+                "The dry run produced a word outside its fixed vocabulary"
+            )
+        return DryRunSummary(
+            protocol=self.protocol,
+            seed=int(seed),
+            signal_config_sha256=self.signal_config_sha256,
+            signal_config_id=self.signal_config.config_id,
+            subjects_total=len(people),
+            subjects_with_seated_row=with_seated_row,
+            subjects_with_baseline=with_baseline,
+            subjects_scored=scored_people,
+            rows_scored=rows_scored,
+            rows_processed=rows_processed,
+            status_counts=dict(sorted(status_counts.items())),
+            flag_counts=dict(sorted(flag_counts.items())),
+            error_type_counts=dict(sorted(error_type_counts.items())),
+            elapsed_seconds=time.monotonic() - t0,
         )
-        folds = compute_outer_folds(non_dev_pids, seed_outer=seed_outer)
+
+    def _compute_protocol_unmask_counts(self) -> tuple[SubjectCountEntry, ...]:
+        """Run the full locked Phase-1 pipeline for this protocol and return ONLY
+        ``SubjectCountEntry`` records (no cuff counts, no labels, no loss table).
+
+        Shared logic for both Phase 1 (count) and Phase 2 verification. The signal
+        configuration, the PPG sign and the fold seed are those of the Gate C
+        manifest; there is nothing to pass.
+        """
+        if self.gate_c is None:
+            raise BlindingViolationError(
+                "Unblinded count requires AccessStage.UNBLINDED_COUNT or "
+                "UNBLINDED_ANALYSIS with verified Gate C and release record"
+            )
+        catalog = self._load_catalog_internal(read_labels=True)
+        people = [p for p in catalog.participants.values() if not p.is_dev]
+        people.sort(key=lambda person: person.pid)
+        # The config in force has the same seed: the constructor compared them.
+        folds = compute_outer_folds([person.pid for person in people], SEED_OUTER)
 
         entries: list[SubjectCountEntry] = []
         with zipfile.ZipFile(self.zip_path, "r") as zf:
             namelist_set = frozenset(zf.namelist())
-            for pid in non_dev_pids:
-                participant = catalog.participants[pid]
-                base_cands, ret_cands = _select_primary_candidates(participant)
 
-                # Step 1: find the first eligible baseline candidate (cuff + signal).
-                chosen_baseline_rec: MeasurementRecord | None = None
-                chosen_baseline_feat = None
-                for cand in base_cands:
-                    if not is_valid_cuff(cand.sbp, cand.dbp):
-                        continue
-                    try:
-                        wf = self._read_waveform_from_zip(zf, namelist_set, cand)
-                    except (
-                        AuroraBPFormatError,
-                        FileNotFoundError,
-                        BlindingViolationError,
-                    ):
-                        continue
-                    feat = extract_aurora_window_features(
-                        wf.t,
-                        wf.ekg,
-                        wf.optical,
-                        wf.accel_x,
-                        wf.accel_y,
-                        wf.accel_z,
-                        config=signal_config,
-                        fixed_ppg_polarity=fixed_ppg_polarity,
-                    )
-                    if (
-                        feat.window_status == "ok"
-                        and feat.ppg is not None
-                        and feat.ppg.has_core_four
-                        and feat.pat is not None
-                        and feat.pat.pat_median_ms is not None
-                    ):
-                        chosen_baseline_rec = cand
-                        chosen_baseline_feat = feat
-                        break
+            def features_of(record: MeasurementRecord) -> WindowFeatureResult | None:
+                try:
+                    return self._window_features(zf, namelist_set, record)
+                except (
+                    AuroraBPFormatError,
+                    FileNotFoundError,
+                    BlindingViolationError,
+                ):
+                    return None
 
-                if chosen_baseline_rec is None or chosen_baseline_feat is None:
-                    entries.append(
-                        SubjectCountEntry(
-                            pid=pid,
-                            outer_fold=int(folds[pid]),
-                            scored_rows_by_day=(0,),
-                        )
-                    )
-                    continue
-
-                # Step 2: count return rows strictly after baseline with valid cuff
-                # AND usable delta features (including matching ECG polarity).
-                n_scored = 0
-                assert chosen_baseline_rec.date_time is not None
-                for cand in ret_cands:
-                    if (
-                        cand.date_time is None
-                        or cand.date_time <= chosen_baseline_rec.date_time
-                    ):
-                        continue
-                    if not is_valid_cuff(cand.sbp, cand.dbp):
-                        continue
-                    try:
-                        wf = self._read_waveform_from_zip(zf, namelist_set, cand)
-                    except (
-                        AuroraBPFormatError,
-                        FileNotFoundError,
-                        BlindingViolationError,
-                    ):
-                        continue
-                    feat = extract_aurora_window_features(
-                        wf.t,
-                        wf.ekg,
-                        wf.optical,
-                        wf.accel_x,
-                        wf.accel_y,
-                        wf.accel_z,
-                        config=signal_config,
-                        fixed_ppg_polarity=fixed_ppg_polarity,
-                    )
-                    if feat.window_status != "ok":
-                        continue
-                    delta = compute_delta_features(chosen_baseline_feat, feat)
-                    if delta.has_primary_features:
-                        n_scored += 1
-
+            for person in people:
+                selected = select_scored_rows(
+                    person,
+                    features_of=features_of,
+                    cuff_of=lambda record: (record.sbp, record.dbp),
+                )
                 entries.append(
                     SubjectCountEntry(
-                        pid=pid,
-                        outer_fold=int(folds[pid]),
-                        scored_rows_by_day=(n_scored,),
+                        pid=person.pid,
+                        outer_fold=int(folds[person.pid]),
+                        scored_rows_by_day=(len(selected.rows),),
                     )
                 )
-
         return tuple(entries)
+
+
+def _dry_run_flags(result: WindowFeatureResult) -> list[str]:
+    """Fixed words (``DRY_RUN_FLAGS``) that describe one processed window."""
+    flags: list[str] = []
+    if result.posture is not None and result.posture.accel_missing:
+        flags.append("accel_missing")
+    if result.window_status in ("ok", "bad_ppg_signal", "bad_ppg_polarity"):
+        ecg = result.ecg_polarity
+        if ecg is None:
+            flags.append("bad_ecg_signal")
+        elif ecg.status == "too_few_candidates":
+            flags.append("too_few_ecg_candidates")
+        elif ecg.status == "ambiguous_polarity":
+            flags.append("ambiguous_ecg_polarity")
+    if result.ppg is not None and result.ppg.has_core_four:
+        flags.append("ppg_ok")
+    if result.pat is not None:
+        flags.append(
+            "pat_ok" if result.pat.jump_status == "ok" else result.pat.jump_status
+        )
+    return flags
 
 
 def run_aurora_unblinded_count(
@@ -1988,78 +2138,75 @@ def run_aurora_unblinded_count(
     dev_list_oscillometric: str | os.PathLike[str],
     gate_c_manifest_path: str | os.PathLike[str],
     expected_gate_c_manifest_sha256: str,
+    expected_gate_b_manifest_sha256: str,
     release_record_path: str | os.PathLike[str],
     expected_release_sha256: str,
     counts_output_path: str | os.PathLike[str],
     audit_log_output_path: str | os.PathLike[str],
-    signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
-    fixed_ppg_polarity: int | None = None,
-    seed_outer: int = SEED_OUTER,
 ) -> UnblindedCountOutput:
-    """Phase-1 unblinding for Aurora-BP across BOTH protocols (SAP section 2, 2026-12-20).
+    """Phase-1 unblinding for Aurora-BP across BOTH protocols (SAP section 2).
 
-    - Runs the full locked pipeline for both ``auscultatory`` and ``oscillometric``.
+    - Runs the full locked pipeline for both ``auscultatory`` and ``oscillometric``
+      with the signal configuration, PPG sign and fold seed of the Gate C manifest.
     - Uses ``paper1_models.outer_folds`` (mandatory ``outer_fold``).
     - Writes ONE combined ``paper1-unmask-counts-v1`` JSON file (UTF-8, LF,
-      sorted keys, outside Git/OSF) plus ONE unblinding audit log file.
+      sorted keys, outside Git/OSF) and appends to the unblinding log.
     - Outputs NO invalid-cuff count, NO out-of-range cuff count, and NO cuff summary.
+
+    Both readers are built, and both log entries written, before the first label is
+    read; an existing counts file stops the run before that too.
     """
+    if Path(counts_output_path).exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing file: {counts_output_path}"
+        )
     dev_lists = {
         "auscultatory": dev_list_auscultatory,
         "oscillometric": dev_list_oscillometric,
     }
-    protocols_counts: dict[str, tuple[SubjectCountEntry, ...]] = {}
-    inputs_sha: dict[str, str] = {}
-    gate_c_verified: VerifiedGateC | None = None
-    release_verified: VerifiedReleaseRecord | None = None
-
-    for proto in PROTOCOLS:
-        reader = AuroraBPReader(
+    readers = {
+        proto: AuroraBPReader(
             dataset_dir,
             proto,
             dev_list_path=dev_lists[proto],
             stage=AccessStage.UNBLINDED_COUNT,
             gate_c_manifest_path=gate_c_manifest_path,
             expected_gate_c_manifest_sha256=expected_gate_c_manifest_sha256,
+            expected_gate_b_manifest_sha256=expected_gate_b_manifest_sha256,
             release_record_path=release_record_path,
             expected_release_sha256=expected_release_sha256,
+            audit_log_path=audit_log_output_path,
         )
-        gate_c_verified = reader.gate_c
-        release_verified = reader.release_record
-        inputs_sha[reader.measurements_path.name] = sha256_bytes_file(
-            reader.measurements_path
-        )
-        inputs_sha[reader.zip_path.name] = sha256_bytes_file(reader.zip_path)
-        inputs_sha[f"dev_list_{proto}"] = reader.dev_list_sha256
-        protocols_counts[proto] = reader._compute_protocol_unmask_counts(
-            signal_config=signal_config,
-            fixed_ppg_polarity=fixed_ppg_polarity,
-            seed_outer=seed_outer,
-        )
-
-    assert gate_c_verified is not None and release_verified is not None
+        for proto in PROTOCOLS
+    }
+    protocols_counts = {
+        proto: reader._compute_protocol_unmask_counts()
+        for proto, reader in readers.items()
+    }
+    gate_c = readers["oscillometric"].gate_c
     counts_payload: dict[str, object] = {
         "dataset": DATASET_SOURCE,
-        "gate_c_manifest_sha256": gate_c_verified.manifest_sha256,
-        "git_commit": gate_c_verified.code_commit,
+        "gate_c_manifest_sha256": gate_c.manifest_sha256,
+        "git_commit": gate_c.code_commit,
         "protocols": {
-            proto: [entry.to_dict() for entry in protocols_counts[proto]]
-            for proto in PROTOCOLS
+            proto: [entry.to_dict() for entry in entries]
+            for proto, entries in protocols_counts.items()
         },
         "schema_version": UNMASK_COUNTS_SCHEMA,
     }
+    check_unmask_counts(counts_payload, gate_c)
     counts_sha = write_canonical_json(counts_output_path, counts_payload)
-
-    audit_record = build_unblind_audit_record(
-        source=DATASET_SOURCE,
-        protocol="both",
-        unblind_phase=AccessStage.UNBLINDED_COUNT.value,
-        gate_c=gate_c_verified,
-        input_sha256=inputs_sha,
-        release_record=release_verified,
+    audit_sha = append_unblind_log(
+        audit_log_output_path,
+        {
+            "schema_version": UNBLIND_LOG_SCHEMA,
+            "event": "counts_written",
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "source": DATASET_SOURCE,
+            "gate_c_manifest_sha256": gate_c.manifest_sha256,
+            "counts_file_sha256": counts_sha,
+        },
     )
-    audit_record["counts_file_sha256"] = counts_sha
-    audit_sha = write_unblind_audit_log(audit_log_output_path, audit_record)
 
     return UnblindedCountOutput(
         counts_file_path=str(counts_output_path),

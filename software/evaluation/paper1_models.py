@@ -31,6 +31,7 @@ from software.evaluation.paper1_inference import row_weights, subject_mae
 FOLDS = 5
 N_TRAIN = 20
 ALPHA_GRID = tuple(10.0 ** (k / 2) for k in range(-6, 7))  # 10^-3 ... 10^3, 13 values
+ALPHA_TIE_TOLERANCE = 1e-12  # relative to max(1, smallest MAE)
 
 
 def check_single_source(source):
@@ -195,7 +196,7 @@ def cross_fit(x, y, subject, day, outer, seed_inner, model="ridge",
         # by rounding (a constant input fits the same intercept at every alpha),
         # so a tie is within 1e-12 of the best, relative (2026-12-13).
         best = min(scores)
-        tolerance = 1e-12 * max(1.0, abs(best))
+        tolerance = ALPHA_TIE_TOLERANCE * max(1.0, abs(best))
         alpha = max(a for a, s in zip(alphas, scores) if s - best <= tolerance)
         chosen[k] = alpha
         prediction[test] = _fit_predict(model, x, y, subject, day, train, test, alpha)
