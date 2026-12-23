@@ -49,6 +49,9 @@ không có dataset thật hoặc dữ liệu người tham gia trong những tes
 | [test_paper1_models.py](test_paper1_models.py), [test_paper1_inference.py](test_paper1_inference.py) | Fold, Ridge, dự đoán ngoài fold (so với cùng quy trình viết bằng scikit-learn); MAE theo người, giá trị p, Holm của bài 1 | Chỉ SYNTHETIC |
 | [test_paper1_simulation.py](test_paper1_simulation.py), [test_paper1_boundary.py](test_paper1_boundary.py) | Bộ mô phỏng của kiểm sai lầm loại I: so với một bản viết lại từng câu của SAP mục 7 bằng vòng lặp, với code phân tích chạy từng điểm một, và giữa các số tiến trình; các bước tìm biên | Chỉ SYNTHETIC |
 | [test_paper1_size_runs.py](test_paper1_size_runs.py) | Tập nguồn, báo cáo Cổng C, file mức quyết định và các lệnh của `scripts/paper1_size_check.py` | Thư mục giống Aurora-BP tự tạo bởi [aurora_bp_fixture.py](aurora_bp_fixture.py); các lượt mô phỏng thay bằng số tự đặt |
+| [test_paper1_rows.py](test_paper1_rows.py), [test_paper1_flow.py](test_paper1_flow.py) | Nhãn ΔBP, mốc và hàng chấm của phân tích chính và từng endpoint; mất mẫu theo bước, mô tả người, σ_rep của bài 1 | Người tự tạo trong bộ nhớ bởi [paper1_people.py](paper1_people.py) |
+| [test_paper1_analysis.py](test_paper1_analysis.py) | Phân tích chính và mọi endpoint của Aurora-BP so với cách tính viết thẳng bằng vòng lặp và scikit-learn; nhãn của một fold không vào dự đoán của chính fold đó; mức CI theo Holm; không nạp hai bộ dữ liệu | Như trên |
+| [test_paper1_analysis_runs.py](test_paper1_analysis_runs.py) | Các lệnh của `scripts/paper1_analysis.py`: pha đếm rồi pha phân tích, dừng khi đếm lệch, từ chối trước khi mở nhãn, không lọt mã người, nhật ký, bảng sai lệch, vẽ lại giống hệt; lần chạy thử có đủ bảng, hình và bắt được từng lỗi gài sẵn | Thư mục giống Aurora-BP tự tạo, repo Git tạm |
 
 Mock trong `test_pulsedb.py` chưa chứng minh reader đọc đúng mọi file PulseDB
 thật. Kết quả test không chứng minh split PulseDB, calibration hoặc phần cứng đã

@@ -115,6 +115,10 @@ pytest -q
 
 Đường dẫn có dấu cách thì đặt phần đường dẫn trong ngoặc kép bên trong giá trị của `CC`.
 
+CI bỏ qua hai nhóm test: `tests/test_b5_pipeline.py` (cần PyTorch, không có trong `requirements.txt`) và
+các test vẽ cửa sổ thật trong `tests/test_session_app_screen.py` (cần màn hình). Sửa B5 hay ứng dụng buổi
+đo thì chạy hai file này trên máy trước khi mở PR.
+
 ## Quy trình nhánh
 
 Luồng tích hợp:
@@ -137,13 +141,13 @@ lượng lớn, bí mật, token hay tệp môi trường. Chỉ dữ liệu m�
 
 ## Trạng thái dự án
 
-Cập nhật 2026-12-23, đang ở Tuần 14 (bắt đầu 2026-09-17). Đề tài gồm hai bài: bài 1 trên dữ liệu công
+Cập nhật 2026-12-24, đang ở Tuần 14 (bắt đầu 2026-09-17). Đề tài gồm hai bài: bài 1 trên dữ liệu công
 khai Aurora-BP và CAS-BP ([kế hoạch](docs/plans/PAPER1_PUBLIC_DATA_16W.md)), bài 2 trên thiết bị của nhóm
 ([đề cương đo](docs/protocol/protocol_outline_v0.2.md)). Tóm tắt theo mức bằng chứng:
 
 | Mức | Nội dung |
 | --- | --- |
-| Có code và test (dữ liệu giả lập) | **Bài 1:** bộ đọc Aurora-BP che nhãn, xử lý tín hiệu, quy trình chỉnh với hai người đánh dấu, kiểm sai lầm loại I, mô hình và suy luận ([SAP bài 1](docs/protocol/sap_paper1_v0.md)). **Bài 2:** ứng dụng buổi đo ([đặc tả](docs/protocol/session_app_spec_v0.md)), logger, ingest, mốc và PAT theo lần cuff, phân tích RQ1 theo [SAP v1](docs/protocol/sap_v1.md) ([pipeline](docs/protocol/device_session_pipeline.md)). **PulseDB:** reader, split theo người, baseline B0–B3, B5 và RQ2a |
+| Có code và test (dữ liệu giả lập) | **Bài 1:** bộ đọc Aurora-BP che nhãn, xử lý tín hiệu, quy trình chỉnh với hai người đánh dấu, kiểm sai lầm loại I, phân tích chính và phụ trên Aurora-BP tới đủ bảng và hình ([SAP bài 1](docs/protocol/sap_paper1_v0.md)). **Bài 2:** ứng dụng buổi đo ([đặc tả](docs/protocol/session_app_spec_v0.md)), logger, ingest, mốc và PAT theo lần cuff, phân tích RQ1 theo [SAP v1](docs/protocol/sap_v1.md) ([pipeline](docs/protocol/device_session_pipeline.md)). **PulseDB:** reader, split theo người, baseline B0–B3, B5 và RQ2a |
 | Đã chạy trên bo V1, không có huyết áp | Firmware ESP32-S3 với ba chip thật trên bo cổ tay từ 2026-11-26, bản nghiên cứu đóng băng ở `d4da796`; phép đo đồng bộ ECG–PPG trên bàn đạt, chốt 2026-12-10 (A8 không đánh giá được); vài lượt ghi thử trên thành viên nhóm ([báo cáo bring-up](hardware/test_reports/2026-11-20_v1_bringup.md)) |
 | Đã chạy trên dữ liệu công khai | PulseDB, nhãn ABP xâm lấn, không phải cuff, chỉ chấm trên train và val: B0/B3 ([Tuần 5](reports/weekly/week_05/pulsedb_b3_v1/README.md)), B2 ([Tuần 6](reports/weekly/week_06/pulsedb_b2_v1/README.md)), B5 ([Tuần 7](reports/weekly/week_07/pulsedb_b5_v0/README.md)), RQ2a ([Tuần 8](reports/weekly/week_08/pulsedb_rq2a_v0/README.md)). Chưa chấm test. Aurora-BP: mới đếm số cặp từ các cột không phải huyết áp, Cổng A đạt ([Tuần 12](reports/weekly/week_12/README.md)) |
 | Bản thảo | SAP bài 1 (khóa ở Cổng B, 27/12/2026); SAP v1 và [SQI v1](docs/protocol/sqi_specification_v1.md) của bài 2 (khóa trước buổi pilot đầu tiên); protocol v0.3; hồ sơ đạo đức; tổng quan tài liệu |

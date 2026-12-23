@@ -1,6 +1,6 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: bản 2026-12-23, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
+> **Trạng thái: bản 2026-12-24, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
 > (OSF) ở Cổng B (27/12/2026), **trước khi mở biến huyết áp** của bất kỳ bộ nào
 > ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
@@ -49,6 +49,10 @@
 >   kiểm giữ lại duy nhất, dựng lại chuẩn ở mỗi lần dùng, trang đánh dấu chỉ hiện số thứ tự, tỷ lệ người
 >   có R đúng ở cả hai lần đo), 7 (ghi rõ các chỗ còn đọc được hai cách khi viết code mô phỏng), 12 (hai
 >   dòng bắt buộc trong file bản sửa).
+> - **Sửa 2026-12-24 (chốt):** mục 2 (thứ tự việc trong pha phân tích; khi nào đọc `participants.tsv`;
+>   lần chạy thử chạy cả phần phân tích), 4.4 mới (các chỗ còn đọc được hai cách khi viết code phân tích
+>   Aurora-BP), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra). Không chỗ nào đổi
+>   quy tắc của phân tích chính.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -214,7 +218,9 @@ là quyết định khả thi đặt sau khi thấy số đếm, không phải t
 **Không được đọc giá trị** của các cột
 huyết áp (Aurora-BP: `sbp`, `dbp` và cột của từng quan sát viên; CAS-BP: mọi cột cuff), của cột
 `pressure` trong file sóng Aurora-BP (chốt 2026-12-08: sóng áp lực tonometry ở cổ tay, bám theo
-huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `participants.tsv` (chỉ đếm số dòng).
+huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `participants.tsv` (chỉ đếm số dòng). Các cột
+mô tả người trong `participants.tsv` chỉ đọc ở pha phân tích, để lập bảng mô tả của mục 11; pha đếm
+không đọc (chốt 2026-12-24).
 
 **Yêu cầu với code (chốt 2026-12-10):**
 
@@ -239,6 +245,11 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   cuff không hợp lệ hay ngoài khoảng, tóm tắt cuff, bảng lý do mất hay đầu ra trung gian nào (các số
   đó chỉ có ở pha phân tích). Pha phân tích tính lại tập hàng chấm dùng được theo người; khác file
   đếm thì dừng và ghi bảng sai lệch.
+- **Thứ tự việc trong pha phân tích (chốt 2026-12-24):** ghi nhật ký; đọc nhãn; đếm lại rồi so với
+  file đếm theo từng người (fold ngoài, số hàng chấm); khớp thì mới học mô hình. Khác thì ghi một file
+  chỉ có tổng số người và số hàng, thêm một dòng nhật ký, rồi dừng. Chạy xong thì ghi SHA-256 của báo
+  cáo vào nhật ký trước khi vẽ bảng và hình. Bảng và hình vẽ lại được từ báo cáo mà không mở nhãn lần
+  nữa.
 - Chế độ mở nhãn chỉ chạy khi có **bản kê khóa**, một file riêng (sửa 2026-12-10: config không
   chứa được SHA-256 của chính nó). Bản kê Cổng B ghi commit khóa SAP và SHA-256 của file SAP và
   config phân tích tại commit đó; SHA-256 của bản kê này ghi trong đăng ký OSF. Bản kê Cổng C ghi
@@ -266,7 +277,10 @@ huyết áp), của `features.tsv` (chỉ đọc tên cột) và của `particip
   (chốt 2026-12-23).
 - **Ba file của kiểm sai lầm loại I ở Cổng C (chốt 2026-12-23).** JSON UTF-8, xuống dòng LF, ngoài
   Git, lập ở cùng một commit với cây làm việc sạch; mỗi file ghi commit đó.
-  - `paper1-dry-run-v1`: số đếm của lần chạy thử; số người có hàng chấm trong đó là n_C (mục 7).
+  - `paper1-dry-run-v1`: số đếm của lần chạy thử; số người có hàng chấm trong đó là n_C (mục 7). Lần
+    chạy thử cũng chạy hết phần phân tích (mục 4, 6–11) trên nhãn tổng hợp, chỉ trong bộ nhớ: không ghi
+    hay in số nào của nó, file chỉ thêm `analysis_error_type` là tên loại lỗi, hay `null` khi chạy hết.
+    Khác `null` thì báo cáo Cổng C không nhận file: sửa code rồi chạy thử lại (chốt 2026-12-24).
   - `paper1-source-pool-v1`: tập nguồn (mục 7), lập một lần khi đã có cấu hình tín hiệu và dùng cho cả
     hai lần chạy kiểm. Mỗi người phát triển có cặp mốc–hàng chấm theo cấu trúc file là một phần tử:
     mã, số hàng dùng được từng ngày (0 khi tín hiệu không cho cặp nào) và sáu đầu vào của từng hàng
@@ -701,6 +715,42 @@ của mục 8 trừ khi ghi khác.
     truy cập xác nhận (mục 1). Lý do: bốn đặc trưng là đối chứng tối thiểu, có công trình dùng tập
     đặc trưng PPG lớn hơn nhiều ([tổng quan y văn](../literature/literature_update_2026-10-29.md)
     mục 3.4, N43 và N54); tám đặc trưng này không được chứng minh là tối ưu.
+
+### 4.4. Cách cài cho Aurora-BP (chốt 2026-12-24)
+
+Khi viết code phân tích, vài chỗ ở mục 3, 4.3, 8 và 9 còn đọc được hai cách. Chốt như dưới đây trước
+khi khóa, chưa đọc huyết áp nào; không chỗ nào đổi phân tích chính. Code ở `software/evaluation/`:
+`paper1_rows.py` (chọn hàng), `paper1_analysis.py` (mô hình, endpoint), `paper1_flow.py` (mất mẫu, mô
+tả), `paper1_report.py` (bảng, hình), `paper1_analysis_runs.py` (lần chạy).
+
+- *Mức của CI.* θˢ và hiệu MAE_s(PPG) − MAE_s(static) dùng cùng mức thật với θ (mục 8); câu "vượt
+  baseline static" (mục 9) đọc ở mức đó. CI của endpoint 7 và 8 cũng ở mức của bảng chính, để bề rộng
+  so được với nhau. MAE của từng mô hình và các endpoint khác: 95 %.
+- *Endpoint 3.* Mốc là mốc chính. Một người vào endpoint này khi có ít nhất một hàng ngồi dùng được sau
+  mốc ở lần khám đầu, kể cả khi không có hàng ở lần quay lại. Mô hình static ở đây chỉ còn BP₀.
+- *Endpoint 5 và 12.* Mỗi vị trí tay có mốc, BP₀ và biến thời gian riêng. Các vị trí của một người là
+  các hàng của cùng một ngày khi tính MAE_s.
+- *Endpoint 7.* Cùng fold và cùng những người dự đoán được như Ridge. Nguyên nhân khi quyết định đổi
+  đọc từ ba cột: đổi dấu, độ lớn đổi, bề rộng CI đổi.
+- *Endpoint 8.* Mức 1 − α và 1 − 2α chỉ dùng để xét đạt từng bước Holm. Mẫu suy biến không bao giờ đạt.
+- *Endpoint 9.* MAE của nhóm hàng có ΔPAT và của nhóm hàng không có ΔPAT tính riêng, mỗi nhóm trên
+  người của nhóm đó. Không tính hiệu hai nhóm, vì hai nhóm khác người.
+- *Endpoint 10.* Pearson r tính trên các hàng với trọng số như mục 6, nên mỗi người nặng như nhau; CI
+  percentile trên cùng các lượt rút người. Hai tỷ lệ là trung bình theo người với CI như mục 7, nên một
+  cận có thể vượt 0 hay 1.
+- *Endpoint 11.* Ghép mọi ứng viên mốc ở lần khám đầu với mọi phép đo của tập chấm chính ở ngày lịch
+  sau đó. Cả hai lần cuff phải hợp lệ, hai bản ghi cùng hướng ECG và có đủ PAT cùng bốn đặc trưng PPG,
+  để mọi SD tính trên cùng các cặp. CI percentile, rút lại người.
+- *Endpoint 13.* Hàng hay mốc không có giá trị `optical_quality` tính là không đạt.
+- *Độ nhạy cuff ngoài khoảng (mục 3.1).* Đếm trên các lần cuff hợp lệ của ứng viên mốc và của phép đo
+  thuộc tập chấm chính, sau khi bỏ các hàng mà cấu trúc file không cho dùng. Không có lần nào ngoài
+  khoảng thì không chạy.
+- *σ_rep (mục 9).* Cặp của giao thức nghe tim là `Seated calibration 1` và `Seated calibration 2`, sau
+  mọi phép đo nằm (mục 3.2). Ở cả hai giao thức, bỏ cặp khi lần thứ hai không sau lần thứ nhất, khi có
+  phép đo khác của lần khám đó nằm giữa hai lần, hay khi một phép đo của lần khám đó không ghi giờ.
+  σ_rep = SD của hiệu / √2; báo số cặp và khoảng cách giữa hai lần.
+- *Chưa cài, chờ bộ đọc CAS-BP:* endpoint 1, 4, 6, mốc trung bình ba lượt của endpoint 5 và phép kiểm
+  lặp lại (mục 8).
 
 ## 5. Tín hiệu, PAT và đặc trưng
 
@@ -1429,6 +1479,11 @@ phát, không phải giá trị khóa.
 - Không điền giá trị thiếu. Mọi so sánh trên tập chấm chung (mục 4.1).
 - Báo theo từng bộ: số người và số hàng mất ở từng bước (cuff không hợp lệ, không có file sóng,
   không tính được đặc trưng PPG, không tính được ΔPAT, mốc phải thay, người không còn hàng chấm).
+- **Cách đếm (chốt 2026-12-24).** Mỗi hàng tính một lần, ở bước đầu tiên nó không đạt, theo thứ tự cố
+  định: cấu trúc file, thứ tự thời gian, cuff, file sóng, cửa sổ tín hiệu, bốn đặc trưng PPG, PAT,
+  hướng ECG. Mỗi người bị mất tính một lần, ở bước xa nhất mà một hàng của họ tới được. "Mốc phải thay"
+  là khi mốc không phải phép đo đầu tiên theo thứ tự ở mục 3.2. Hàng ở lần quay lại của người không có
+  mốc đếm riêng.
 - Việc mất ΔPAT có thể liên quan tới huyết áp (ví dụ tưới máu kém); kết quả chỉ áp cho các hàng tính
   được ΔPAT. Endpoint 9 cho biết mô hình PPG trên các hàng bị loại.
 
@@ -1436,11 +1491,20 @@ phát, không phải giá trị khóa.
 
 - Sơ đồ luồng người và hàng cho từng bộ.
 - Bảng mô tả: tuổi, giới, BMI (Aurora-BP tính từ chiều cao và cân nặng), tình trạng tăng huyết áp và
-  thuốc tim mạch (Aurora-BP), giao thức; chỉ mô tả, không dùng để loại hay chia nhóm.
+  thuốc tim mạch (Aurora-BP), giao thức; chỉ mô tả, không dùng để loại hay chia nhóm. Người trong tập
+  chấm đặt cạnh người ngoài tập chấm (không kể nhóm phát triển); với người trong tập chấm thêm BP₀,
+  ΔBP, PAT, ΔPAT và số ngày. Giá trị không có trong tài liệu của bộ dữ liệu tính là thiếu (chốt
+  2026-12-24).
 - Bảng chính: θ, θ⁰, θˢ với CI ở mức thật, cách đọc theo δ, MAE tuyệt đối từng mô hình; Aurora-BP
   có dòng dao động kế (xác nhận) và dòng nghe tim (mô tả) đặt cạnh nhau, mỗi dòng kèm số người.
-- Hình: phân bố d_s (tổng hợp, không kèm mã người); CAS-BP thêm d theo ngày.
-- Bảng sai lệch so với SAP, kèm lý do.
+- Hình: phân bố d_s (tổng hợp, không kèm mã người); CAS-BP thêm d theo ngày. Biểu đồ cột, hai giao
+  thức của Aurora-BP chung cách chia cột; kèm trung bình, CI và dải ±δ (chốt 2026-12-24).
+- Bảng sai lệch so với SAP, kèm lý do. Dòng tự sinh (chốt 2026-12-24): bộ chỉ được mô tả theo mục 7 và
+  8; lần đếm, lần mở nhãn phân tích hay lần dừng vì đếm lệch trước đó, đọc từ nhật ký. Dòng ghi tay
+  nằm ở một file riêng (`paper1-deviations-v1`: ngày, mục, việc, lý do), không có mã người.
+- Đầu ra của pha phân tích (chốt 2026-12-24): báo cáo, bảng và hình chỉ có số tổng hợp, không có mã
+  người. Dự đoán của từng hàng ghi ra một file riêng, để cùng dữ liệu, ngoài Git và OSF. Kết quả từ dữ
+  liệu tổng hợp ghi SYNTHETIC ở mọi bảng, hình và tên file.
 - Provenance của mỗi lần chạy: commit, SHA-256 của file dữ liệu và config, phiên bản Python và thư
   viện, seed. Mã phân tích công bố cùng bài, không kèm dữ liệu hay đặc trưng mức bản ghi.
 

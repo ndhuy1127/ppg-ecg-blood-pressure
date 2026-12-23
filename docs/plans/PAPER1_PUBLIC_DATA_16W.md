@@ -76,11 +76,11 @@ Aurora chạy thử ở Tuần 17 như cũ, nhưng không mở nhãn khi CAS-BP 
 | Tuần | Việc | Người | Đầu ra |
 | --- | --- | --- | --- |
 | 13–14 | Aurora: đọc dữ liệu, kiểm kê có hash, cấu trúc người → lần khám → lần đo | Linh | Module và test |
-| 13–15 | Module dùng chung: tạo nhãn ΔBP từ cuff, hiệu chuẩn theo người, chạy mô hình, đánh giá; test chặn nạp hai nguồn trong một lần chạy | Huy | Module và test |
+| 13–15 | Module dùng chung: tạo nhãn ΔBP từ cuff, hiệu chuẩn theo người, chạy mô hình, đánh giá; test chặn nạp hai nguồn trong một lần chạy | Huy | Module và test. Phần Aurora-BP xong 2026-12-24, trên dữ liệu tổng hợp ([SAP bài 1](../protocol/sap_paper1_v0.md) mục 4.4) |
 | 13–15 | Viết sớm: Introduction, Related Work (nghỉ 01/01) | Huy | Bản nháp hai mục |
 | 14–16 | Viết sẵn bộ đọc CAS-BP theo mô tả định dạng trong bài gốc và tài liệu của bộ dữ liệu, chế độ che nhãn, test bằng dữ liệu tổng hợp; để từ lúc nhận dữ liệu tới lúc mở nhãn còn khoảng 2 tuần | Huy | Module và test |
 | 15–16 | Aurora: lọc, mốc R, chân sóng theo foot v1, cặp R–foot, SQI, đặc trưng PPG; chỉnh trên phần chỉnh của nhóm phát triển theo quy trình ghi trước (SAP mục 5), hai người đánh dấu sườn tâm thu, kiểm cấu hình đã chọn **một lần** trên phần giữ lại; nhật ký mọi cấu hình đã thử | Linh, Huy | Hình kiểm tra; SHA-256 cấu hình đã chọn đăng OSF **trước lần chạy thử Tuần 17** |
-| 17 | Aurora: chạy thử toàn bộ với nhãn bị che (nhãn tổng hợp sinh từ seed, không hoán vị nhãn thật; sửa 2026-12-22 theo SAP mục 2), sinh đủ bảng và hình trống, kiểm sai lầm loại I ở n_C | Linh | Lần chạy thử không lỗi |
+| 17 | Aurora: chạy thử toàn bộ với nhãn bị che (nhãn tổng hợp sinh từ seed, không hoán vị nhãn thật; sửa 2026-12-22 theo SAP mục 2), kiểm sai lầm loại I ở n_C. Sửa 2026-12-24: đủ bảng và hình sinh từ người tổng hợp (`scripts/paper1_analysis.py trial`), ghi SYNTHETIC; lần chạy trên tín hiệu thật (`scripts/paper1_size_check.py dry-run`) chạy hết phần phân tích nhưng chỉ xuất số đếm và loại lỗi | Linh | Lần chạy thử không lỗi |
 | Từ khi nhận CAS-BP, 2–3 tuần | CAS-BP: kiểm kê, rút nhóm phát triển, chốt các mục "điền trước Cổng B" trong phụ lục đăng OSF khi nhãn còn che ([SAP bài 1](../protocol/sap_paper1_v0.md) mục 2), chỉnh trên nhóm phát triển, nhãn trước/sau, PAT theo 4 bước sóng (bước sóng là phân tích phụ), chạy thử với nhãn bị che | Huy | Phụ lục OSF; lần chạy thử không lỗi |
 | 16–19 | Viết sớm: Methods (dữ liệu, xử lý tín hiệu, mô hình, thống kê) theo đúng SAP; khung bài đủ mục với bảng, hình trống | Huy, Linh | Bản nháp Methods, khung bài |
 | 19 (25/01–31/01) | **Cổng C (29/01):** khóa code Aurora (commit, hash môi trường). CAS-BP đã chạy thử đạt thì khóa luôn và vào giai đoạn 3; chưa thì xử lý theo mục 5.1 | Cả nhóm | Quyết định ghi kèm ngày; bản kê Cổng C |
