@@ -340,6 +340,24 @@ def test_ecg_afe_error_bit_stops_pat(tmp_path):
     _no_pat_but_ppg(result, chosen, "ecg:afe_error")
 
 
+@pytest.mark.parametrize("channel, bit, flags", [
+    ("0xE1", 0, ["afe:fifo_overflow"]), ("0xF1", 0, ["afe:fifo_overflow"]),
+    ("0xF1", 6, ["ppg:alc_overflow"]),
+    ("0xE1", 6, []),  # bit 6 has a meaning for the PPG only
+])
+@pytest.mark.parametrize("at_s, inside", [(55.0, True), (35.0, False)])
+def test_overflow_bits_are_flagged_in_their_window_only(tmp_path, channel, bit, flags,
+                                                        at_s, inside):
+    def overflow(packets):
+        one = [p for p in packets if p["channel_id"] == channel
+               and p["t_anchor_us"] >= 1_000_000 + at_s * 1e6][0]
+        one["status"] |= 1 << bit
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN), mutate_packets=overflow)
+    assert result["hardware_flags"] == (flags if inside else [])
+    assert chosen["pat_validity"]["median_valid_ms"] is not None  # they stop nothing
+
+
 def test_hardware_flags_refuse_unannotated_ecg_packets(tmp_path):
     directory, _ = make_recording(tmp_path, SessionSpec(duration_s=40,
                                                         events=((1, 35.0),), **CLEAN))
@@ -529,11 +547,11 @@ def _beats(t, r_times, sign=1, s_height=-0.30):
     return sign * v
 
 
-def _full_beats(monkeypatch, sign):
+def _full_beats(monkeypatch, sign, s_height=-0.30):
     from software.device import synthetic_session as syn
 
     def ecg(t, beats, rng, spec):
-        codes = np.round(_beats(t, beats, sign) * syn.ECG_SCALE).astype(int)
+        codes = np.round(_beats(t, beats, sign, s_height) * syn.ECG_SCALE).astype(int)
         return (codes & 0x3FFFF) << 6
     monkeypatch.setattr(syn, "_ecg", ecg)
 
@@ -556,6 +574,14 @@ def test_swapped_arm_leads_stop_pat_and_are_not_turned_over(tmp_path, monkeypatc
     r = np.array(turned["fiducials"]["r_times_s"])
     away = np.array([np.min(np.abs(r_true - x)) for x in r])
     assert np.median(away) > 0.015
+
+
+def test_unclear_direction_stops_pat(tmp_path, monkeypatch):
+    _full_beats(monkeypatch, 1, s_height=-0.8)  # an S nearly as tall as the R
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN))
+    assert result["hardware_quality"]["ecg_orientation"] == "unclear"
+    _no_pat_but_ppg(result, chosen, "ecg:orientation_unclear")
 
 
 def _direction(n_beats=20, sign=1, s_height=-0.30, fs=512.0, seconds=None):
