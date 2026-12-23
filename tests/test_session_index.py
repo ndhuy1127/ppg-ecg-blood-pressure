@@ -405,11 +405,13 @@ def test_corrections_are_counted_without_their_values(tmp_path):
     # SAP v1 section 2: what was corrected, when, and which label moved to another attempt.
     signed = {"type": "cuff_log_corrected", "reason": "gõ nhầm", "by": "NV1",
               "checked_by": "NV2"}
-    entries = [{**signed, "index_revision": None, "t_utc": "T1", "label_changes": [],
+    entries = [{**signed, "index_revision": None, "after_ingest": False, "t_utc": "T1",
+                "label_changes": [],
                 "changes": [{"event_id": "E01", "column": "sbp_mmhg", "old": 128,
                              "new": 124}]},
                {"type": "cuff_log_locked", "sha256": "x"},
-               {**signed, "index_revision": 1, "t_utc": "T2",
+               # Ingested, but the app stopped before it wrote the index.
+               {**signed, "index_revision": None, "after_ingest": True, "t_utc": "T2",
                 "label_changes": [{"slot": "E02", "old": "E02", "new": "E03"}],
                 "changes": [{"event_id": "E02", "column": "status", "old": "valid",
                              "new": "no_result"},
@@ -420,10 +422,10 @@ def test_corrections_are_counted_without_their_values(tmp_path):
     found, moved = corrections(tmp_path), label_changes(tmp_path)
     assert found[0] == {"event_id": "E01", "column": "sbp_mmhg", "old": 128, "new": 124,
                         "reason": "gõ nhầm", "by": "NV1", "checked_by": "NV2",
-                        "index_revision": None, "t_utc": "T1"}
-    assert [c["index_revision"] for c in found] == [None, 1, 1]
-    assert moved == [{"slot": "E02", "old": "E02", "new": "E03", "index_revision": 1,
-                      "t_utc": "T2"}]
+                        "index_revision": None, "after_ingest": False, "t_utc": "T1"}
+    assert [c["after_ingest"] for c in found] == [False, True, True]
+    assert moved == [{"slot": "E02", "old": "E02", "new": "E03", "index_revision": None,
+                      "after_ingest": True, "t_utc": "T2"}]
     counted = correction_counts([
         {**INDEX, "corrections": [], "label_changes": []},
         {**INDEX, "session_id": "S002", "corrections": found, "label_changes": moved}])

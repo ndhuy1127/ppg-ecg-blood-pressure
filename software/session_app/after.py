@@ -19,15 +19,17 @@ Before the steps, when needed (decided 2026-12-23, spec 10.3):
   new value, the reason, the code of who corrects and that of a second person who
   compared it with the paper form. The journal holds the text of every version, so a
   change made outside the app is seen and refused until it is recorded; it also says
-  whether the visit had been ingested by then and which labels now come from another
-  attempt. Then steps 2 to 6 run again: a new ingest folder, a new index revision.
+  whether an ingest of the visit had started by then and which labels now come from
+  another attempt. Then steps 2 to 6 run again: a new ingest folder, a new index
+  revision.
 
 Steps:
 1. ``verify``: every recording has its manifest and its hashes match;
 2. ``reconcile``: every cuff-log ordinal exists in its recording's decode.json
    with the right code (t0 1, cuff_end 2, phase mark 4), in the named MCU
-   session, no (recording, MCU session, ordinal) is used twice, and the events follow
-   the order of the attempts;
+   session, no (recording, MCU session, ordinal) is used twice, none is an event that
+   the app withdrew or gave to something else during the visit, and the events follow the
+   order of the attempts;
 3. ``ingest``: ``scripts/device_session.py`` (device_session_v2.json) for every
    recording and every MCU session in its decode.json, calibration and
    zero-cuff runs included, and a label-only table for the cuffs of an interrupted
@@ -278,11 +280,32 @@ def _decode(rec):
         return None
 
 
+def _given_live(visit):
+    """{(recording, MCU session, ordinal): what the app gave the event to during the
+    visit}: the key of an attempt for a t0 or a cuff end, the kind of a mark, None for a
+    t0 that was withdrawn ("t0 nhầm") or refused. An event it gave to nothing is not
+    there: a button pressed twice, say, which a correction may use."""
+    out, t0 = {}, {}
+    for e in read_journal(visit):
+        kind = e.get("type")
+        if kind == "false_t0":
+            out[t0[e["key"]]] = None
+        elif kind in ("t0", "cuff_end", "mark_event", "t0_after_stop", "t0_after_restart",
+                      "t0_after_result"):
+            event = (e["recording"], str(e["device_session_id"]), e["ordinal"])
+            out[event] = {"t0": e.get("key"), "cuff_end": e.get("key"),
+                          "mark_event": e.get("kind")}.get(kind)
+            if kind == "t0":
+                t0[e["key"]] = event
+    return out
+
+
 def reconcile(visit, rows):
-    """Problems of the cuff-log rows against the decode.json of their recordings
-    (empty when every ordinal checks out). A recording declared interrupted has no
-    usable decode.json: only the reuse of an ordinal and the order are checked there."""
-    lost = interrupted(visit)
+    """Problems of the cuff-log rows against the decode.json of their recordings and
+    against what the app made of the same events during the visit (empty when every
+    ordinal checks out). A recording declared interrupted has no usable decode.json:
+    there the code and the MCU session of an event are not checked."""
+    lost, given = interrupted(visit), _given_live(visit)
     decodes, problems, used = {}, [], {}
     for row in rows:
         name = row["recording"]
@@ -316,6 +339,13 @@ def reconcile(visit, rows):
             if key in used:
                 problems.append(f"{where}: ordinal {ordinal} already used by {used[key]}")
             used[key] = row["event_id"]
+            # A row of the log cannot show this: an attempt that was cancelled has none,
+            # and a packet of code 4 does not say which button sent it (2026-12-24).
+            owner = f"phase_{row['phase']}" if code == 4 else row["event_id"]
+            if given.get(key, owner) != owner:
+                problems.append(f"{where}: {column} {ordinal} was " + (
+                    "withdrawn or refused" if given[key] is None
+                    else f"given to {given[key]}") + " during the visit")
     return problems or _order_problems(visit, rows, decodes)
 
 
@@ -426,7 +456,12 @@ def visit_facts(visit):
             name = c["column"][len(PARTICIPANT):]
             facts["participant"] = {**facts["participant"], name: c["new"]}
     entries = read_journal(visit)
-    arms = [e for e in entries if e.get("type") == "interarm"]
+    # The comparison is journaled before the label it follows from: after a power cut
+    # between the two it may be of a reading that was never saved.
+    saved = {e["arm"]: [e["sbp"], e["dbp"]] for e in entries if e.get("type") == "labelled"
+             and e.get("arm") is not None and e["status"] == "valid"}
+    arms = [e for e in entries if e.get("type") == "interarm"
+            and {"right": e["right"], "left": e["left"]} == saved]
     skipped = [e["reason"] for e in entries if e.get("type") == "left_arm_skipped"]
     facts["interarm"] = {k: arms[-1][k] for k in ("right", "left", "sbp_difference_mmhg",
                                                   "interarm_diff")} if arms else None
@@ -457,8 +492,10 @@ def correct_cuff_log(visit, reason, by, checked_by, changes=None, config=None):
     text are the changes. The whole new log must pass the checks of the ingest and
     ``reconcile``. The journal gets every old and new value, the reason, the code ``by``,
     the code ``checked_by`` of the second person who compared the change with the paper
-    form, the index revision there was, the slots whose label now comes from another
-    attempt and the new text, then the lock. Returns the new hash."""
+    form, whether an ingest had started by then (``after_ingest``: its tables may have
+    been read, with an index or without one), the index revision there was, the slots
+    whose label now comes from another attempt and the new text, then the lock. Returns
+    the new hash."""
     from software.device.session_ingest import read_cuff_log
     from software.session_app.prep import decimal, whole
 
@@ -537,6 +574,8 @@ def correct_cuff_log(visit, reason, by, checked_by, changes=None, config=None):
     append_journal(visit, {
         "type": "cuff_log_corrected", "old_sha256": text_sha(known or text),
         "new_sha256": digest, "reason": reason, "by": by, "checked_by": second,
+        "after_ingest": newest is not None or any(
+            e.get("type") == "ingest_started" for e in read_journal(visit)),
         "index_revision": None if newest is None else index_revision(newest),
         "changes": done, "label_changes": [{"slot": k, "old": labels[k], "new": now[k]}
                                            for k in labels if labels[k] != now[k]],
@@ -571,7 +610,9 @@ def runs_of(rec):
 def ingest(visit, interim_root, config_path, now=None):
     """Run device_session for every recording with a verified manifest and every
     MCU session, and a label-only table for each interrupted recording with a cuff;
-    returns the output folders. The cuff log must be locked."""
+    returns the output folders. The cuff log must be locked. The journal says that an
+    ingest starts before its first table is written: from then on the features can be
+    read, so a later correction is one made after an ingest (SAP v1 section 2)."""
     from scripts import device_session
 
     visit = Path(visit)
@@ -583,6 +624,7 @@ def ingest(visit, interim_root, config_path, now=None):
     if broken:
         raise FinalizeError(f"recordings fail their integrity check: {broken}")
     base = interim_dir(interim_root, visit) / f"ingest_{stamp(now)}"
+    append_journal(visit, {"type": "ingest_started", "folder": base.name})
     outs, with_cuff = [], {r["recording"] for r in read_rows(cuff_log)}
     for name, problem in checked.items():
         rec = visit / name

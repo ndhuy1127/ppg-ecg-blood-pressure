@@ -151,6 +151,12 @@ def _file_sha256(path):
     return sha256.hexdigest()
 
 
+def _start_sha256(path, size):
+    """SHA-256 of the first ``size`` bytes of a small file."""
+    with open(path, "rb") as handle:
+        return _sha256(handle.read(size))
+
+
 def _write_decode(packets, decoder, config, metadata, output, compress=False):
     """Analyse and write decode.json, packets.csv, samples.csv line by line into
     ``output`` (exclusive create); returns ``(result, {name: sha256})``. With
@@ -621,8 +627,11 @@ def record(source, output, config_path, metadata_path, repo, source_name,
     outputs_sha256 = {"raw.bin": file_sha256, **decode_hashes,
                       "rx_chunks.csv": rx_sha256, "t_rx_packets.csv": t_rx_sha256}
     if commands:
-        outputs_sha256.update({name: _file_sha256(output / name)
-                               for name in COMMAND_FILES})
+        # The inbox up to where the desk stopped reading it: whoever queues a command
+        # before learning that the recording ended must not make it fail its check.
+        inbox, journal_file = (output / name for name in COMMAND_FILES)
+        outputs_sha256.update({inbox.name: _start_sha256(inbox, desk.offset),
+                               journal_file.name: _file_sha256(journal_file)})
     outputs_sha256.update({name: _sha256(payload) for name, payload in inputs.items()})
     manifest = {
         "packet_schemas": result["packet_schemas"], "logger_version": LOGGER_VERSION,
@@ -650,8 +659,9 @@ def record(source, output, config_path, metadata_path, repo, source_name,
         "decode": result["decode"], "issue_counts": result["issue_counts"],
         "live_equals_offline_decode": True,
         # Section 13: commands sent; the decode above depends on raw.bin only.
-        "commands": ({"inbox": COMMAND_FILES[0], "journal": COMMAND_FILES[1]}
-                     if commands else None),
+        # The hash of the inbox is that of its first ``inbox_bytes``: those it read.
+        "commands": ({"inbox": COMMAND_FILES[0], "journal": COMMAND_FILES[1],
+                      "inbox_bytes": desk.offset} if commands else None),
         "inputs_sha256": input_hashes, "outputs_sha256": outputs_sha256,
         "provenance": _provenance(repo),
         # Name -> file holding it, for outputs stored gzip-compressed (their hash

@@ -28,16 +28,21 @@ Rules (spec sections 4-7 and 10, decided 2026-11-27; revised 2026-11-29 and
   session, an attempt closed before its cuff not counted; never after a device error;
 - inflations count across recordings and MCU restarts, screening included,
   against the cap (6, or 4 with only M0, plus 2 in session 1); an attempt closed
-  without a label states whether the cuff inflated;
+  without a label states whether the cuff inflated. Only the operator closes an
+  attempt: an MCU restart before its t0 leaves it open, since its cuff may be running
+  with the t0 lost (2026-12-24);
 - at least 2 minutes from the end of one inflation to the next;
 - safety (any reading, screening included): SBP >= 180 or DBP >= 110, or a cuff
   device error, stops the session at once (latched; the operator documents it
   after); as soon as the mean of the M0 readings so far reaches 140/90, M1 and M2
   are out for the rest of the session: a lower reading later does not bring them
   back (SAP v1 section 2; one-way since 2026-12-23). Both are decided from the typed
-  values before the rest of the label is looked at, and journaled before the label;
-- after a stop (of the session, or of the maneuver of the open attempt) a t0 belongs
-  to no attempt; an attempt that had its t0 before the stop can still be completed;
+  numbers, one of SBP and DBP being enough, before the rest of the label is looked at,
+  and journaled before the label;
+- a t0 belongs to no attempt after a stop (of the session, or of the maneuver of the
+  open attempt), after an MCU restart that left the open attempt without its t0, and
+  once the result of the open attempt was typed without one: that reading is not of
+  the signal before a later press. An attempt that had its t0 can still be completed;
 - code-4 marks are sent one at a time: a mark is resolved by its 0xC1 event, by a
   failed or unknown command outcome, by no event within a few seconds of its
   acknowledgement, or by an MCU restart; only then can the next one go. A motion
@@ -113,7 +118,9 @@ class Attempt:
     end_s: float | None = None    # end of its inflation, for the rest that follows
     deflated_s: float | None = None    # "Cuff xả xong" pressed, its event seen or not
     result_shown_s: float | None = None
+    typed: bool = False           # SBP, DBP or a device error typed for it, saved or not
     alarm: str | None = None      # why its result stopped the session
+    restarted: bool = False       # an MCU restart came before its t0: it takes none
     needs_deviation_reason: bool = False
     deviation_reason: str | None = None
     status: str | None = None
@@ -128,9 +135,9 @@ class Attempt:
 
     @property
     def inflated(self):
-        """A real inflation: a cuff result, a board t0 (not for screening), or so
-        recorded when the attempt was closed without a label."""
-        if self.status is not None or self.inflation is True:
+        """A real inflation: a cuff result, typed at least, a board t0 (not for
+        screening), or so recorded when the attempt was closed without a label."""
+        if self.status is not None or self.typed or self.inflation is True:
             return True
         return self.phase != SCREEN and self.t0_s is not None
 
@@ -218,6 +225,8 @@ class Visit:
             self.ecg_upright = None
         elif kind in ("device_session", "mcu_restart"):
             self.device_session_id = entry["device_session_id"]
+            if entry.get("without_t0") is not None:
+                self.attempt(entry["without_t0"]).restarted = True
         elif kind in ("led_lock_ready", "led_lock_not_ready"):
             self.led_ready = kind == "led_lock_ready"
         elif kind == "deviation" and entry["kind"] == "led_readjusted":
@@ -243,7 +252,7 @@ class Visit:
                 self.stops.append(entry["reason"] or "stopped")
                 self.stopped = self.stops[0]
                 if attempt is not None and entry["automatic"]:
-                    attempt.alarm = entry["reason"]
+                    attempt.alarm, attempt.typed = entry["reason"], True
             else:
                 self.stopped_phases.setdefault(entry["phase"], now)
             if attempt is not None:
@@ -284,6 +293,8 @@ class Visit:
             attempt.deflated_s = now
         elif kind == "result_shown":
             attempt.result_shown_s = now
+        elif kind == "result_typed":
+            attempt.typed = True
         elif kind == "labelled":
             attempt.status, attempt.note = entry["status"], entry["note"]
             attempt.sbp_mmhg, attempt.dbp_mmhg = entry["sbp"], entry["dbp"]
@@ -319,13 +330,15 @@ class Visit:
         return self.skip_latched is not None
 
     def _m0_mean_high(self, readings):
-        """The mean of the M0 ``readings`` so far, repeats included, is at least
-        140 SBP or 90 DBP."""
+        """The mean of the M0 ``readings`` so far, repeats included, is at least 140 SBP
+        or 90 DBP; each of the two over the readings that have it (None: not typed)."""
         rule = self.config["safety"]
-        sbp = sum(r[0] for r in readings) / len(readings)
-        dbp = sum(r[1] for r in readings) / len(readings)
-        return (sbp >= rule["skip_maneuvers_m0_mean_sbp"]
-                or dbp >= rule["skip_maneuvers_m0_mean_dbp"])
+        for column, limit in zip(zip(*readings), (rule["skip_maneuvers_m0_mean_sbp"],
+                                                  rule["skip_maneuvers_m0_mean_dbp"])):
+            numbers = [value for value in column if value is not None]
+            if numbers and sum(numbers) / len(numbers) >= limit:
+                return True
+        return False
 
     def screening_planned(self):
         """Screening inflations of this session: both arms in session 1, the right
@@ -378,23 +391,22 @@ class Visit:
     def device_session(self, device_session_id, now):
         """A SESSION_ID seen in the stream. A new one after another is an MCU
         restart: marks still waiting are resolved and the LED lock must be
-        confirmed again (spec 6.6)."""
+        confirmed again (spec 6.6). An open attempt that needs a t0 and has none takes
+        none any more: it would come in another MCU session, perhaps before the lock is
+        confirmed. It stays open, because its cuff may have run with the t0 lost, and the
+        operator saves its result or cancels it saying whether the cuff inflated (since
+        2026-12-24; it was closed as not inflated)."""
         if device_session_id == self.device_session_id:
             return
-        restart = self.device_session_id is not None
-        if restart:
-            self._resolve_marks(now, "mcu_restart")
-            self.set_led_ready(False, now, "MCU restart")
-        self._record("mcu_restart" if restart else "device_session", now,
-                     device_session_id=device_session_id)
+        if self.device_session_id is None:
+            self._record("device_session", now, device_session_id=device_session_id)
+            return
+        self._resolve_marks(now, "mcu_restart")
+        self.set_led_ready(False, now, "MCU restart")
         attempt = self.open_attempt
-        if restart and attempt is not None and attempt.phase != SCREEN \
-                and attempt.t0_s is None:
-            # Its t0 would come in another MCU session, perhaps before the lock is
-            # confirmed again: the operator opens a new attempt instead.
-            self._record("attempt_aborted", now, key=attempt.key,
-                         reason="MCU restart before t0", stated=False, inflated=False,
-                         automatic=True)
+        waiting = attempt is not None and attempt.phase != SCREEN and attempt.t0_s is None
+        self._record("mcu_restart", now, device_session_id=device_session_id,
+                     without_t0=attempt.key if waiting else None)
 
     def set_led_ready(self, ready, now, why=""):
         """The app confirmed (or lost) the locked LED codes in the current MCU
@@ -465,8 +477,8 @@ class Visit:
             if sum(a.phase == SCREEN for a in done) < self.screening_planned():
                 self._refuse(now, "screening (both arms) comes before M0 in session 1")
         if phase == "M0" and repeat_of is not None and (
-                "M1" in self.phase_sent_s or any(a.phase in ("M1", "M2") for a in done)):
-            self._refuse(now, "repeats only at M0, before M1 starts")
+                self.phase_sent_s or any(a.phase in ("M1", "M2") for a in done)):
+            self._refuse(now, "repeats only at M0, before M1 or M2 starts")
         if phase in ("M1", "M2"):
             slots = self.config["slots_per_phase"]["M0"]
             if sum(a.phase == "M0" and a.repeat_of is None for a in done) < slots:
@@ -707,8 +719,11 @@ class Visit:
             if attempt is None or attempt.phase == SCREEN or attempt.t0_s is not None:
                 self._log("t0_outside_attempt", now, **where)
                 return None
-            if self.stopped or attempt.phase in self.stopped_phases:
-                self._log("t0_after_stop", now, key=attempt.key, **where)
+            refused = ("t0_after_stop" if self.stopped or attempt.phase in self.stopped_phases
+                       else "t0_after_restart" if attempt.restarted
+                       else "t0_after_result" if attempt.typed else None)
+            if refused is not None:
+                self._log(refused, now, key=attempt.key, **where)
                 return None
             mark = self.phase_marks.get(attempt.phase)
             here = mark is not None and mark[:2] == (self.recording, self.device_session_id)
@@ -759,7 +774,7 @@ class Visit:
         attempt = self.open_attempt
         if attempt is None or attempt.t0_s is None:
             self._refuse(now, "no t0 to withdraw")
-        if self._decided(attempt) or any(t is not None for t in (
+        if attempt.typed or any(t is not None for t in (
                 attempt.cuff_end_s, attempt.deflated_s, attempt.result_shown_s)):
             self._refuse(now, f"the cuff of {attempt.key} inflated: its t0 stays")
         if not reason:
@@ -767,17 +782,13 @@ class Visit:
         self._record("false_t0", now, key=attempt.key, ordinal=attempt.t0_ordinal,
                      reason=reason)
 
-    def _decided(self, attempt):
-        """A result was typed for ``attempt`` and a safety decision followed."""
-        return attempt.alarm is not None or self.skip_latched == attempt.key
-
     def result_shown(self, now):
         attempt = self.open_attempt
         if attempt is None:
             self._refuse(now, "no open attempt")
         self._record("result_shown", now, key=attempt.key)
 
-    def label(self, status, now, sbp=None, dbp=None, pulse=None, note="", confirm=False,
+    def label(self, status, now, sbp=None, dbp=None, pulse=None, note="", confirm=(),
               deviation_reason=None):
         """The cuff result of the open attempt; closes it. A reading >= 180/110 or
         a device error stops the visit at once (``stop_visit`` in the returned
@@ -787,9 +798,11 @@ class Visit:
         more (tell the participant both readings).
 
         The first two are decided before anything else about the label (``_judge``):
-        only a possible typing error in SBP or DBP goes before them. When the label is
-        then refused, they stand and the error carries them in ``actions``. A value
-        that is not a whole number comes as typed and is refused."""
+        only a possible typing error in SBP or DBP goes before them, and the question
+        about it names nothing else. When the label is then refused or asked about, they
+        stand and the error carries them in ``actions``. A value that is not a whole
+        number comes as typed and is refused. ``confirm``: the names of
+        ``NeedsConfirmation`` the operator has said yes to, or True for all."""
         attempt = self.open_attempt
         if attempt is None:
             self._refuse(now, "no open attempt")
@@ -804,11 +817,15 @@ class Visit:
             missing = [name for name, value in (("pulse_rate_bpm", pulse),
                                                 ("result_shown", attempt.result_shown_s))
                        if value is None]
+        said_yes = {*values, "result_shown"} if confirm is True else set(confirm or ())
+        odd = [name for name in outside if name not in said_yes]
+        if not attempt.typed and (_whole(sbp) or _whole(dbp)):
+            self._record("result_typed", now, key=attempt.key)
         if status != "device_error":
             if _whole(sbp) and _whole(dbp) and not dbp < sbp:
                 self._refuse(now, "DBP must be below SBP", sbp=sbp, dbp=dbp)
-            if not confirm and {"sbp_mmhg", "dbp_mmhg"} & set(outside):
-                self._ask(now, attempt, outside, missing)
+            if {"sbp_mmhg", "dbp_mmhg"} & set(odd):
+                self._ask(now, attempt, [n for n in odd if n != "pulse_rate_bpm"], [])
         why, actions = self._judge(attempt, status, sbp, dbp, now)
         try:
             if status == "valid":
@@ -824,8 +841,9 @@ class Visit:
             if attempt.needs_deviation_reason and not deviation_reason and why is None:
                 late = self.config["reminders_s"]["t0_late_vs_plan"]
                 self._refuse(now, f"t0 was more than {late} s off the plan: give the reason")
-            if (outside or (missing and why is None)) and not confirm:
-                self._ask(now, attempt, outside, missing)
+            gaps = [n for n in missing if n not in said_yes] if why is None else []
+            if odd or gaps:
+                self._ask(now, attempt, odd, gaps)
         except VisitError as exc:
             exc.actions = tuple(actions)
             raise
@@ -850,25 +868,27 @@ class Visit:
         raise NeedsConfirmation(outside, missing)
 
     def _judge(self, attempt, status, sbp, dbp, now):
-        """The safety decisions of a typed result, latched and journaled at once; one
-        of the two values is enough for rule (a), whatever the status says. Returns
-        why the visit stops, or None, and the actions that are new: a result typed
-        again after a refused label decides nothing twice."""
+        """The safety decisions of a typed result, latched and journaled at once; both
+        rules read every whole number typed, whatever the status says and also when the
+        other of the two is missing. Returns why the visit stops, or None, and the
+        actions that are new: a result typed again after a refused label decides nothing
+        twice."""
         rule, actions, why = self.config["safety"], [], None
+        typed = [value if _whole(value) else None for value in (sbp, dbp)]
         if status == "device_error":
             why = f"cuff device error at {attempt.key}"
-        elif (_whole(sbp) and sbp >= rule["stop_sbp"]) or (
-                _whole(dbp) and dbp >= rule["stop_dbp"]):
-            read = "/".join(str(v) if _whole(v) else "?" for v in (sbp, dbp))
+        elif any(value is not None and value >= rule[name]
+                 for value, name in zip(typed, ("stop_sbp", "stop_dbp"))):
+            read = "/".join("?" if value is None else str(value) for value in typed)
             why = f"safety rule (a): reading {read} at {attempt.key}"
         if why is not None and attempt.alarm is None:
             actions.append("stop_visit")
             self._latch(now, why, automatic=True)
-        if (status == "valid" and attempt.phase == "M0" and _whole(sbp) and _whole(dbp)
+        if (attempt.phase == "M0" and typed != [None, None]
                 and not self.maneuvers_skipped()
-                and self._m0_mean_high([*self.m0_readings(), (sbp, dbp)])):
+                and self._m0_mean_high([*self.m0_readings(), typed])):
             actions.append("skip_maneuvers")
-            self._record("maneuvers_skipped", now, key=attempt.key, reading=[sbp, dbp])
+            self._record("maneuvers_skipped", now, key=attempt.key, reading=typed)
         return why, actions
 
     def abort(self, now, reason, inflated):
@@ -881,11 +901,11 @@ class Visit:
             self._refuse(now, "a reason is needed")
         if not isinstance(inflated, bool):
             self._refuse(now, "say whether the cuff inflated")
-        # A t0 that was not withdrawn, or a result that decided something, is an
-        # inflation whatever is stated.
-        counted = inflated or attempt.inflated or self._decided(attempt)
+        # A t0 that was not withdrawn, or a typed result, is an inflation whatever is
+        # stated.
+        counted = inflated or attempt.inflated
         self._record("attempt_aborted", now, key=attempt.key, reason=reason,
-                     stated=inflated, inflated=counted, automatic=False)
+                     stated=inflated, inflated=counted)
 
     def m2_final(self, number, now):
         """The number the participant said once the M2 cuff had deflated (None: said
@@ -940,6 +960,10 @@ class Visit:
             waited = now - attempt.t0_s
             if attempt.cuff_end_s is None and waited >= times["cuff_end_after_t0"]:
                 out.append(("press_cuff_end", attempt.key))
+        elif attempt is not None and attempt.restarted:
+            out.append(("close_after_restart", attempt.key))
+        elif attempt is not None and attempt.typed and attempt.phase != SCREEN:
+            out.append(("close_after_result", attempt.key))
         elif attempt is not None and attempt.planned_t0_s is not None:
             out.append(("cuff_in_s", round(attempt.planned_t0_s - now)))
         rest = self.config["rest_between_inflations_s"]

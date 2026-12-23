@@ -229,8 +229,9 @@ class CommandDesk:
 
     def close(self):
         """End of the recording: what is left is not known or not sent. ``closed`` is
-        the last line: the inbox is hashed next, so whoever writes to it must stop
-        (added 2026-12-23)."""
+        the last line (added 2026-12-23): nothing in the inbox after the first ``offset``
+        bytes was read or ever will be, and the manifest hashes just those
+        (2026-12-24)."""
         self._read_inbox()
         if self.pending is not None:
             p = self.pending

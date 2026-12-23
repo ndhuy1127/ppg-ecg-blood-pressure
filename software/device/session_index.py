@@ -109,17 +109,18 @@ def _corrected(visit, what, keys):
 def corrections(visit):
     """Every recorded change of the cuff log or of a value of the visit: event_id
     ("*" for the visit), column, old, new, reason, who made it (``by``) and who compared
-    it with the paper form (``checked_by``), the newest index there was by then (None:
-    before the first ingest) and time."""
-    return _corrected(visit, "changes",
-                      ("reason", "by", "checked_by", "index_revision", "t_utc"))
+    it with the paper form (``checked_by``), whether an ingest had started by then
+    (``after_ingest``), the newest index there was (None: none yet) and time."""
+    return _corrected(visit, "changes", ("reason", "by", "checked_by", "after_ingest",
+                                         "index_revision", "t_utc"))
 
 
 def label_changes(visit):
     """The scheduled cuffs whose label comes from another attempt since a correction
     (SAP v1 section 2): slot (its original attempt), old and new attempt, None for no
-    valid one, with the index revision and time of ``corrections``."""
-    return _corrected(visit, "label_changes", ("index_revision", "t_utc"))
+    valid one, with ``after_ingest``, the index revision and the time of
+    ``corrections``."""
+    return _corrected(visit, "label_changes", ("after_ingest", "index_revision", "t_utc"))
 
 
 def recordings(visit):
@@ -283,13 +284,13 @@ def participants(indexes):
 
 def correction_counts(indexes):
     """What was corrected after each visit, for the RQ1 report (SAP v1 section 2): how
-    many values, how many of them once the visit had been ingested, so that its signals
-    may have been seen, and the label changes. No old or new value is copied."""
+    many values, how many of them once an ingest of the visit had started, so that its
+    features may have been seen, with an index or without one, and the label changes. No
+    old or new value is copied."""
     return [{"subject_id": i["subject_id"], "session_id": i["session_id"],
              "columns": sorted({c["column"] for c in i["corrections"]}),
              "values": len(i["corrections"]),
-             "after_an_ingest": sum(c["index_revision"] is not None
-                                    for c in i["corrections"]),
+             "after_an_ingest": sum(c["after_ingest"] for c in i["corrections"]),
              "label_changes": i["label_changes"]}
             for i in indexes if i.get("corrections")]
 

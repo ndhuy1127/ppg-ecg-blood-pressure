@@ -78,7 +78,8 @@ VIETNAMESE = (
     (r"screening inflations are not repeated", "Lần đo sàng lọc không đo lại."),
     (r"screening \(both arms\) comes before M0 in session 1",
      "Buổi 1: đo hai tay khi sàng lọc trước, rồi mới tới M0."),
-    (r"repeats only at M0, before M1 starts", "Chỉ đo lại M0, và phải trước khi bắt đầu M1."),
+    (r"repeats only at M0, before M1 or M2 starts",
+     "Chỉ đo lại M0, và phải trước khi bắt đầu nghiệm pháp M1 hay M2."),
     (r"(\S+) comes after the (\S+) M0 attempts",
      r"\1 chỉ bắt đầu sau \2 lượt M0, kể cả khi đã dừng M1."),
     (r"(\S+) needs an M0 reading, to judge 140/90",
@@ -128,8 +129,8 @@ VIETNAMESE = (
     (r"no open attempt", "Chưa có lượt nào đang mở: bấm Bắt đầu lượt trước."),
     (r"no t0 to withdraw", "Lượt đang mở chưa có t0 để bỏ."),
     (r"the cuff of (\S+) inflated: its t0 stays",
-     r"Lượt \1 đã có cuff xả hoặc đã ra kết quả, tức là đã bơm thật: không bỏ t0 được. Lưu "
-     r"nhãn, hoặc hủy lượt kèm lý do."),
+     r"Lượt \1 đã có cuff xả, đã ra kết quả hoặc đã gõ số đo, tức là đã bơm thật: không bỏ "
+     r"t0 được. Lưu nhãn, hoặc hủy lượt kèm lý do."),
     (r"attempt (\w+) must be closed before the visit ends",
      r"Lượt \1 vẫn đang mở: lưu nhãn hoặc hủy lượt đó, rồi mới kết thúc buổi được."),
     (r"the logger takes no more commands",
@@ -167,6 +168,10 @@ EVENT_TYPES = ("ho", "nói", "chỉnh dây", "cử động khác", "khác")
 REMINDERS = {
     "close_attempt": "không bơm cuff nữa. Đóng lượt {value}: lưu nhãn nếu máy đã ra số, "
                      "không thì Hủy lượt",
+    "close_after_restart": "MCU đã khởi động lại: lượt {value} không nhận t0 nữa. Cuff đã "
+                           "bơm thì chờ ra số rồi lưu nhãn; chưa bơm thì Hủy lượt, mở lượt mới",
+    "close_after_result": "lượt {value} đã gõ số đo mà không có t0: đừng bấm t0 nữa. Lưu nhãn, "
+                          "hoặc Hủy lượt",
     "press_cuff_end": "cuff của {value} đã xả xong chưa? Bấm CUFF XẢ XONG",
     "cuff_in_s": "bấm t0 rồi bấm máy cuff sau {value} s",
     "rest_s_left": "nghỉ giữa hai lần bơm, còn {value} s",
@@ -200,6 +205,11 @@ FINALIZER_VIETNAMESE = (
     (r"a second person must compare the change with the paper form: their code is needed",
      "Cần một người thứ hai đối chiếu với phiếu giấy: ghi mã của người đó, khác mã người "
      "sửa."),
+    (r"(\S+ \(\S+\)): (\w+) (\d+) was withdrawn or refused during the visit",
+     r"\1: sự kiện số \3 (\2) là một t0 đã bị đánh dấu nhầm hoặc không được nhận trong buổi "
+     r"đo, không dùng cho lượt này được."),
+    (r"(\S+ \(\S+\)): (\w+) (\d+) was given to (\S+) during the visit",
+     r"\1: sự kiện số \3 (\2) trong buổi đo thuộc về \4, không dùng cho lượt này được."),
     (r"(\S+ \(\S+\)): its events do not follow the order of the attempts",
      r"\1: số thứ tự sự kiện không theo đúng thứ tự các lượt đo. Kiểm lại số của lượt này và "
      r"lượt trước nó."),
@@ -506,9 +516,10 @@ class SessionCore:
         self.flush()
 
     def takes_commands(self):
-        """False from the moment the recording is asked to stop, or its logger ended:
-        the manifest holds the hash of the inbox, so one more line would make a good
-        recording fail its integrity check (spec 3.2)."""
+        """False from the moment the recording is asked to stop, or its logger is known
+        to have ended: a command queued after that would never be carried out (spec
+        3.2). One queued just before the app learns of it is not read either; it does no
+        harm, the manifest hashes only what the logger read."""
         return self.commands_open and self.link.alive()
 
     def need_logger(self):
@@ -1132,8 +1143,8 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         fields[key] = tk.StringVar()
         ttk.Entry(row, textvariable=fields[key], width=10).pack(side="left")
 
-    # What is typed belongs to one attempt: cleared when it is saved, cancelled or
-    # closed by an MCU restart, so a number never moves to the next attempt.
+    # What is typed belongs to one attempt: cleared when it is saved or cancelled, so a
+    # number never moves to the next attempt.
     typed_for = [None]
 
     def clear_label():
@@ -1171,16 +1182,19 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         if "report_interarm" in actions:
             messagebox.showinfo("Hai tay chênh nhau", interarm_text(visit.interarm()))
 
-    def save_label(confirm=False):
+    def save_label(said_yes=()):
+        """``said_yes``: what the operator has confirmed of these values. The first
+        question is about SBP and DBP alone: what they decide does not wait for the
+        pulse."""
         try:
             actions = core.act(
                 "label", result.get(), sbp=number("sbp"), dbp=number("dbp"),
-                pulse=number("pulse"), note=fields["note"].get(), confirm=confirm,
+                pulse=number("pulse"), note=fields["note"].get(), confirm=said_yes,
                 deviation_reason=fields["deviation"].get().strip() or None)
         except NeedsConfirmation as exc:
             tell(exc.actions)
             if messagebox.askyesno("Xác nhận", confirm_text(exc)):
-                save_label(confirm=True)
+                save_label((*said_yes, *exc.fields, *exc.missing))
             return
         except VisitError as exc:      # the label waits, what it decided does not
             tell(exc.actions)
@@ -1721,8 +1735,8 @@ def build_after_screen(root, visit_dir, config=None):  # pragma: no cover - draw
 
     def check():
         return {"recordings": after.verify(visit_dir),
-                "cuff_log": after.reconcile(visit_dir, after.read_rows(
-                    Path(visit_dir) / after.CUFF_LOG))}
+                "cuff_log": [vietnamese(p) for p in after.reconcile(
+                    visit_dir, after.read_rows(Path(visit_dir) / after.CUFF_LOG))]}
 
     def ingest():
         outs = after.ingest(visit_dir, interim, device_config)

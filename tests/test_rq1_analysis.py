@@ -809,7 +809,7 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
                              wrong)
     # A visit corrected after its first ingest, and ingested again: counted in the report.
     signed = {"reason": "phiếu ghi máy không ra số", "by": "NV1", "checked_by": "NV2",
-              "index_revision": 1, "t_utc": "2027-05-20T02:00:00+00:00"}
+              "after_ingest": True, "index_revision": 1, "t_utc": "2027-05-20T02:00:00+00:00"}
     changes = [{"event_id": "E09", "column": "status", "old": "valid", "new": "no_result"}]
     moved = [{"slot": "E09", "old": "E09", "new": "E01"}]
     journal = indexes[3].parent / "session_journal.jsonl"
@@ -818,7 +818,7 @@ def test_feature_provenance_gate(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="corrected after this index"):
         run_rq1_analysis.run(tables, config_path, good / "out", adjudication, lock, indexes,
                              planned)
-    stamp = {k: signed[k] for k in ("index_revision", "t_utc")}
+    stamp = {k: signed[k] for k in ("after_ingest", "index_revision", "t_utc")}
     indexes[3].write_text(json.dumps({
         **json.loads(indexes[3].read_text()), "corrections": [{**changes[0], **signed}],
         "label_changes": [{**moved[0], **stamp}]}))

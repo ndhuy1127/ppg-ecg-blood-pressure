@@ -426,8 +426,8 @@ def test_a_correction_is_traced_and_asks_for_a_new_ingest(small, tmp_path):
         ("E02", "sbp_mmhg", "120", "124", "NV1"), ("E02", "dbp_mmhg", "80", "82", "NV1"),
         ("*", "participant.age_years", 23, 24, "NV1"), ("*", "pilot", "0", "1", "NV1")]
     # The visit had been ingested by then; no label moved to another attempt.
-    assert {(c["checked_by"], c["index_revision"]) for c in after.corrections(folder)} == {
-        ("NV2", 1)}
+    assert {(c["checked_by"], c["index_revision"], c["after_ingest"])
+            for c in after.corrections(folder)} == {("NV2", 1, True)}
     assert after.label_changes(folder) == []
     rows = after.read_rows(log)
     assert [(r["sbp_mmhg"], r["pilot"]) for r in rows] == [("120", "1"), ("124", "1")]
@@ -730,8 +730,8 @@ def test_a_correction_that_moves_a_label_is_traced(tmp_path):
             ("status", "no_result"), ("sbp_mmhg", ""), ("dbp_mmhg", ""),
             ("pulse_rate_bpm", ""))], CONFIG)
     (change,) = after.label_changes(folder)
-    assert (change["slot"], change["old"], change["new"], change["index_revision"]) == (
-        "E01", "E01", "E02", 1)
+    assert (change["slot"], change["old"], change["new"], change["index_revision"],
+            change["after_ingest"]) == ("E01", "E01", "E02", 1, True)
     outs, second = finish(base, folder, seconds=5)
     assert second["label_changes"] == [change]
     (counted,) = correction_counts([first, second])
@@ -741,6 +741,59 @@ def test_a_correction_that_moves_a_label_is_traced(tmp_path):
     assert "120" not in json.dumps(counted)                    # no reading is copied
     report = (after.report(folder, base / "interim", outs) / "report.html").read_text("utf-8")
     assert "nhãn: E01: E01 → E02." in report and "<td>NV2</td>" in report
+
+
+def test_a_correction_after_an_ingest_without_an_index_is_counted(small):
+    """The app stopped between the ingest and its index: the feature tables were there to
+    be read, so the correction counts as made after an ingest (decided 2026-12-24)."""
+    base, folder, _ = small
+    after.rebuild(folder, CONFIG)
+    after.lock_cuff_log(folder)
+
+    def correct(value):
+        after.correct_cuff_log(folder, "phiếu ghi số khác", "NV1", "NV2", [
+            {"event_id": "E01", "column": "sbp_mmhg", "new": value}], CONFIG)
+        return after.corrections(folder)[-1]
+    first = correct(121)
+    assert first["after_ingest"] is False and first["index_revision"] is None
+    outs = after.ingest(folder, base / "interim", DEVICE_CONFIG)
+    started = [e for e in read_journal(folder) if e["type"] == "ingest_started"]
+    assert [e["folder"] for e in started] == [outs[0].parent.name]
+    second = correct(122)
+    assert second["after_ingest"] is True and second["index_revision"] is None
+    _, index = finish(base, folder, seconds=5)
+    (counted,) = correction_counts([index])
+    assert (counted["values"], counted["after_an_ingest"]) == (2, 1)
+
+
+def test_an_ingest_refused_before_its_first_table_is_none(small):
+    base, folder, _ = small
+    after.rebuild(folder, CONFIG)
+    with pytest.raises(after.FinalizeError, match="not locked"):
+        after.ingest(folder, base / "interim", DEVICE_CONFIG)
+    assert all(e["type"] != "ingest_started" for e in read_journal(folder))
+
+
+def test_the_arms_are_compared_on_saved_readings_only(tmp_path):
+    """A power cut between the ``interarm`` line and the label of the left arm: the
+    comparison of the journal is of a reading that the paper form may not have."""
+    def cut_visit(name, paper):
+        folder = prep.allocate(tmp_path / name, "SUB001", "S001",
+                               {"pilot": False, "participant": PERSON})
+        v = Visit("SUB001", "S001", CONFIG)
+        v.start(0.0)
+        for t, sbp in ((0.0, 120), (200.0, 135)):
+            v.open("SCREEN", t)
+            v.label("valid", t + 60, sbp=sbp, dbp=80)
+        assert [e["type"] for e in v.journal[-2:]] == ["interarm", "labelled"]
+        write_journal(folder, v.journal[:-1])
+        after.rebuild(folder, CONFIG, paper, "NV2")
+        return after.visit_facts(folder)["interarm"]
+    none = cut_visit("a", {"abort": "no result on paper", "inflated": True})
+    assert none is None
+    other = cut_visit("b", after.paper_answer("126/82"))
+    assert (other["left"], other["sbp_difference_mmhg"], other["interarm_diff"]) == (
+        [126, 82], 6, False)
 
 
 def events_folder(tmp_path):
@@ -785,6 +838,90 @@ def test_events_follow_the_order_of_the_attempts(tmp_path, change, wrong):
         name: after._decode(folder / name) for name in ("meas1", "meas2")})
     assert [p.split(" ")[0] for p in problems] == wrong
     assert after.reconcile(folder, after._parse(after.cuff_log_text(event_rows()))) == []
+
+
+def seen_live(line, ordinal, key=None, recording="meas1", session=7, **fields):
+    return {"type": line, "ordinal": ordinal, "key": key, "recording": recording,
+            "device_session_id": session, **fields}
+
+
+@pytest.mark.parametrize("row, column, ordinal, journal, wrong", [
+    (1, "t0_event_ordinal", 2, [seen_live("t0", 2, "E02")], None),
+    # Given to no attempt, the button pressed twice, say: a correction may use it.
+    (1, "t0_event_ordinal", 2, [seen_live("t0_outside_attempt", 2)], None),
+    # Withdrawn: "t0 nhầm" with a reason.
+    (0, "t0_event_ordinal", 0, [seen_live("t0", 0, "E01"),
+                                {"type": "false_t0", "key": "E01", "ordinal": 0,
+                                 "reason": "pressed by mistake"}],
+     "was withdrawn or refused"),
+    # Of an attempt that was cancelled and so has no row.
+    (1, "t0_event_ordinal", 2, [seen_live("t0", 0, "E01"), seen_live("t0", 2, "E09")],
+     "was given to E09"),
+    # Refused live: pressed after a stop, an MCU restart or the result.
+    *((0, "t0_event_ordinal", 0, [seen_live(line, 0, "E01")], "was withdrawn or refused")
+      for line in ("t0_after_stop", "t0_after_restart", "t0_after_result")),
+    # The same ordinal of another MCU session or recording says nothing.
+    (1, "t0_event_ordinal", 2, [seen_live("t0", 2, "E09", session=9),
+                                seen_live("t0", 2, "E09", recording="meas2")], None),
+    (1, "cuff_end_event_ordinal", 4, [seen_live("cuff_end", 4, "E09")], "was given to E09"),
+    (1, "cuff_end_event_ordinal", 4, [seen_live("cuff_end", 4, "E02")], None),
+    # A packet of code 4 does not say which button sent it; the journal does.
+    (2, "phase_mark_event_ordinal", 3, [seen_live("mark_event", 3, kind="motion")],
+     "was given to motion"),
+    (2, "phase_mark_event_ordinal", 3, [seen_live("mark_event", 3, kind="phase_M2")],
+     "was given to phase_M2"),
+    (2, "phase_mark_event_ordinal", 3, [seen_live("mark_event", 3, kind="phase_M1")], None),
+    (2, "phase_mark_event_ordinal", 3, [seen_live("unmatched_mark", 3)], None),
+])
+def test_the_events_of_the_log_agree_with_what_the_app_saw(tmp_path, row, column, ordinal,
+                                                          journal, wrong):
+    folder = events_folder(tmp_path)
+    write_journal(folder, journal)
+    rows = after._parse(after.cuff_log_text(event_rows()))
+    assert rows[row][column] == str(ordinal)
+    problems = after.reconcile(folder, rows)
+    if wrong is None:
+        assert problems == []
+    else:
+        (problem,) = problems
+        assert problem.startswith(f"{rows[row]['event_id']} (meas1): {column} {ordinal} ")
+        assert wrong in problem
+
+
+def test_a_correction_cannot_bring_back_a_withdrawn_t0(tmp_path):
+    """E01: t0 pressed by mistake (ordinal 0), pressed again (1), cuff end (2). E02: t0 (3),
+    then cancelled, so it has no row in the log. Both other t0 have the right code and keep
+    the order of the rows, but the reading of E01 is not theirs."""
+    folder = tmp_path / "raw" / "SUB009" / "S002"
+    folder.mkdir(parents=True)
+    make_recording(folder, SessionSpec(duration_s=66, events=(
+        (1, 20.0), (1, 30.0), (2, 40.0), (1, 62.0))), "meas1")
+    (folder / "visit.json").write_text(json.dumps(
+        {"subject_id": None, "session_id": None, "pilot": False}), encoding="utf-8")
+    v = Visit("SUB009", "S002", CONFIG)
+    v.start(0.0)
+    v.recording_started("meas1", 0.0)
+    v.device_session(1, 0.0)
+    v.open("M0", 1.0)
+    v.device_event(1, 0, 20.0)
+    v.false_t0(22.0, "the button was touched")
+    v.device_event(1, 1, 30.0)
+    v.device_event(2, 2, 40.0)
+    v.result_shown(41.0)
+    v.label("valid", 45.0, sbp=120, dbp=80, pulse=66)
+    v.open("M0", 180.0)
+    v.device_event(1, 3, 185.0)
+    v.abort(190.0, "cuff tuột", inflated=True)
+    write_journal(folder, v.journal)
+    after.rebuild(folder, CONFIG)
+    after.lock_cuff_log(folder)
+    before = (folder / "cuff_log.csv").read_bytes()
+    for new, end, why in ((0, "2", "was withdrawn or refused"), (3, "", "was given to E02")):
+        with pytest.raises(after.FinalizeError, match=why):
+            after.correct_cuff_log(folder, "nhầm số", "NV1", "NV2", [
+                {"event_id": "E01", "column": "t0_event_ordinal", "new": new},
+                {"event_id": "E01", "column": "cuff_end_event_ordinal", "new": end}], CONFIG)
+        assert (folder / "cuff_log.csv").read_bytes() == before
 
 
 def test_mcu_sessions_and_recordings_never_go_back(tmp_path):

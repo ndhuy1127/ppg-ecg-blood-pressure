@@ -125,11 +125,13 @@ class ChannelSeries:
     fits: dict = field(default_factory=dict)
 
 
-def sha256_file(path, chunk=1 << 20):
+def sha256_file(path, chunk=1 << 20, size=None):
+    """SHA-256 of a file, or of its first ``size`` bytes."""
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        while block := handle.read(chunk):
+        while block := handle.read(chunk if size is None else min(chunk, size)):
             digest.update(block)
+            size = None if size is None else size - len(block)
     return digest.hexdigest()
 
 
@@ -145,7 +147,8 @@ def verify_recording(directory):
 
     Refuses a recording without ``session_manifest.json`` (interrupted), another
     logger version, a missing file, and any file whose SHA-256 differs from the
-    manifest (raw, outputs and the input copies)."""
+    manifest (raw, outputs and the input copies). The command inbox counts up to where
+    the logger stopped reading it (manifests since 2026-12-24)."""
     directory = Path(directory)
     manifest_path = directory / "session_manifest.json"
     if not manifest_path.is_file():
@@ -162,12 +165,15 @@ def verify_recording(directory):
         if name not in hashes:
             raise IngestError(f"Manifest does not hash {name}")
     stored = manifest.get("compressed_outputs") or {}
+    commands = manifest.get("commands") or {}
+    sizes = {commands.get("inbox"): commands.get("inbox_bytes")}
     for name, expected in sorted(hashes.items()):
         # A compressed output is hashed on its content (output_files.py).
         path = directory / stored_name(name, stored)
         if not path.is_file():
             raise IngestError(f"Missing file {path.name}")
-        if (content_sha256(path) if name in stored else sha256_file(path)) != expected:
+        if (content_sha256(path) if name in stored
+                else sha256_file(path, size=sizes.get(name))) != expected:
             raise IngestError(f"SHA-256 of {name} differs from the manifest")
     if manifest["raw"]["sha256"] != hashes["raw.bin"] or (
             directory / "raw.bin").stat().st_size != manifest["raw"]["bytes"]:

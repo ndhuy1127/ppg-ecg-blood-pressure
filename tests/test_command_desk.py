@@ -12,6 +12,7 @@ only while at most 1 s old (else expired, or unknown after a send), and every
 outcome is also a line for the operator (notify).
 """
 
+import hashlib
 import io
 import json
 import struct
@@ -26,6 +27,7 @@ from software.data_io.command_desk import CommandDesk
 from software.data_io.command_wire import COMMAND_SYNC
 from software.data_io.packet_simulation_v3 import session_metadata
 from software.data_io.packet_wire import Packet, crc16_ccitt_false, encode_packet
+from software.device.session_ingest import IngestError, verify_recording
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGGER_CONFIG = ROOT / "configs/hardware/packet_logger.json"
@@ -257,8 +259,9 @@ def test_record_with_commands_end_to_end(tmp_path):
     assert [e["event"] for e in journal] == ["queued", "queued", "sent", "acked", "sent",
                                              "acked", "closed"]
     assert [e["result"] for e in journal if e["event"] == "acked"] == ["ok", "ok"]
-    assert manifest["commands"] == {"inbox": "command_inbox.jsonl",
-                                    "journal": "commands_sent.jsonl"}
+    assert manifest["commands"] == {
+        "inbox": "command_inbox.jsonl", "journal": "commands_sent.jsonl",
+        "inbox_bytes": (out / "command_inbox.jsonl").stat().st_size}
     for name in ("command_inbox.jsonl", "commands_sent.jsonl"):
         assert name in manifest["outputs_sha256"]
     decode = json.loads((out / "decode.json").read_bytes())
@@ -267,6 +270,43 @@ def test_record_with_commands_end_to_end(tmp_path):
                                                        ("ping", "ok")]
     # A SET_PPG_LED done without its 0xD2 is reported by the decode itself.
     assert decode["issue_counts"].get("command_ack_without_config") == 1
+
+
+def test_a_command_queued_after_the_end_does_not_break_the_recording(tmp_path):
+    """The logger ended on its own and the operator pressed a button before the app knew:
+    the line is never read, and the recording stays good (decided 2026-12-24)."""
+    meta_path = tmp_path / "meta.json"
+    meta_path.write_text(json.dumps(session_metadata(json.loads(SIM_V02.read_bytes()),
+                                                     "valid", "0" * 64)), encoding="utf-8")
+    out = tmp_path / "rec"
+    device = FakeDevice(out)
+
+    def late(text):                  # between the end of the capture and the manifest
+        if text.startswith("Capture ended"):
+            queue_command(out, {"cmd": "ping"})
+    manifest = record(device, out, LOGGER_CONFIG, meta_path, ROOT, "fake", commands=True,
+                      clock=lambda: device.now, notify=late)
+    inbox = out / "command_inbox.jsonl"
+    read = manifest["commands"]["inbox_bytes"]
+    whole = inbox.read_bytes()
+    assert whole[read:] == b'{"cmd": "ping"}\n'
+    assert manifest["outputs_sha256"]["command_inbox.jsonl"] == hashlib.sha256(
+        whole[:read]).hexdigest()
+    queue_command(out, {"cmd": "ping"})                    # and after the manifest
+    assert verify_recording(out) == manifest
+    # What the logger did read is still protected, to its last byte.
+    for bad in (whole.replace(b"set_ppg_led", b"set_ppg_lex", 1), whole[:read - 1], b""):
+        inbox.write_bytes(bad)
+        with pytest.raises(IngestError, match="command_inbox.jsonl differs"):
+            verify_recording(out)
+    # A manifest from before 2026-12-24 has the hash of the whole file.
+    del manifest["commands"]["inbox_bytes"]
+    (out / "session_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    inbox.write_bytes(whole[:read])
+    assert verify_recording(out) == manifest
+    inbox.write_bytes(whole)
+    with pytest.raises(IngestError, match="command_inbox.jsonl differs"):
+        verify_recording(out)
 
 
 def test_queue_command_needs_a_running_recording(tmp_path):

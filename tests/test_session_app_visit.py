@@ -206,15 +206,57 @@ def test_prerequisites_count_real_inflations_and_maneuver_starts_follow_the_plan
         w.open("M0", 700, repeat_of="E02", repeat_reason="observed_motion")
 
 
-def test_an_mcu_restart_before_t0_closes_the_open_attempt():
+def restarted():
+    """E01 opened, then an MCU restart before the app saw a t0."""
     v = visit("S002")
-    v.open("M0", 0)
+    v.open("M0", 0, planned_t0_s=10)
     v.device_session(2, 5)
-    assert v.open_attempt is None and v.attempt("E01").aborted == "MCU restart before t0"
+    return v
+
+
+def test_an_mcu_restart_before_t0_leaves_the_attempt_to_the_operator():
+    """The cuff may have run already, its t0 lost with the restart: only the operator
+    knows (changed 2026-12-24; it was closed as not inflated)."""
+    v = restarted()
+    assert v.open_attempt.key == "E01" and v.inflations() == 0
+    assert v.reminders(6) == [("close_after_restart", "E01")]
+    # A t0 of the new MCU session, perhaps before the LED lock is confirmed, is not its t0.
+    assert v.device_event(1, 0, 20) is None
+    assert v.journal[-1]["type"] == "t0_after_restart" and v.attempt("E01").t0_s is None
+    # The cuff had run: its result still counts and still stops the visit.
+    v.request_cuff_end(50)
+    v.result_shown(55)
+    assert v.label("valid", 60, sbp=185, dbp=90, pulse=70) == ["stop_visit", "skip_maneuvers"]
+    assert v.stopped and v.inflations() == 1 and v.cuff_log_rows() == []
+    assert v.exceptions() == [{"key": "E01", "why": "no_t0", "status": "valid",
+                               "aborted": None}]
+    # It had run without a result: the cap and the 120 s of rest count it.
+    v = restarted()
+    v.abort(60, "no result, MCU restart", inflated=True)
+    assert v.inflations() == 1
+    with pytest.raises(VisitError, match="rest at least 120 s"):
+        v.open("M0", 100)
+    # It had not run: a new attempt in the new MCU session takes its slot.
+    v = restarted()
+    v.abort(10, "MCU restart", inflated=False)
     assert v.inflations() == 0
-    v.open("M0", 10)                          # a new attempt in the new MCU session
+    v.open("M0", 10)
     v.device_event(1, 0, 20)
     assert v.attempt("E02").device_session_id == 2
+
+
+def test_an_mcu_restart_touches_no_attempt_that_has_its_t0_or_needs_none():
+    v = visit("S002")
+    v.open("M0", 0)
+    v.device_event(1, 0, 10)
+    v.device_session(2, 20)
+    assert not v.open_attempt.restarted and v.reminders(30) == []
+    assert valid(v, 60) == [] and len(v.cuff_log_rows()) == 1
+    v = visit()
+    v.open("SCREEN", 0)                          # a screening cuff has no t0
+    v.device_session(2, 5)
+    assert not v.open_attempt.restarted and v.reminders(30) == []
+    assert v.label("valid", 60, sbp=118, dbp=76) == []
 
 
 def test_repeat_rules():
@@ -362,8 +404,7 @@ def test_labels_are_checked_and_extremes_confirmed():
         v.label("valid", 110, sbp=120, dbp=80)
     with pytest.raises(NeedsConfirmation) as exc:
         v.label("valid", 110, sbp=210, dbp=80, pulse=35, deviation_reason="needed rest")
-    assert exc.value.fields == ["sbp_mmhg", "pulse_rate_bpm"]
-    assert exc.value.missing == ["result_shown"]
+    assert (exc.value.fields, exc.value.missing) == (["sbp_mmhg"], [])
     assert v.open_attempt is not None
     actions = v.label("valid", 110, sbp=210, dbp=80, pulse=35, confirm=True,
                       deviation_reason="needed rest")
@@ -767,6 +808,106 @@ def test_a_missing_reason_never_holds_back_the_140_90_rule():
     assert v.label("valid", 60, sbp=150, dbp=85, pulse=20, confirm=True) == []
 
 
+@pytest.mark.parametrize("status, typed, refused", [
+    ("no_result", {"sbp": 155, "dbp": 85}, "only a valid result"),
+    ("valid", {"sbp": 155}, "dbp_mmhg must be an integer"),
+    ("valid", {"sbp": 155, "dbp": "8O"}, "dbp_mmhg must be an integer"),
+    ("valid", {"dbp": 100}, "sbp_mmhg must be an integer"),
+])
+def test_the_140_90_rule_reads_every_typed_number(status, typed, refused):
+    """130/80, then a second M0 reading that takes one of the means to 142.5 or 90: M1 and
+    M2 are out, also when the status is wrong or the other number is missing."""
+    def second(**numbers):
+        v = visit("S002")
+        cuff(v, "M0", 0, 0, 1, sbp=130, dbp=80)
+        v.open("M0", 300, planned_t0_s=310)
+        v.device_event(1, 2, 310)
+        with pytest.raises(VisitError, match=refused) as exc:
+            v.label(status, 360, **numbers)
+        return v, exc.value.actions
+    v, actions = second(**typed)
+    assert actions == ("skip_maneuvers",) and v.maneuvers_skipped() and not v.stopped
+    v.abort(400, "the machine cannot be read", inflated=True)
+    with pytest.raises(VisitError, match="M1 is not done"):
+        v.send_mark("phase_M1", 700)
+    # One below the mean of 140 (or 90) decides nothing.
+    v, actions = second(**{k: x - 6 if isinstance(x, int) else x for k, x in typed.items()})
+    assert actions == () and not v.maneuvers_skipped()
+
+
+def test_no_m0_repeat_once_m2_has_begun():
+    """M1 stopped before it began, the number of M2 read out, its attempt cancelled: a
+    repeat of M0 now would put the phase mark of M2 before its t0."""
+    v = visit("S002")
+    cuff(v, "M0", 0, 0, 1, status="no_result")
+    cuff(v, "M0", 300, 2, 3)
+    v.stop_maneuver("M1", 400, "does not want to breathe slowly")
+    assert mark(v, "phase_M2", 500, 4, start_number=4021) == "phase_M2"
+    v.open("M2", 510)
+    v.abort(520, "cuff loose", inflated=False)
+    with pytest.raises(VisitError, match="before M1 or M2 starts"):
+        v.open("M0", 600, repeat_of="E01", repeat_reason="no_result")
+    v.open("M2", 600)
+
+
+def test_a_t0_after_a_typed_result_is_not_its_t0():
+    """The t0 of E01 never came. Its reading must not go with the signal before a t0
+    pressed after it (decided 2026-12-24)."""
+    v = visit("S002")
+    v.open("M0", 0, planned_t0_s=10)
+    v.request_cuff_end(45)
+    v.result_shown(50)
+    assert v.reminders(55) == [("cuff_in_s", -45)]
+    with pytest.raises(VisitError, match="pulse_rate_bpm must be"):
+        v.label("valid", 60, sbp=122, dbp=78, pulse="6O")
+    assert v.reminders(65) == [("close_after_result", "E01")] and v.inflations() == 1
+    assert v.device_event(1, 0, 70) is None
+    assert v.journal[-1]["type"] == "t0_after_result"
+    first = v.attempt("E01")
+    assert (first.t0_s, first.deflated_s, first.result_shown_s) == (None, 45, 50)
+    assert v.label("valid", 80, sbp=122, dbp=78, pulse=60) == []
+    assert v.cuff_log_rows() == [] and [e["why"] for e in v.exceptions()] == ["no_t0"]
+    # Cancelled instead: a cuff that gave a number has inflated, whatever is stated.
+    v = visit("S002")
+    v.open("M0", 0)
+    with pytest.raises(VisitError):
+        v.label("no_result", 60, sbp=122)
+    v.abort(70, "wrong button", inflated=False)
+    assert v.inflations() == 1 and v.journal[-1]["stated"] is False
+    # Saved by mistake with nothing typed: the attempt still waits for its t0.
+    v = visit("S002")
+    v.open("M0", 0)
+    with pytest.raises(VisitError):
+        v.label("valid", 5)
+    assert v.device_event(1, 0, 10) == "E01"
+
+
+def test_the_first_question_is_about_the_blood_pressure_alone():
+    """205/85 with pulse 200 and no time of the result: a No meant for the pulse must not
+    leave the visit running (decided 2026-12-24)."""
+    v = one_cuff()
+    with pytest.raises(NeedsConfirmation) as exc:
+        v.label("valid", 60, sbp=205, dbp=85, pulse=200)
+    assert (exc.value.fields, exc.value.missing) == (["sbp_mmhg"], [])
+    assert exc.value.actions == () and not v.stopped
+    with pytest.raises(NeedsConfirmation) as exc:
+        v.label("valid", 61, sbp=205, dbp=85, pulse=200, confirm=("sbp_mmhg",))
+    assert (exc.value.fields, exc.value.missing) == (["pulse_rate_bpm"], [])
+    assert exc.value.actions == ("stop_visit", "skip_maneuvers") and "205/85" in v.stopped
+    assert v.label("valid", 70, sbp=205, dbp=85, pulse=100, confirm=("sbp_mmhg",)) == []
+    # Without a decision the second question names all that is left.
+    v = one_cuff()
+    ask = dict(sbp=72, dbp=45, pulse=200)
+    for confirm, fields, missing in (((), ["sbp_mmhg"], []),
+                                     (("sbp_mmhg",), ["pulse_rate_bpm"], ["result_shown"]),
+                                     (("sbp_mmhg", "pulse_rate_bpm"), [], ["result_shown"])):
+        with pytest.raises(NeedsConfirmation) as exc:
+            v.label("valid", 60, confirm=confirm, **ask)
+        assert (exc.value.fields, exc.value.missing) == (fields, missing)
+    assert v.label("valid", 60, confirm=("sbp_mmhg", "pulse_rate_bpm", "result_shown"),
+                   **ask) == []
+
+
 @pytest.mark.parametrize("typed, error", [
     ({"sbp": 1850, "dbp": 90}, NeedsConfirmation), ({"sbp": 120, "dbp": 800}, VisitError),
     ({"sbp": 85, "dbp": 180}, VisitError),
@@ -810,6 +951,8 @@ def test_a_cuff_that_was_inflating_at_the_stop_can_be_completed():
 @pytest.mark.parametrize("seen", [
     lambda v: v.result_shown(60), lambda v: v.request_cuff_end(60),
     lambda v: v.device_event(2, 1, 60),
+    lambda v: v.label("valid", 60, sbp=122, dbp=78, pulse="x"),
+    lambda v: v.label("valid", 60, dbp=78),
     lambda v: v.label("valid", 60, sbp=150, dbp=85, pulse="x"),
     lambda v: v.label("valid", 60, sbp=185, dbp=85, pulse="x")])
 def test_a_t0_stays_once_the_cuff_is_known_to_have_inflated(seen):
@@ -839,7 +982,7 @@ def test_an_attempt_closed_before_its_cuff_uses_up_no_repeat():
     for n in range(2, 5):                        # three MCU restarts, two repeats allowed
         v.open("M0", 200 + 10 * n, repeat_of="E01", repeat_reason="no_result")
         v.device_session(n, 205 + 10 * n)
-        assert v.open_attempt is None
+        v.abort(206 + 10 * n, "MCU restart", inflated=False)
     cuff(v, "M0", 300, 0, 1, repeat_of="E01", repeat_reason="no_result")
     with pytest.raises(VisitError, match="already repeated"):
         v.open("M0", 600, repeat_of="E01", repeat_reason="no_result")
@@ -962,7 +1105,8 @@ def random_session(seed):
                     v.result_shown(now)
                 status = rng.choice(("valid", "valid", "valid", "no_result",
                                      "device_error" if rng.random() < 0.2 else "valid"))
-                v.label(status, now, confirm=rng.random() < 0.8, note="n",
+                v.label(status, now, note="n",
+                        confirm=rng.choice((True, True, True, (), ("sbp_mmhg",))),
                         deviation_reason=rng.choice((None, "rest")),
                         **(reading() if status == "valid" else {}))
             elif step == 13:

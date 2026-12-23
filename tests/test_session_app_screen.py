@@ -237,7 +237,7 @@ def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
     found["Hủy lượt (không nhãn)"].invoke()
     assert core.visit.open_attempt is None
     assert [e.get() for e in entry.values()] == ["", ""]
-    # Closed by an MCU restart: the next redraw clears them.
+    # Closed by any other way than the two buttons: the next redraw clears them.
     core.open_attempt("M0")
     redraw(root)
     entry["SBP"].insert(0, "121")
@@ -245,7 +245,9 @@ def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
     assert entry["SBP"].get() == "121"
     core.visit.device_session(1, 1.0)
     core.visit.device_session(2, 2.0)
-    assert core.visit.open_attempt is None
+    redraw(root)                                 # still open: its cuff may have run
+    assert core.visit.open_attempt is not None and entry["SBP"].get() == "121"
+    core.act("abort", reason="MCU restart", inflated=False)
     redraw(root)
     assert entry["SBP"].get() == ""
 
@@ -329,6 +331,47 @@ def test_an_unlikely_reading_is_asked_about_and_kept_on_yes(core, window):
     assert len(window.said) == 1 and "không làm M1, M2" in window.said[0].replace("\n", " ")
     assert core.visit.open_attempt is None and not core.visit.stopped
     assert core.visit.maneuvers_skipped() and window.entry["SBP"].get() == ""
+
+
+def test_a_no_about_the_pulse_does_not_hold_back_the_stop(core, window, monkeypatch):
+    """205/85 with pulse 200: Yes to the blood pressure, No to the pulse, which has to be
+    typed again. The visit has stopped by then (decided 2026-12-24)."""
+    from tkinter import messagebox
+
+    asked, answers = [], [True, False]
+
+    def ask(title, text, **kw):
+        asked.append(text)
+        return answers.pop(0)
+    monkeypatch.setattr(messagebox, "askyesno", ask)
+    fill(window.entry, "205", "85", "200")
+    window.button("Lưu nhãn").invoke()
+    assert "SBP." in asked[0] and "mạch" not in asked[0] and "Còn thiếu" not in asked[0]
+    assert "mạch" in asked[1] and "SBP" not in asked[1]
+    assert "205/85" in core.visit.stopped and "Buổi đo đã dừng" in window.said[0]
+    assert core.visit.open_attempt.key == "E01" and window.entry["Mạch"].get() == "200"
+    fill(window.entry, "205", "85", "100")
+    answers[:] = [True]
+    window.button("Lưu nhãn").invoke()
+    assert core.visit.open_attempt is None and answers == []
+    (row,) = core.visit.cuff_log_rows()
+    assert (row["sbp_mmhg"], row["pulse_rate_bpm"], row["safety_stop"]) == ("205", "100", "1")
+
+
+def test_a_result_is_saved_after_an_mcu_restart_before_its_t0(core, window):
+    """The t0 packet was lost with the restart, the cuff ran: the operator can still save
+    185/90, and it stops the visit."""
+    core.act("abort", reason="test", inflated=False)
+    run_to(core, 130.0)
+    core.open_attempt("M0", planned_t0_s=131.0)
+    core.visit.device_session(99, 131.0)
+    kind, key = core.visit.reminders(132.0)[0]
+    text = session_app.reminder_text(kind, key)
+    assert "MCU đã khởi động lại" in text and "E02" in text
+    fill(window.entry, "185", "90", "70")
+    window.button("Lưu nhãn").invoke()
+    assert "185/90" in core.visit.stopped and core.visit.open_attempt is None
+    assert core.visit.exceptions()[-1]["why"] == "no_t0"
 
 
 def test_start_session_checks_the_choices(tmp_path):
@@ -516,6 +559,17 @@ def test_finalizer_messages_reach_the_operator_in_vietnamese():
         text = session_app.vietnamese(message)
         assert text.startswith(start) and "recording" not in text and "change" not in text
     assert session_app.vietnamese("something new; twice") == "something new; twice"
+
+
+def test_wrong_events_are_named_in_vietnamese():
+    text = session_app.vietnamese(
+        "E01 (meas1): t0_event_ordinal 0 was withdrawn or refused during the visit; "
+        "E03 (meas1): phase_mark_event_ordinal 4 was given to motion during the visit")
+    first, second = text.split("; ")
+    assert first == ("E01 (meas1): sự kiện số 0 (t0_event_ordinal) là một t0 đã bị đánh dấu "
+                     "nhầm hoặc không được nhận trong buổi đo, không dùng cho lượt này được.")
+    assert second == ("E03 (meas1): sự kiện số 4 (phase_mark_event_ordinal) trong buổi đo "
+                      "thuộc về motion, không dùng cho lượt này được.")
 
 
 def test_recovery_asks_open_recordings_to_stop(tmp_path):
