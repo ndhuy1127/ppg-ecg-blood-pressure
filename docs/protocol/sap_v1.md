@@ -58,6 +58,8 @@
 >   endpoint 8 đã có trong code; mục 10 thêm sổ lịch đo dự kiến; mục 11 ghi rõ cách tính CI của hai LoA,
 >   công thức Zou và đổi cách vẽ hình Bland–Altman; mục 12 thêm lần chạy thử có che nhãn; mục 13 cập
 >   nhật.
+> - **Sửa 2026-12-24 (chốt):** mục 2 ghi rõ ngưỡng bỏ M1, M2 xét trên mọi số M0 đã gõ, riêng cho SBP và
+>   DBP, và một lần sửa nhãn tính là "sau khi ingest" từ lúc nào.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -95,10 +97,11 @@
   - *An toàn:* mọi số đo, kể cả lượt đo lại và lượt sàng lọc, đều được xét theo ngưỡng an toàn
     ngay khi có; một số đo sau không gỡ được lệnh dừng hay lệnh bỏ nghiệm pháp. Cách xét ngưỡng bỏ
     M1, M2 (chốt 2026-12-23): sau **mỗi** số đo M0, lấy trung bình các số đo M0 đã có của buổi; đạt
-    SBP ≥ 140 hoặc DBP ≥ 90 mmHg một lần là bỏ M1 và M2 của cả buổi (protocol 6.4). M1 và M2 chỉ bắt
-    đầu sau đủ hai lượt M0 và khi đã có ít nhất một số đo M0 để xét ngưỡng này. Vị trí bị bỏ thì thiếu
-    nhãn. Nếu pilot cho thấy nhiều người mất M1, M2 vì quy tắc này thì sửa SAP trước khi thu
-    chính, theo mục 12.
+    SBP ≥ 140 hoặc DBP ≥ 90 mmHg một lần là bỏ M1 và M2 của cả buổi (protocol 6.4). Trung bình tính riêng
+    cho SBP và cho DBP. Số vừa gõ luôn được xét, kể cả khi lượt đó chỉ có một trong hai số hay không
+    thành nhãn hợp lệ (sửa 2026-12-24). M1 và M2 chỉ bắt đầu sau đủ hai lượt M0 và khi đã có ít nhất
+    một số đo M0 để xét ngưỡng này. Vị trí bị bỏ thì thiếu nhãn. Nếu pilot cho thấy nhiều người mất M1,
+    M2 vì quy tắc này thì sửa SAP trước khi thu chính, theo mục 12.
   - *Bản ghi bị ngắt (chốt 2026-12-23):* chương trình ghi bị tắt đột ngột hay máy tính mất điện thì
     bản ghi không có manifest, và tín hiệu của nó không được dùng. Các nhãn cuff của bản ghi đó **vẫn
     giữ vị trí trong lịch**, vì nhãn được chọn trước khi xét tín hiệu. Dòng của chúng mang cờ
@@ -107,9 +110,9 @@
   - *Sửa nhãn sau buổi (chốt 2026-12-23):* chỉ sửa lỗi ghi chép, theo phiếu giấy của buổi đo, với hai
     người: một người sửa, một người khác đối chiếu với phiếu. Nhật ký buổi giữ giá trị cũ, giá trị mới,
     lý do và mã hai người. Nhãn của vị trí được chọn lại theo đúng quy tắc trên, và vị trí nào đổi lượt
-    được chọn thì ghi rõ. Báo cáo RQ1 nêu số giá trị đã sửa, bao nhiêu giá trị sửa khi buổi đã được
-    ingest, và các vị trí đổi nhãn. Lý do: sửa trạng thái của một lượt sau khi đã xem tín hiệu có thể
-    làm đổi lượt được chọn.
+    được chọn thì ghi rõ. Báo cáo RQ1 nêu số giá trị đã sửa, bao nhiêu giá trị sửa sau khi lần ingest đầu
+    tiên của buổi đã bắt đầu (sửa 2026-12-24: kể cả khi lần đó hỏng giữa chừng), và các vị trí đổi nhãn.
+    Lý do: sửa trạng thái của một lượt sau khi đã xem tín hiệu có thể làm đổi lượt được chọn.
   - Phân tích độ nhạy: endpoint phụ 12, 13 (mục 3).
 - **Người đạt chuẩn** (định nghĩa của [kịch bản bài báo](../paper_scenarios_v0.1.md), chép lại
   để khóa):

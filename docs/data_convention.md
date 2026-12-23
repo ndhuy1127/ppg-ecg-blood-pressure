@@ -142,12 +142,14 @@ pilot, note`
 - **Thứ tự sự kiện (thêm 2026-12-23).** Các dòng theo thứ tự đã đo, và ordinal phải theo đúng thứ tự
   đó: `t0` của lượt sau đứng sau `cuff_end` của lượt trước, mốc pha đứng giữa hai `t0`, `cuff_end` đứng
   sau `t0` của chính nó. Ứng dụng kiểm trước khi khóa, để hai lượt không bị ghép nhầm tín hiệu của nhau.
+  Từ 2026-12-24 ứng dụng so thêm với nhật ký buổi: không nhận `t0` đã bị đánh dấu nhầm hay không được
+  gán trong buổi, sự kiện của lượt khác, và mã 4 của nút khác.
 - **Sửa sau buổi (thêm 2026-12-23).** Chỉ sửa bằng lệnh sửa của ứng dụng, theo phiếu giấy, với mã của
   hai người khác nhau: người sửa và người đối chiếu phiếu. Nhật ký buổi ghi giá trị cũ, giá trị mới, lý
-  do, hai mã và giờ, rồi ghi lại hash của file mới. Nó ghi thêm lúc sửa đã có chỉ mục buổi nào chưa, và
-  vị trí nào đổi lượt được chọn làm nhãn. File bị sửa ngoài đường này thì ứng dụng và lần chạy RQ1 từ
-  chối. Không thêm, xóa hay đổi thứ tự lượt đo. Mỗi lần sửa phải ingest lại và sao lưu lại
-  ([đặc tả ứng dụng](protocol/session_app_spec_v0.md) mục 10.3).
+  do, hai mã và giờ, rồi ghi lại hash của file mới. Nó ghi thêm lúc sửa đã có lần ingest nào bắt đầu
+  chưa, đã có chỉ mục buổi nào chưa, và vị trí nào đổi lượt được chọn làm nhãn. File bị sửa ngoài đường
+  này thì ứng dụng và lần chạy RQ1 từ chối. Không thêm, xóa hay đổi thứ tự lượt đo. Mỗi lần sửa phải
+  ingest lại và sao lưu lại ([đặc tả ứng dụng](protocol/session_app_spec_v0.md) mục 10.3).
 
 **`cuff-log-v2` (chốt 2026-11-27, [SAP v1](protocol/sap_v1.md) mục 2; cài cùng ngày trong
 `session_ingest.read_cuff_log`, `device_session.py` từ chối v1 với dữ liệu người).** Giữ nguyên mọi
@@ -236,10 +238,11 @@ nhật ký buổi), các chỗ đã sửa và các bản ghi bị ngắt. Buổi
 sàng lọc, cũng có chỉ mục.
 
 - `corrections`: mỗi giá trị đã sửa một mục, gồm `event_id` (`*` là cả buổi), `column`, `old`, `new`,
-  `reason`, `by`, `checked_by`, `t_utc` và `index_revision` (số của chỉ mục mới nhất lúc sửa; trống khi
-  buổi chưa ingest lần nào).
+  `reason`, `by`, `checked_by`, `t_utc`, `after_ingest` (đúng khi lúc sửa đã có lần ingest nào bắt đầu,
+  kể cả lần hỏng giữa chừng; thêm 2026-12-24) và `index_revision` (số của chỉ mục mới nhất lúc sửa;
+  trống khi chưa có chỉ mục).
 - `label_changes`: mỗi vị trí đổi lượt được chọn làm nhãn vì một lần sửa một mục, gồm `slot` (lượt gốc
-  của vị trí), `old`, `new` (trống là không có lượt hợp lệ), `index_revision`, `t_utc`.
+  của vị trí), `old`, `new` (trống là không có lượt hợp lệ), `after_ingest`, `index_revision`, `t_utc`.
 
 `report.json` của RQ1 đếm hai mục này theo buổi (`session_indexes.corrections`), không chép giá trị. Lần
 chạy RQ1 từ chối khi:
@@ -289,7 +292,8 @@ thì dùng lệnh sửa có lưu vết (mục 4.4); giá trị đã sửa nằm 
   `female`), `handedness` (`right`, `left`, `both`), `arm_circumference_cm` (chu vi bắp tay **phải**,
   15–60 cm), `cuff_size` (chữ in trên vòng bít). Không ghi tên và ngày sinh.
 - Kết quả đo hai tay nằm ở nhật ký buổi: số đo từng tay, `sbp_difference_mmhg` và `interarm_diff` (đúng
-  khi hiệu SBP ≥ 10 mmHg), hoặc lý do không đo tay trái.
+  khi hiệu SBP ≥ 10 mmHg), hoặc lý do không đo tay trái. Chỉ mục buổi chép kết quả này khi nó khớp hai
+  nhãn đã lưu, không thì để trống (sửa 2026-12-24).
 
 ### 4.9. Dự đoán theo lần cuff của RQ1 (`cuff_predictions.csv`, thêm 2026-12-23)
 

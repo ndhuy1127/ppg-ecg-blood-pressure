@@ -921,7 +921,8 @@ lần khởi động (không ghi NVM).
   `late_ack`; dòng cuối `closed` khi logger thôi nhận lệnh, thêm 2026-12-23). Thời điểm PC
   (`pc_monotonic_s`) chỉ để tham khảo, không bao giờ là mốc sự kiện: mốc của `MARK_EVENT`
   là `T_ANCHOR_US` của packet `0xC1`. File này và `command_inbox.jsonl` có hash trong
-  manifest. `CMD_SEQ` bắt đầu từ một giá trị ngẫu nhiên mỗi lần ghi.
+  manifest; với hộp thư, đó là hash của phần logger đã đọc (`commands.inbox_bytes` byte
+  đầu, sửa 2026-12-24). `CMD_SEQ` bắt đầu từ một giá trị ngẫu nhiên mỗi lần ghi.
 - `0xD3`: kiểm `SAMPLE_COUNT = 5`, layout 1, `FS_NOMINAL_MHZ = 0`,
   `T_FIRST_US = T_ANCHOR_US`, bit `STATUS` ngoài bit 1, miền của từng trường, `PING` và
   `MARK_EVENT` xong thì thế hệ 0, `SET_PPG_LED` xong thì thế hệ ≥ 1 và có `0xD2` của

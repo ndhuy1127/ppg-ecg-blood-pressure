@@ -456,8 +456,10 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
   `unknown`, `late_ack`, `session_changed`, `inbox_truncated`, `not_sent`, từ
   2026-11-07 `expired`, `inbox_unreadable`, và từ 2026-12-23 `closed`), kèm thời điểm PC
   `pc_monotonic_s`. `closed` là dòng cuối của mọi bản ghi kết thúc bình thường: logger thôi
-  nhận lệnh rồi lấy hash của hộp thư, nên từ đó không được ghi thêm vào hộp thư. Từ
-  2026-11-07:
+  đọc hộp thư, nên lệnh ghi vào sau đó không được gửi. Manifest chỉ lấy hash của phần hộp
+  thư logger đã đọc, và ghi số byte của phần đó ở `commands.inbox_bytes`; một dòng ghi vào
+  muộn không làm bản ghi bị báo sai hash (sửa 2026-12-24). Manifest cũ không có số byte thì
+  hash là của cả file. Từ 2026-11-07:
   - các bước `sent`, `acked`, `late_ack`, `session_changed`, `unknown`, `not_sent`,
     `expired` có thêm trường `cmd` (tên lệnh);
   - một lần ghi cổng nhận ít byte hơn khung lệnh là lỗi (`error`: `short write: n of m

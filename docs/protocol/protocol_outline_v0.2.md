@@ -429,10 +429,11 @@ chỉ bắt đầu khi đã đủ hai lượt M0 và có ít nhất một số �
 
 - Lần cuff nào có SBP ≥ 180 mmHg hoặc DBP ≥ 110 mmHg thì dừng buổi.
 - Trung bình M0 có SBP ≥ 140 mmHg hoặc DBP ≥ 90 mmHg thì không làm M1, M2. **Cách xét (chốt
-  2026-12-23):** xét lại sau mỗi số đo M0, trên trung bình các số đo M0 đã có. Đạt ngưỡng một lần là
-  bỏ M1, M2 cho cả buổi; số đo sau thấp hơn không gỡ được. Lý do: [SAP v1](sap_v1.md) mục 2 ghi một
-  số đo sau không gỡ được lệnh bỏ nghiệm pháp, và cách này an toàn hơn. Nếu pilot cho thấy nhiều
-  người mất M1, M2 vì quy tắc này thì sửa SAP trước khi thu chính.
+  2026-12-23):** xét lại sau mỗi số đo M0, trên trung bình các số đo M0 đã có, riêng cho SBP và cho DBP.
+  Máy chỉ đọc được một trong hai số thì vẫn xét số đó (sửa 2026-12-24). Đạt ngưỡng một lần là bỏ M1,
+  M2 cho cả buổi; số đo sau thấp hơn không gỡ được. Lý do: [SAP v1](sap_v1.md) mục 2 ghi một số đo sau
+  không gỡ được lệnh bỏ nghiệm pháp, và cách này an toàn hơn. Nếu pilot cho thấy nhiều người mất M1,
+  M2 vì quy tắc này thì sửa SAP trước khi thu chính.
 
 Tiêu chí "BP đã về gần nền" trước M2: **chưa khóa, chưa có nguồn**. Mỗi lần đo cuff vẫn chỉ là một
 nhãn; nhiều cửa sổ trong cùng một nghiệm pháp không thành nhiều nhãn.

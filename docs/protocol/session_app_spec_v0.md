@@ -1,7 +1,7 @@
 # Đặc tả ứng dụng buổi đo (bản đặc tả v0; code hiện hành `session-app-v2`)
 
 > **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10 chốt 2026-11-27,
-> mục 10.2 chốt 2026-11-29, mục 10.3 chốt 2026-12-23.** Code và config hiện hành: `session-app-v2`
+> mục 10.2 chốt 2026-11-29, mục 10.3 chốt 2026-12-23, sửa 2026-12-24.** Code và config hiện hành: `session-app-v2`
 > ([session_app_v2.json](../../configs/session_app/session_app_v2.json)). Chỗ nào mục 10.3 nói khác các
 > mục trước thì theo mục 10.3. Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn
 > ghi cạnh). Ứng dụng không tự đặt quy tắc khoa học mới; chỗ nào protocol hay SAP chưa rõ thì ghi ở
@@ -116,10 +116,13 @@ Logger hiện chỉ dừng bằng Ctrl+C hay `--duration-s`, và ghi `raw.bin` q
 Hai thay đổi này không đổi định dạng đầu ra, nên `packet-logger-v3` giữ nguyên version. Ghi thêm vào
 [packet_logger.md](packet_logger.md).
 
-**Thứ tự khi dừng:** ứng dụng ngừng ghi vào `command_inbox.jsonl` trước (manifest có hash của hộp
-thư), rồi mới tạo stop-file. Sau đó chờ logger thoát với mã 0 và có `session_manifest.json`. Chỉ khi
-đó mới được ingest. Logger cũng có thể tự kết thúc (hết giờ, mất cổng): dòng `closed` ở cuối
-`commands_sent.jsonl` báo việc đó, và ứng dụng ngừng ghi hộp thư ngay khi thấy (thêm 2026-12-23).
+**Thứ tự khi dừng:** ứng dụng ngừng ghi vào `command_inbox.jsonl` trước (lệnh ghi vào sau đó không
+được gửi tới bo nữa), rồi mới tạo stop-file. Sau đó chờ logger thoát với mã 0 và có
+`session_manifest.json`. Chỉ khi đó mới được ingest. Logger cũng có thể tự kết thúc (hết giờ, mất
+cổng): dòng `closed` ở cuối `commands_sent.jsonl` báo việc đó, và ứng dụng ngừng ghi hộp thư ngay khi
+thấy (thêm 2026-12-23). Manifest chỉ lấy hash của phần hộp thư mà logger đã đọc, kèm số byte của phần
+đó (`inbox_bytes`). Vì vậy một lệnh lọt vào đúng lúc logger vừa kết thúc không làm hỏng bản ghi (sửa
+2026-12-24).
 
 ## 4. Chế độ và an toàn chung
 
@@ -267,8 +270,9 @@ Mỗi lúc chỉ có **một lượt đang mở**. Lượt mở khi bấm "Bắt
    (tài liệu an toàn mục 6, protocol 6.4):
    - SBP ≥ 180 **hoặc** DBP ≥ 110 mmHg: dừng buổi, đặt `safety_stop` cho lượt đó;
    - trung bình các số đo M0 đã có đạt SBP ≥ 140 **hoặc** DBP ≥ 90 mmHg: bỏ M1, M2 của cả buổi.
-   Cả hai là tự động (mục 10.2 điểm 21; mục 10.3 điểm 35). Ứng dụng hiện quy trình an toàn sau khi đã
-   ghi lệnh dừng. Nhãn còn thiếu hay sai chỗ khác không giữ hai quyết định này lại (thêm 2026-12-23).
+   Cả hai là tự động (mục 10.2 điểm 21; mục 10.3 điểm 35), xét trên số vừa gõ; một trong hai số cũng
+   đủ (sửa 2026-12-24). Ứng dụng hiện quy trình an toàn sau khi đã ghi lệnh dừng. Nhãn còn thiếu hay sai
+   chỗ khác không giữ hai quyết định này lại (thêm 2026-12-23).
 6. **`device_error`** (bơm không xả, bơm quá mức, lỗi phần cứng): hiện quy trình dừng buổi theo tài
    liệu an toàn mục 4, không cho đo lại.
 
@@ -299,6 +303,8 @@ mọi lần MCU khởi động lại của buổi:
 
 - `SESSION_ID` đổi: báo đỏ, tự gửi lại mã khóa (mục 6.2), xóa mọi gán ghép đang chờ của lượt đang mở
   (mục 7). Ordinal sự kiện được đếm theo từng `device_session_id`, đúng như `cuff_log.csv` yêu cầu.
+  Lượt đang mở mà chưa có `t0` thì không nhận `t0` nữa, nhưng ứng dụng không tự đóng lượt đó (mục 10.2
+  điểm 22, sửa 2026-12-24).
 - **Mất cổng USB** (rút cáp, bo tắt; thêm 2026-12-23): logger kết thúc bản ghi như bình thường, với
   `stopped_by = "port_error"`. Raw, manifest và `decode.json` vẫn đủ, nên bản ghi này ingest được.
 - **Logger bị tắt đột ngột hay máy tính mất điện:** giữ nguyên thư mục bản ghi. Bản ghi dở này không có
@@ -318,8 +324,9 @@ thật của mỗi lượt, quyết định an toàn, lần sửa tay, lý do d�
 gửi được đối chiếu ba bước: thao tác trong nhật ký → kết quả lệnh → packet `0xC1` thấy trong luồng.
 - `t0` (mã 1): sự kiện mã 1 đầu tiên sau khi mở lượt. Mã 1 xuất hiện khi không có lượt mở thì ghi là
   "t0 ngoài lượt" trong nhật ký và không gán cho lượt nào. Nút "t0 nhầm" cho phép đánh dấu một `t0`
-  trong lượt là nhầm, có lý do. Nút này bị từ chối khi đã rõ là cuff bơm thật; `t0` bấm sau lệnh dừng
-  không gán cho lượt nào (mục 10.3 điểm 48).
+  trong lượt là nhầm, có lý do. Nút này bị từ chối khi đã rõ là cuff bơm thật. `t0` bấm sau lệnh dừng,
+  sau khi MCU khởi động lại hay sau khi đã gõ số đo của lượt thì không gán cho lượt nào (mục 10.3 điểm
+  48).
 - Mốc pha (mã 4): **chỉ** lấy mã 4 do nút "Bắt đầu thở chậm" hoặc "Đọc số bắt đầu" gửi, nhận ra qua
   dòng hộp thư và kết quả lệnh. Mã 4 của nút "Cử động" hay "Sự kiện" không bao giờ thành mốc pha.
 - `cuff_end` (mã 2): mã 2 đầu tiên sau `t0` của lượt, trước `t0` của lượt sau hay lần khởi động lại.
@@ -335,9 +342,10 @@ gửi được đối chiếu ba bước: thao tác trong nhật ký → kết q
 `led_readjusted` và `pilot` giống nhau trên mọi dòng.
 
 **Kiểm chéo sau buổi (bắt buộc trước ingest):** khi logger đã viết `decode.json`, ứng dụng đối chiếu
-mọi ordinal với `decode.json`: tồn tại, đúng mã, đúng `device_session_id`, theo đúng thứ tự các lượt
-(mục 10.3 điểm 49). Lệch thì dừng, hiện chỗ lệch và cho sửa có ghi lại (mục 10.3 điểm 42). Chỉ khi
-khớp, `cuff_log.csv` mới được khóa (hash và toàn văn ghi vào nhật ký buổi).
+mọi ordinal với `decode.json` và với nhật ký buổi: tồn tại, đúng mã, đúng `device_session_id`, đúng
+việc sự kiện đó đã làm trong buổi, theo đúng thứ tự các lượt (mục 10.3 điểm 49). Lệch thì dừng, hiện
+chỗ lệch và cho sửa có ghi lại (mục 10.3 điểm 42). Chỉ khi khớp, `cuff_log.csv` mới được khóa (hash và
+toàn văn ghi vào nhật ký buổi).
 
 ## 8. Màn hình 3: Sau buổi
 
@@ -487,7 +495,7 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
 22. **Thứ tự lượt và giờ kế hoạch.** Buổi 1: hai lần sàng lọc rồi mới tới M0. M1 sau hai lượt M0.
     M2 sau M1, hoặc sau khi M1 bị dừng. **Sửa 2026-12-23:** cả M1 và M2 đều cần đủ hai lượt M0 và ít
     nhất một số đo M0, kể cả khi M1 bị dừng từ trước, vì chưa có số đo thì chưa xét được ngưỡng 140/90.
-    Đo lại M0 chỉ trước khi bắt đầu M1. Giờ bấm cuff theo kế hoạch do ứng dụng tính:
+    Đo lại M0 chỉ trước khi bắt đầu M1 hay M2. Giờ bấm cuff theo kế hoạch do ứng dụng tính:
     - M0 đầu: lúc bắt đầu nghỉ + 10 phút;
     - lượt sau: lúc xả cuff trước + 2 phút;
     - M1: lúc bắt đầu thở + 14 phút;
@@ -498,10 +506,14 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     - Điều kiện thứ tự chỉ đếm các lượt đã bơm thật: hai lần sàng lọc bị hủy khi chưa bơm không
       mở được M0.
     - Dấu bắt đầu M1 (thở chậm) hay M2 (đọc số) cũng theo thứ tự trên, và chỉ gửi khi không có
-      lượt đang mở. Đã bắt đầu thở thì không đo lại M0 nữa.
-    - MCU khởi động lại khi một lượt M0–M2 đã mở mà chưa có `t0`: lượt đó tự đóng, ghi là chưa
-      bơm, lý do "MCU restart before t0". Người vận hành mở lượt mới sau khi mã khóa được xác
-      nhận lại.
+      lượt đang mở. Đã bắt đầu thở hay đã đọc số của M2 thì không đo lại M0 nữa (sửa 2026-12-24:
+      trước đó dấu M2 không khóa việc đo lại, khi M1 đã bị dừng từ trước).
+    - MCU khởi động lại khi một lượt M0–M2 đã mở mà chưa có `t0`. **Sửa 2026-12-24:** lượt đó **không
+      tự đóng**. Cuff có thể đã bơm mà `t0` bị mất theo lần khởi động lại. Tự ghi "chưa bơm" thì
+      vừa đếm thiếu một lần bơm, vừa không còn chỗ gõ số đo. Lượt không nhận `t0` nữa, và ứng dụng nhắc
+      hai cách đóng. Cuff đã bơm: chờ máy ra số rồi lưu nhãn; số đo vẫn được xét theo hai ngưỡng an
+      toàn và nằm trong danh sách ngoại lệ (mục 7). Cuff chưa bơm: "Hủy lượt", rồi mở lượt mới khi mã
+      khóa đã được xác nhận lại.
 23. **Dấu mã 4 gửi từng cái một.** Mỗi dấu chỉ khép lại khi gặp một trong bốn trường hợp:
     - có gói `0xC1` của nó;
     - lệnh có kết quả hỏng hoặc không rõ trong `commands_sent.jsonl`;
@@ -569,11 +581,12 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     1. kiểm manifest. Bản ghi không có manifest (logger dừng bất thường) được giữ, phải được khai là
        bị ngắt, và chỉ cho bảng nhãn (mục 10.3 điểm 43). Bản ghi có manifest mà sai hash thì dừng toàn
        bộ;
-    2. đối chiếu ordinal với `decode.json`;
+    2. đối chiếu ordinal với `decode.json` và nhật ký buổi (mục 10.3 điểm 49);
     3. khóa `cuff_log.csv` (ghi hash vào nhật ký). Khóa lại cùng nội dung thì không ghi gì thêm.
        Nội dung khác sau khi đã khóa phải đi qua lệnh sửa (mục 10.3 điểm 42);
-    4. chạy `device_session.py` (config v2) cho mọi bản ghi và mọi phiên MCU, kể cả bản ghi chỉnh
-       LED và phiên không có lượt cuff;
+    4. ghi vào nhật ký buổi rằng ingest bắt đầu (`ingest_started`, thêm 2026-12-24), rồi chạy
+       `device_session.py` (config v2) cho mọi bản ghi và mọi phiên MCU, kể cả bản ghi chỉnh LED và
+       phiên không có lượt cuff;
     5. ghi `session_index.json` theo danh mục bản ghi;
     6. làm báo cáo HTML và phiếu A4;
     7. sao lưu, đọc lại và so SHA-256 từng file, rồi ghi biên nhận cả ở `backups/` lẫn cạnh bản
@@ -606,15 +619,19 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
 ### 10.3. Chốt đợt bốn (2026-12-23)
 
 Đã cài cùng ngày trong `session-app-v2`. Hai trạng thái không quay lại được trong buổi: buổi đã dừng, và
-M1, M2 đã bị bỏ.
+M1, M2 đã bị bỏ. Điểm 35, 39, 42, 48 và 49 sửa ngày 2026-12-24, cài cùng ngày.
 
 35. **Bỏ M1, M2 một chiều.** Sau mỗi số đo M0, ứng dụng tính trung bình các số đo M0 đã có. Đạt 140/90
     một lần là bỏ M1, M2 của cả buổi, trần bơm giảm theo; số đo sau thấp hơn không gỡ được
     ([protocol](protocol_outline_v0.2.md) 6.4). Khi nhập nhãn, hai quyết định an toàn (dừng buổi; bỏ M1,
     M2) đi trước mọi kiểm tra khác của nhãn:
-    - Ngưỡng 180/110 xét trên số vừa gõ, với mọi `status`; một trong hai số cũng đủ để dừng.
+    - Cả hai ngưỡng xét trên số vừa gõ, với mọi `status`; một trong hai số cũng đủ. Trung bình M0 tính
+      riêng cho SBP và cho DBP, trên các số đo đã lưu cộng số vừa gõ (sửa 2026-12-24: trước đó ngưỡng
+      140/90 chỉ xét lượt `valid` đủ hai số).
     - Đứng trước chỉ có việc bắt lỗi gõ SBP và DBP: DBP ≥ SBP thì từ chối, số ngoài khoảng thường gặp
-      thì hỏi lại.
+      thì hỏi lại. Câu hỏi này chỉ nêu SBP và DBP. Mạch bất thường, mạch bỏ trống hay chưa bấm "Máy đã ra
+      kết quả" thì hỏi ở câu sau, khi quyết định đã ghi; trả lời "Không" ở câu sau không làm mất quyết
+      định (sửa 2026-12-24).
     - Nhãn còn thiếu hay sai chỗ khác (mạch gõ lẫn chữ, thiếu lý do lệch giờ, thiếu một số) vẫn bị từ
       chối hay hỏi lại. Nhưng quyết định đã ghi rồi: sửa số hay hủy lượt sau đó không gỡ được.
     - Trong nhật ký buổi, quyết định đứng trước nhãn. Mất điện giữa chừng cũng không để lại nhãn nào
@@ -628,7 +645,8 @@ M1, M2 đã bị bỏ.
 39. **Đo hai tay:** tay phải trước, rồi tay trái. Người tham gia không đo được tay trái thì ghi lý do, bỏ
     lần đó, buổi vẫn tiếp tục và trần bơm giảm một. Đủ hai số thì ứng dụng tính chênh lệch SBP; từ 10 mmHg
     thì gắn cờ `interarm_diff` và nhắc báo cả hai số cho người tham gia. Phân tích dùng cờ này ở endpoint
-    16 ([SAP v1](sap_v1.md) mục 3).
+    16 ([SAP v1](sap_v1.md) mục 3). Chỉ mục buổi chỉ nhận chênh lệch khi nó khớp hai nhãn đã lưu. Mất điện
+    trước khi lưu nhãn tay trái thì chênh lệch là chưa biết (sửa 2026-12-24).
 40. **Xem sóng R trước M0 của mỗi bản ghi đo.** Người vận hành bấm "Sóng R hướng LÊN" hoặc "XUỐNG". Hướng
     xuống thì kiểm lại dây LA và RA rồi xem lại; dây đúng mà vẫn xuống thì ghi lý do. Chưa bấm thì chưa mở
     được lượt M0, M1 hay M2 nào của bản ghi đó.
@@ -643,6 +661,8 @@ M1, M2 đã bị bỏ.
     - Nhật ký buổi ghi giá trị cũ, giá trị mới, lý do, hai mã và toàn văn bản mới; ghi thêm lúc đó buổi đã
       ingest hay chưa, và vị trí nào đổi lượt được chọn làm nhãn. Báo cáo RQ1 đếm các lần sửa này
       ([SAP v1](sap_v1.md) mục 2), không chép số đo.
+    - Buổi tính là đã ingest từ lúc lần ingest đầu tiên **bắt đầu**, kể cả khi lần đó hỏng giữa chừng và
+      chưa có chỉ mục buổi: bảng đặc trưng của các bản ghi đã xong có thể đã được xem (sửa 2026-12-24).
     - Bản mới phải qua mọi kiểm tra của ingest rồi mới được khóa lại.
     - File bị sửa ngoài ứng dụng thì bị từ chối cho tới khi được ghi nhận hoặc dựng lại từ nhật ký buổi.
     - Sửa xong phải ingest lại và sao lưu lại.
@@ -670,19 +690,29 @@ M1, M2 đã bị bỏ.
     trong đoạn đã kiểm hay không ([SAP v1](sap_v1.md) mục 3, endpoint 15). Chỉ nhắc.
 48. **Kết thúc bản ghi và buổi.**
     - Đã yêu cầu dừng ghi, hay logger đã tự kết thúc, thì ứng dụng không gửi lệnh nào nữa và không mở
-      lượt mới. Lý do: manifest giữ hash của hộp thư lệnh, thêm một dòng là bản ghi tốt bị báo sai hash.
+      lượt mới. Lý do: lệnh ghi vào hộp thư sau đó không tới bo. Một lệnh lọt vào trước khi ứng dụng kịp
+      biết thì không làm hỏng bản ghi (mục 3.2, sửa 2026-12-24).
     - Buổi đã dừng thì bản ghi tự dừng sau khi hiện quy trình an toàn; không mở bản ghi mới, không chỉnh
-      lại LED. Nút `t0` bấm sau lệnh dừng không gán cho lượt nào.
+      lại LED.
+    - Một lượt chỉ nhận `t0` khi buổi chưa dừng, MCU chưa khởi động lại từ lúc mở lượt, và chưa gõ SBP
+      hay DBP nào cho lượt đó. Ngoài ra thì `t0` không gán cho lượt nào, và nhật ký ghi lý do. Gõ số rồi
+      mới bấm `t0` thì số đo đó không thuộc đoạn tín hiệu đứng trước lần bấm (sửa 2026-12-24).
     - Lượt đang mở phải đóng bằng nhãn hay bằng "Hủy lượt", rồi mới lưu được buổi, kể cả sau khi dừng.
       Nút "CUFF XẢ XONG" và "Máy đã ra kết quả" vẫn bấm được để ghi nốt lượt đó.
-    - "t0 nhầm" bị từ chối khi đã bấm xả cuff, máy đã ra kết quả, hay kết quả đã gõ dẫn tới một quyết
-      định an toàn, vì khi đó cuff đã bơm thật. Hủy một lượt như vậy vẫn tính là một lần bơm.
-    - Lượt đóng trước khi bơm (hủy, MCU khởi động lại) không làm mất lượt đo lại nào.
+    - "t0 nhầm" bị từ chối khi đã bấm xả cuff, máy đã ra kết quả, hay đã gõ SBP, DBP hoặc lỗi máy cho
+      lượt đó, vì khi đó cuff đã bơm thật. Hủy một lượt như vậy vẫn tính là một lần bơm, dù người vận hành
+      chọn "chưa bơm". Nhật ký ghi rằng đã có số được gõ, không ghi số đó (sửa 2026-12-24: trước đó chỉ
+      tính số dẫn tới một quyết định an toàn). Chọn `no_result` mà không gõ số nào thì chưa tính.
+    - Lượt hủy trước khi bơm không làm mất lượt đo lại nào.
 49. **Thứ tự sự kiện trong nhật ký cuff.** Kiểm chéo sau buổi (mục 7) đòi các sự kiện theo đúng thứ tự
     các lượt. Trong một phiên MCU: `t0` đứng sau `cuff_end` của lượt trước; mốc pha đứng giữa `t0` của
     lượt trước và `t0` của lượt này; `cuff_end` đứng sau `t0` của chính nó. Bản ghi và phiên MCU không
     quay ngược. Lý do: đổi nhầm số thứ tự của hai lượt cho nhau thì từng số vẫn hợp lệ, nhưng mỗi số đo
     sẽ ghép với tín hiệu của lượt kia. Bấm "Cuff xả xong" muộn, sau mốc pha kế tiếp, vẫn được nhận.
+    **Thêm 2026-12-24:** mỗi `t0`, `cuff_end` và mốc pha còn được so với việc sự kiện đó đã làm trong
+    buổi. Bị báo là: `t0` đã đánh dấu nhầm hay không được nhận; sự kiện đã gán cho lượt khác, kể cả lượt
+    đã hủy và vì thế không có dòng nào trong nhật ký cuff; mã 4 của nút khác. Sự kiện mà ứng dụng không
+    gán cho lượt nào, ví dụ `t0` bấm hai lần, thì lần sửa vẫn dùng được.
 
 ## 11. Kiểm thử
 
@@ -690,7 +720,8 @@ M1, M2 đã bị bỏ.
   đếm lần bơm theo bảng ở mục 6.5 (xuyên bản ghi và khởi động lại, tối đa 2 lần đo lại, chỉ ở M0,
   nút "Cử động" khóa ở `t0`, `device_error` không cho đo lại, `t0` nhầm không tính), ghép sự kiện (mã 4 của "Cử động" không thành mốc pha,
   `cuff_end` thiếu không mượn của lượt sau, `0xD3` có mà `0xC1` mất), kiểm nhãn, quy tắc an toàn
-  180/110 và 140/90 kể cả lần sàng lọc và khi nhãn gõ thiếu hay sai.
+  180/110 và 140/90 kể cả lần sàng lọc và khi nhãn gõ thiếu hay sai, `t0` tới sau khi khởi động lại hay
+  sau khi đã gõ số.
 - Đường lệnh: `--source-file` dừng ở cuối file và không đi được với `--commands`, nên dùng một nguồn
   giả hai chiều có nhịp thời gian (đọc byte SYNTHETIC, nhận lệnh, trả `0xD3`) để test hết hạn lệnh, mất
   mốc, khởi động lại và dừng lúc rảnh. Giải mã cố định thì vẫn dùng file.

@@ -42,10 +42,13 @@
 >   Ridge), 7 (cách rút bootstrap, luồng con và thứ tự rút, cách tìm biên), 8 (lặp lại khi trượt xác
 >   nhận; cách báo khi chỉ mô tả), 12 (bản sửa sau khóa là file riêng, theo từng bộ).
 > - **Sửa 2026-12-23 (chốt):** mục 2 (nhật ký mở nhãn ghi trước khi đọc nhãn; ba file của kiểm sai
->   lầm loại I ở Cổng C; tên khóa của `diagnostics`; tìm lại biên khi kiểm file mức quyết định), 5 (vị
->   trí thống nhất khi xem lại R, sườn của R chuẩn gộp từ nhiều dấu, làm rõ hai số báo thêm ở điểm 4),
->   7 (ghi rõ các chỗ còn đọc được hai cách khi viết code mô phỏng), 12 (hai dòng bắt buộc trong file
->   bản sửa).
+>   lầm loại I ở Cổng C; tên khóa của `diagnostics`; tìm lại biên khi kiểm file mức quyết định; danh
+>   sách nhóm phát triển dùng trọn từ Cổng B, SHA-256 của bản kê Cổng B gõ lại khi mở nhãn,
+>   `source_pool_sha256` trong bản kê Cổng C, kiểm lại file đếm khi đọc), 5 (vị trí thống nhất khi xem
+>   lại R, sườn của R chuẩn gộp từ nhiều dấu, làm rõ hai số báo thêm ở điểm 4; file dấu vết ghi trước lần
+>   kiểm giữ lại duy nhất, dựng lại chuẩn ở mỗi lần dùng, trang đánh dấu chỉ hiện số thứ tự, tỷ lệ người
+>   có R đúng ở cả hai lần đo), 7 (ghi rõ các chỗ còn đọc được hai cách khi viết code mô phỏng), 12 (hai
+>   dòng bắt buộc trong file bản sửa).
 
 ## 1. Câu hỏi và nguyên tắc
 
