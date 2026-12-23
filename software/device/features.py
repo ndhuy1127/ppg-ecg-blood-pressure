@@ -21,6 +21,7 @@ not locked (SQI v1: locked on G2). BP is never read here.
 from dataclasses import replace
 
 import numpy as np
+from scipy.signal import find_peaks
 
 from software.data_io.live_monitor import adc_ceiling, led_codes
 from software.device import ecg_anchor_residual as a10
@@ -49,7 +50,12 @@ from software.signal_processing.pat_validity import (
 # before the window and then cut back (never a sample after t0); the PAT feet
 # follow the changes of fiducials.feet_after_r of the same date (bridge in
 # seconds, a rise reaching its size only after the next R is ambiguous).
-VERSION = "device-features-v5"
+# v6 (2026-12-23): the direction of the QRS is checked in every window
+# (ecg_orientation, the rule P4 of the paper 1 SAP): ecg:inverted and
+# ecg:orientation_unclear stop PAT, nothing is turned over by software; and a
+# latency L is used only on the setup it was measured on (latency_setup_problems):
+# pat:latency_setup_differs stops PAT too.
+VERSION = "device-features-v6"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
 # of that date (200 sps, 0.5-8 Hz order 2): filtering the cut window alone moved
@@ -62,9 +68,13 @@ LOCK_NOT_HELD = ("no_lock_metadata", "not_applied", "applied_after_window_start"
                  "state_unverified", "codes_differ")
 # A10 states of an ECG packet that leave its anchor unchecked or failed.
 A10_NOT_OK = ("flagged", "not_yet_scored")
-# Flags that stop PAT for a window (sync_10min_test_plan.md section 11.4).
+# Flags that stop PAT for a window (sync_10min_test_plan.md section 11.4; the last
+# three from v6).
 ECG_TIMING_FLAGS = ("ecg:timing_unverified", "ecg:afe_error")
-PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off", "ecg:fast_recovery")
+ORIENTATION_FLAGS = {"inverted": "ecg:inverted", "unclear": "ecg:orientation_unclear"}
+SETUP_FLAG = "pat:latency_setup_differs"
+PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off", "ecg:fast_recovery",
+                      *ORIENTATION_FLAGS.values(), SETUP_FLAG)
 # MAX30001 CNFG_ECG (0x15) ECG_GAIN, D17:D16 (p. 53): the full scale of
 # sqi_hardware.ecg_full_scale_mv (50 mV = VREF 1 V / 20 V/V) holds for code 00 only.
 ECG_GAIN_SHIFT, ECG_GAIN_20 = 16, 0
@@ -76,6 +86,9 @@ ECG_GAIN_SHIFT, ECG_GAIN_20 = 16, 0
 ECG_VALID_ETAGS = (0, 2)
 LEAD_OFF_KEYS = ("ecg_lead_off_abs_mv", "ecg_lead_off_hold_s", "ecg_full_scale_mv")
 PAT_FOOT_KEYS = ("method", "rise_min_fraction", "ambiguous_fraction", "search_s")
+ORIENTATION_KEYS = ("method", "min_beats", "max_ratio", "beat_half_window_s",
+                    "baseline_window_s")
+ORIENTATION_METHOD = "median-beat-v1"
 FOOT_STATUSES = ("ok", "out_of_range", "no_rise", "ambiguous", "edge")
 # features-sqi-v2 flags of its own R-foot pairing: kept apart as legacy diagnostics,
 # since the cuff's PAT comes from the R-anchored feet (v4).
@@ -193,8 +206,8 @@ def check_ecg_gain(session, source_type):
 def load_config(config):
     """(SignalConfig, PatRules) from a device session config (the current one is
     ``configs/data/device_session_v2.json``; v1 has the same signal keys); refuses a
-    config without the lead-off keys of device-features-v3 or the ``pat_foot`` block
-    of device-features-v4."""
+    config without the lead-off keys of device-features-v3, the ``pat_foot`` block
+    of device-features-v4 or the ``ecg_orientation`` block of device-features-v6."""
     missing = [k for k in LEAD_OFF_KEYS if k not in config.get("sqi_hardware", {})]
     if missing:
         raise ValueError(f"sqi_hardware lacks {missing} (device-features-v3, "
@@ -204,7 +217,93 @@ def load_config(config):
     if missing or foot.get("method") != fd.RISE_AFTER_R_V1:
         raise ValueError(f"pat_foot needs {list(PAT_FOOT_KEYS)} with method "
                          f"{fd.RISE_AFTER_R_V1} (device-features-v4, 2026-11-25)")
+    direction = config.get("ecg_orientation", {})
+    missing = [k for k in ORIENTATION_KEYS if k not in direction]
+    if missing or direction.get("method") != ORIENTATION_METHOD:
+        raise ValueError(f"ecg_orientation needs {list(ORIENTATION_KEYS)} with method "
+                         f"{ORIENTATION_METHOD} (device-features-v6, 2026-12-23)")
     return SignalConfig(**config["signal"]), PatRules(**config["pat_validity"])
+
+
+def ecg_orientation(values, fs_hz, signal, rules):
+    """``(state, ratio, beats)`` of the QRS in a prepared ECG window (v6): state
+    ``upright``, ``inverted`` or ``unclear``.
+
+    The rule is P4 of docs/protocol/sap_paper1_v0.md, written apart so that a change
+    in paper 1 never changes a device table (tests compare the two): QRS candidates
+    are peaks of the energy of the derivative, which does not see the sign; the
+    median beat within ``beat_half_window_s`` of them, taken from the median level of
+    ``baseline_window_s`` before each, points where its larger excursion goes.
+    ``unclear``: fewer than ``min_beats`` whole beats, or a smaller excursion above
+    ``max_ratio`` of the larger. Swapped arm leads turn the ECG over, and the search
+    for a maximum then takes S or Q for R (about 30 ms late on SYNTHETIC beats)
+    without any other sign. The signal is never turned here: with the leads on the
+    right arms a QRS that points down is an ECG where the largest upward peak need
+    not be R."""
+    x = np.asarray(values, dtype=float)
+    width = max(1, int(round(signal.r_energy_window_s * fs_hz)))
+    if len(x) <= width:
+        return "unclear", None, 0
+    energy = np.convolve((np.diff(x, prepend=x[0]) * fs_hz) ** 2,
+                         np.ones(width) / width, mode="same")
+    scale = np.quantile(energy, 0.95) - np.quantile(energy, 0.05)
+    if scale <= 0:
+        return "unclear", None, 0
+    found, _ = find_peaks(energy, prominence=signal.prominence_fraction * scale,
+                          distance=max(1, int(np.ceil(signal.refractory_s * fs_hz))))
+    low, high = (int(round(s * fs_hz)) for s in rules["baseline_window_s"])
+    half = int(round(rules["beat_half_window_s"] * fs_hz))
+    beats = [x[i - half:i + half + 1] - np.median(x[i + low:i + high + 1])
+             for i in found if i + low >= 0 and i + half < len(x)]
+    if len(beats) < rules["min_beats"]:
+        return "unclear", None, len(beats)
+    beat = np.median(beats, axis=0)
+    up, down = max(0.0, float(beat.max())), max(0.0, float(-beat.min()))
+    if up == down:
+        return "unclear", 1.0, len(beats)
+    ratio = min(up, down) / max(up, down)
+    if ratio > rules["max_ratio"]:
+        return "unclear", ratio, len(beats)
+    return ("upright" if up > down else "inverted"), ratio, len(beats)
+
+
+def latency_setup_problems(session, metadata, config):
+    """Where a DEVICE recording differs from the setup its latencies L were measured
+    on (config ``latency_setup``; Packet Schema V0.2 section 7, decided 2026-12-06 and
+    2026-12-23); empty when it is the same setup.
+
+    Compared: the board code (metadata ``device_id``), every firmware identity of the
+    session (0xD1 ELF SHA-256), the time-axis model, the registers of every configured
+    chip state of both AFEs (0xD2), and the L values themselves, so that two visits
+    never use two different L. The LED currents are left out (decided 2026-12-23):
+    they are set per person and change the light, not the moment of sampling, which
+    the chip takes from the pulse width and the order of the slots."""
+    setup = config.get("latency_setup")
+    if setup is None:
+        return ["latency_setup"]
+    problems = []
+    if metadata.get("device_id") not in setup["boards"]:
+        problems.append("board")
+    identities = (session.get("device_info") or {}).get("identities") or []
+    if not identities or any(i["elf_sha256"] not in setup["elf_sha256"].values()
+                             for i in identities):
+        problems.append("firmware")
+    if config.get("timebase_model") != setup["timebase_model"]:
+        problems.append("timebase_model")
+    for afe, expected in setup["registers"].items():
+        states = [s for s in (session.get("afe_config") or {}).get(afe) or []
+                  if s.get("source") == "chip" and s.get("configured")]
+        if not states:
+            problems.append(f"{afe}:no_state")
+        for address, value in expected.items():
+            if any(int(s["registers"].get(address) or "-1", 16) != int(value, 16)
+                   for s in states):
+                problems.append(f"{afe}:{address}")
+    for key, value in setup["latency_l_us"].items():
+        used = (metadata["channels"].get(key) or {}).get("latency_l_us")
+        if used is not None and used != value:
+            problems.append(f"latency_l_us:{key}")
+    return problems
 
 
 def _slice(series, start_us, end_us):
@@ -433,8 +532,9 @@ def window_features(cuff, series, packets, session, config, identity):
     """Features and flags of one cuff in its primary window ``[t0 - L, t0)``.
 
     ``identity``: subject_id, session_id, recording, raw_sha256, source_type,
-    clock_id. Every PPG colour is processed; ``pat_ppg_color`` names the one
-    reported as the cuff's PAT.
+    clock_id and, for a DEVICE recording, latency_setup_problems (the output of that
+    function for this device session). Every PPG colour is processed;
+    ``pat_ppg_color`` names the one reported as the cuff's PAT.
 
     v5: each channel, on its own, is oriented and filtered over its gap-free
     samples of [t0 - L - FILTER_PAD_S, t0) and cut back to the window before any
@@ -482,6 +582,21 @@ def window_features(cuff, series, packets, session, config, identity):
         if fast:
             hw_flags = sorted({*hw_flags, "ecg:fast_recovery"})
         pads[s.name] = None if ecg_prepared is None else ecg_prepared[1]
+        # An ECG with an issue of its own (gap, flat, too short) gives no R anyway.
+        if ecg_prepared is not None and not fd.prepare(ecg_prepared[0], plain, "ecg")[2]:
+            state, ratio, beats = ecg_orientation(
+                ecg_prepared[0].values, ecg_prepared[0].fs_hz, signal,
+                config["ecg_orientation"])
+            hw_quality.update(ecg_orientation=state, ecg_orientation_ratio=ratio,
+                              ecg_orientation_beats=beats)
+            if state in ORIENTATION_FLAGS:
+                hw_flags = sorted({*hw_flags, ORIENTATION_FLAGS[state]})
+    if identity["source_type"] != "SYNTHETIC":
+        problems = identity["latency_setup_problems"]
+        hw_quality["latency_setup_problems"] = problems
+        # Without any L there is no PAT to stop (pat:upstream_delay_unknown says so).
+        if problems and any(s.latency_applied for s in series.values()):
+            hw_flags = sorted({*hw_flags, SETUP_FLAG})
     out = {"version": VERSION, "event_id": cuff["event_id"], "phase": cuff["phase"],
            "window_pre_s": pre, "hardware_flags": hw_flags,
            "hardware_quality": hw_quality, "led_lock_status": lock_status,

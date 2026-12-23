@@ -63,6 +63,49 @@ def test_sample_times_follow_each_channel_clock(lossy):
     assert [series[k].name for k in ("0xF1", "0xF2", "0xF3")] == ["green", "red", "ir"]
 
 
+def test_device_recording_is_compared_with_the_setup_of_l(tmp_path, monkeypatch):
+    # Packet Schema V0.2 section 7 (decided 2026-12-23), from the recording to the
+    # table: a DEVICE recording made on another board, build or register keeps its
+    # PPG features and labels and gets no PAT.
+    directory, _ = make_recording(tmp_path, SessionSpec(duration_s=80, events=EVENTS))
+    log = write_cuff_log(tmp_path / "cuff_log.csv", [cuff_row("E01", "M0", 3, end=4)])
+    study = json.loads((DEVICE_CONFIG.parent / "device_session_v2.json").read_text("utf-8"))
+    setup = study["latency_setup"]
+    load = si.load_recording
+
+    def device(directory):
+        recording = load(directory)
+        recording["manifest"]["source_type"] = "DEVICE"
+        recording["metadata"]["device_id"] = "B1"
+        session = recording["decode"]["sessions"][0]
+        session["device_info"] = {"identities": [
+            {"elf_sha256": setup["elf_sha256"]["research"]}]}
+        led = session["afe_config"]["MAX30101"][0]
+        led["registers"].update(setup["registers"]["MAX30101"])
+        session["afe_config"]["MAX30001"] = [
+            {**led, "registers": setup["registers"]["MAX30001"]}]
+        return recording
+    monkeypatch.setattr(si, "load_recording", device)
+    channels = json.loads((directory / "session_metadata.json").read_text("utf-8"))["channels"]
+    setup["latency_l_us"] = {k: channels[k]["latency_l_us"] for k in setup["latency_l_us"]}
+
+    def ingest(name, boards):
+        setup["boards"] = boards
+        config = tmp_path / f"{name}.json"
+        config.write_text(json.dumps(study), encoding="utf-8")
+        summary, (row,) = device_session.run(directory, log, config, tmp_path / name)
+        stored = json.loads((tmp_path / name / "session_summary.json").read_text("utf-8"))
+        assert stored["latency_setup_problems"] == summary["latency_setup_problems"]
+        return summary["latency_setup_problems"], row
+    problems, row = ingest("same", ["B1"])
+    assert problems == [] and row["pat_ms"] is not None and row["flags"] == ""
+    problems, other = ingest("other", ["B2"])
+    assert problems == ["board"] and other["pat_ms"] is None
+    assert "pat:latency_setup_differs" in other["flags"].split(";")
+    for name in ("sbp_mmhg", "ppg_hr_bpm", "ppg_rise_time_ms", "ppg_amplitude"):
+        assert other[name] == row[name] is not None
+
+
 def test_altered_or_incomplete_recording_is_refused(lossy, tmp_path):
     _, directory, _ = lossy
     for name, change in (("session_metadata.json", b" "), ("samples.csv", b"\n")):
