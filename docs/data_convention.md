@@ -88,10 +88,12 @@ là hai file do người viết, không phải output của ingest: sổ lịch 
   (`pat:upstream_delay_unknown`). Với mốc FIFO, L của ECG và PPG chỉ được ghi sau khi loạt xác
   nhận của kế hoạch đo đồng bộ mục 11.9 đạt (Packet Schema V0.2, ghi chú đầu mục 7, chốt
   2026-12-06).
-- L chỉ đúng với bo, bản dựng firmware, thanh ghi và mô hình trục thời gian lúc đo L. Khối
-  `latency_setup` của config ghi lại các điều kiện đó; ingest so với từng bản ghi thiết bị. Khác một
-  điểm thì mọi cửa sổ mang cờ `pat:latency_setup_differs` và không có PAT; đặc trưng PPG và nhãn vẫn
+- L chỉ đúng với bo, bản dựng firmware, thanh ghi, nguồn mốc và mô hình trục thời gian lúc đo L. Khối
+  `latency_setup` của config ghi lại các điều kiện đó; ingest so từng bản ghi thiết bị và từng cửa sổ.
+  Cửa sổ khác một điểm mang cờ `pat:latency_setup_differs` và không có PAT; đặc trưng PPG và nhãn vẫn
   giữ (thêm 2026-12-23; Packet Schema V0.2 mục 7). Dòng LED không nằm trong điều kiện.
+- **Cửa sổ mang cờ đó dùng thời gian chưa trừ L**, cả khi tính đặc trưng lẫn ở `window_samples.csv`.
+  `latency_l_us` của `timebase.csv` là L của metadata, đã trừ ở các cửa sổ không mang cờ.
 - `checked_time_span` của config là đoạn [602,04; 4 202,04) s trên đồng hồ MCU, tức đoạn đã kiểm độ
   lệch ECG–PPG. Cửa sổ của bản ghi thiết bị không nằm trọn trong đoạn đó mang cờ
   `time:outside_checked_span`; cờ này chỉ dùng cho endpoint 15 ([SAP v1](protocol/sap_v1.md) mục 3).
@@ -174,8 +176,9 @@ Thời lượng; theo kênh: tốc độ danh định, tốc độ ước lượ
 nhận, mất, tỷ lệ mất, mẫu nhận, mẫu mất đã đếm, số khoảng trống, packet bị cách ly, đếm bit
 STATUS (FIFO tràn, bộ đệm MCU tràn, lead-off, lỗi AFE, ALC tràn), L đã trừ chưa, offset khe; số
 sự kiện theo mã, số marker, số lần cuff theo `status`, `issue_counts` của logger, cờ của ingest,
-`ppg_led_lock`. Thêm 2026-12-23: `latency_setup_problems` (các điểm khác với lúc đo L, rỗng là
-không khác) và `gyro_bias` (lần cuff M0 dùng làm lúc nghỉ, bias ba trục hay lý do không có).
+`ppg_led_lock`. Thêm 2026-12-23: `latency_setup_problems` (các điểm khác với lúc đo L của bản ghi hay
+của bất kỳ cửa sổ nào, rỗng là không khác; từng cửa sổ ở `hardware_quality` của `cuff_features.json`) và
+`gyro_bias` (lần cuff M0 dùng làm lúc nghỉ, bias ba trục hay lý do không có).
 
 ### 4.6. Bảng đặc trưng theo lần cuff (`cuff_features.csv`)
 
@@ -210,9 +213,10 @@ pat_sqi_v2_median_ms, pat_n_valid, flags, source_type`
   Phân tích RQ1 bắt buộc hai cột này và `safety_stop` trên mọi dòng không phải SYNTHETIC; thiếu
   hay sai giá trị thì dừng, không mặc định 0. `led_readjusted` loại cả buổi đó (phiên ≥ 2) khỏi tập
   chính và tập học; `pilot` loại người đó (SAP mục 1–2).
-- **Bản ghi bị ngắt (thêm 2026-12-23).** Bản ghi không có manifest thì ingest chỉ tạo bảng nhãn: đủ các
-  dòng cuff, cờ `recording:interrupted` và `ppg:led_not_locked`, mọi ô đặc trưng trống. Tín hiệu không
-  được dùng ([SAP v1](protocol/sap_v1.md) mục 2).
+- **Bản ghi bị ngắt (thêm 2026-12-23).** Bản ghi không có manifest, hay có manifest không đọc được vì mất
+  điện lúc đang ghi, thì ingest chỉ tạo bảng nhãn: đủ các dòng cuff, cờ `recording:interrupted` và
+  `ppg:led_not_locked`, mọi ô đặc trưng trống. Tín hiệu không được dùng
+  ([SAP v1](protocol/sap_v1.md) mục 2). Manifest đọc được mà sai hash thì không phải bị ngắt: ingest dừng.
 
 `provenance.json` đi kèm mỗi bảng: SHA-256 của `raw.bin`, manifest, nhật ký cuff, config và từng file
 code; commit; version; SHA-256 của `cuff_features.csv` và `cuff_features.json`. Thêm 2026-12-23:

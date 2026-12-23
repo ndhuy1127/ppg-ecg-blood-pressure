@@ -270,8 +270,11 @@ bắt đầu giữa phiên vẫn nhận được trong vòng 10 s.
 >   - Bản build nghiên cứu chỉ khác bản đo đồng bộ ở cờ `BOARD_STIM`, cùng commit `d4da796`. Ghi cả
 >     hai ELF SHA-256 và nêu là giới hạn của phép đo, như kế hoạch đo đồng bộ đã định.
 >   - Ingest so từng bản ghi thiết bị với bộ đã đo (khối `latency_setup` của
->     [device_session_v2.json](../data/device_session_v2.json), từ `device-features-v6`). Lệch một
->     thứ thì không có PAT, cờ `pat:latency_setup_differs`; đặc trưng PPG và nhãn vẫn giữ.
+>     [device_session_v2.json](../data/device_session_v2.json), từ `device-features-v6`): bo, bản
+>     firmware, mô hình trục thời gian và giá trị L so cho cả bản ghi; thanh ghi, nguồn mốc và hồi quy
+>     theo đoạn còn hợp lệ hay không so cho từng cửa sổ, theo trạng thái `0xD2` có hiệu lực trong cửa sổ
+>     đó. Lệch một thứ thì cửa sổ không có PAT, không trừ L, cờ `pat:latency_setup_differs`; đặc trưng
+>     PPG và nhãn vẫn giữ.
 >   - Điền L vào khối đó và vào
 >     [mẫu metadata](../session_app/session_metadata_template_v1.json) cùng một lúc, kèm mã bo đã đo.
 >     Chưa điền thì ứng dụng buổi đo không mở chế độ người tham gia.

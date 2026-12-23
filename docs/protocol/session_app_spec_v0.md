@@ -635,7 +635,8 @@ M1, M2 đã bị bỏ.
 43. **Bản ghi bị ngắt và buổi bị dở.**
     - Bản ghi không có manifest phải được khai, kèm lý do và mã người khai, sớm nhất 10 phút sau lần ghi
       cuối (logger có thể còn đang đóng file). Ingest tạo bảng nhãn cho nó: cờ `recording:interrupted` và
-      `ppg:led_not_locked`, không có đặc trưng. Tín hiệu không dùng, `raw.bin` vẫn giữ.
+      `ppg:led_not_locked`, không có đặc trưng. Tín hiệu không dùng, `raw.bin` vẫn giữ. Manifest không đọc
+      được, do mất điện lúc đang ghi, cũng tính là không có manifest; manifest đọc được thì không khai được.
     - Ứng dụng tắt trước khi viết `cuff_log.csv`, hay file này hỏng: dựng lại từ nhật ký buổi bằng chính
       các quy tắc của buổi đo. Lượt đang mở lúc đó lấy kết quả từ phiếu giấy, ghi mã người đọc phiếu.
       File cũ khác nội dung được giữ với đuôi `.old`.

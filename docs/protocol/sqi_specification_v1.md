@@ -81,13 +81,19 @@ Chỉ số liên tục: giá trị lớn nhất của P95 trượt, tỷ lệ m�
 Cách tính trên bản ghi thiết bị (chốt 2026-12-23, `software/device/motion.py`):
 
 - **Cửa sổ:** cửa sổ chính `[t0 − L, t0)`. Bộ lọc được dùng thêm tối đa 5 s trước cửa sổ nếu đoạn đó
-  liền mạch; không dùng mẫu nào sau `t0`.
+  liền mạch; không dùng mẫu nào sau `t0`. Sáu trục có thể lệch nhau vài µs khi một trục mất packet, nên
+  thời điểm muộn nhất của sáu trục là thời điểm của mẫu ghép; sáu trục lệch nhau từ nửa chu kỳ mẫu trở
+  lên thì không thành một mẫu (tính là mất mẫu).
 - **Bias của gyro:** lấy từ 30 s ngay trước `t0` của lần cuff M0 đầu tiên trong phiên MCU mà 60 s
-  trước `t0` không có dấu nào của người vận hành (sự kiện mã 4). Đoạn đó có mất mẫu, bão hòa hay cử
-  động thì không có bias và không tìm đoạn khác. Khi đó cửa sổ vẫn có thể là `motion` theo gia tốc,
-  nhưng không bao giờ là `no_motion_detected`.
-- **`not_evaluable`** khi: không có IMU, mất mẫu trong cửa sổ, thiếu bias, bão hòa, hoặc thanh ghi dải
-  đo của BMI270 trong `0xD2` khác ±4 g và ±500 °/s.
+  trước `t0` không có dấu nào của người vận hành (sự kiện mã 4). 30 s này cắt theo đồng hồ MCU, không
+  theo số mẫu. Đoạn đó có mất mẫu, bão hòa hay cử động, **xét cả gyro lẫn gia tốc**, thì không có bias
+  và không tìm đoạn khác. Khi đó cửa sổ vẫn có thể là `motion` theo gia tốc, nhưng không bao giờ là
+  `no_motion_detected`.
+- **Bias chỉ dùng cho cửa sổ có `t0` từ lúc đoạn nghỉ đó kết thúc trở đi.** Cửa sổ trước đó (ví dụ M0
+  đầu bị đánh dấu nên bias lấy ở M0 sau) coi như thiếu bias, vì đoạn nghỉ nằm sau `t0` của nó.
+- **`not_evaluable`** khi: không có IMU, metadata thiếu tốc độ danh định của một trục, mất mẫu trong cửa
+  sổ, thiếu bias, bão hòa, hoặc trạng thái BMI270 đang có hiệu lực trong cửa sổ (`0xD2`) không phải chip
+  đã cấu hình ở ±4 g và ±500 °/s. Trạng thái bắt đầu sau cửa sổ không xác nhận được gì cho cửa sổ đó.
 
 ### 3.3. Cờ của phần cứng V1 (mới ở v1; có code từ 2026-11-14)
 
@@ -104,7 +110,7 @@ Lấy từ STATUS và nội dung packet của Packet Schema V0.2 trong cửa s�
 | `ecg:fast_recovery` (2026-12-10, `device-features-v5`) | Trong cửa sổ, hay trong đoạn đệm mà bộ lọc dùng, có mẫu ECG mang ETAG hồi phục nhanh (001, 011): điện áp của mẫu đó không hợp lệ và được nội suy | Bất kỳ; **không tính PAT** |
 | `ecg:inverted` (thêm 2026-12-23, `device-features-v6`) | QRS hướng xuống, tức nhiều khả năng dán nhầm dây tay trái với tay phải. Quy tắc như P4 của [SAP bài 1](sap_paper1_v0.md): nhịp trung vị trong ±60 ms quanh QRS, so với mức nền trước nhịp | Bất kỳ; **không tính PAT**, không tự đảo tín hiệu. HR, RMSSD và đặc trưng PPG vẫn tính |
 | `ecg:orientation_unclear` (thêm 2026-12-23, `device-features-v6`) | Không xác định được hướng QRS: ít nhịp đủ để xét, hoặc biên độ phía nhỏ quá gần phía lớn. Ngưỡng ở khối `ecg_orientation` của config | Bất kỳ; **không tính PAT** |
-| `pat:latency_setup_differs` (thêm 2026-12-23, `device-features-v6`) | Bản ghi khác bộ đã đo độ trễ L ở bo, bản firmware, thanh ghi thu, mô hình trục thời gian hay chính giá trị L (Packet Schema V0.2 mục 7) | Bất kỳ; **không tính PAT** |
+| `pat:latency_setup_differs` (thêm 2026-12-23, `device-features-v6`) | Khác bộ đã đo độ trễ L (Packet Schema V0.2 mục 7). Xét cho cả bản ghi: bo, bản firmware, mô hình trục thời gian, chính giá trị L. Xét cho từng cửa sổ: trạng thái hai AFE có hiệu lực trong cửa sổ (chip đã cấu hình, đúng thanh ghi), nguồn mốc thời gian (đọc FIFO), và trục thời gian không phải lùi về một đường thẳng | Bất kỳ; **không tính PAT**, và L **không được trừ** trong cửa sổ đó. L sai mà vẫn trừ thì có thể kéo mẫu sau `t0` vào cửa sổ |
 | `time:outside_checked_span` (thêm 2026-12-23, `device-features-v6`) | Cửa sổ chính không nằm trọn trong [602,04; 4 202,04) s của đồng hồ MCU, là đoạn đã kiểm độ lệch ECG–PPG | Bất kỳ; chỉ dùng cho endpoint phụ 15 của [SAP v1](sap_v1.md), không chặn gì |
 | `recording:interrupted` (thêm 2026-12-23) | Bản ghi bị ngắt (logger dừng đột ngột, không có manifest): nhãn cuff được giữ, tín hiệu không dùng | Bất kỳ; không có đặc trưng nào, kèm `ppg:led_not_locked` vì không kiểm được mã LED |
 | `afe:fifo_overflow` | Có packet ECG hay PPG mang STATUS bit 0 (mẫu cũ, mất mẫu) | Bất kỳ |

@@ -245,20 +245,34 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
      thiết bị; test so hai bản). Kết quả là `upright`, `inverted` (cờ `ecg:inverted`) hoặc `unclear` (cờ
      `ecg:orientation_unclear`); hai trạng thái sau **không tính PAT**. HR, RMSSD và đặc trưng PPG vẫn
      tính. Không tự lật tín hiệu: khi dây đã đúng mà QRS vẫn hướng xuống thì đỉnh dương lớn nhất chưa
-     chắc là R. Cửa sổ độ nhạy ngắn hơn 30 s lấy hướng của cửa sổ chính, vì 10 s có thể không đủ 10 nhịp.
+     chắc là R. Cửa sổ độ nhạy ngắn hơn 30 s lấy hướng của cửa sổ chính, vì 10 s có thể không đủ 10 nhịp
+     (quy tắc cho lúc viết: hiện code chỉ tính đặc trưng ở cửa sổ chính, chưa tính ở cửa sổ độ nhạy).
      Hệ quả đã biết: người có trục điện tim lệch phải nhiều mất PAT ở mọi lần cuff và được đếm trong
      báo cáo. Kiểm trên bản ghi G2 của thành viên nhóm, dây đúng và dây đổi chỗ
      ([SQI v1](sqi_specification_v1.md) mục 6).
-  2. **Điều kiện của L.** `latency_setup_problems` so bo, bản dựng firmware, mô hình trục thời gian, thanh
-     ghi hai AFE và chính giá trị L của bản ghi với khối `latency_setup`. Khác một điểm thì cờ
-     `pat:latency_setup_differs` và không có PAT. Hai buổi vì thế không thể dùng hai giá trị L khác nhau.
+  2. **Điều kiện của L.** So với khối `latency_setup` của config, ở hai mức:
+     - *cả bản ghi* (`latency_setup_problems`): bo, bản dựng firmware, mô hình trục thời gian và chính giá
+       trị L, nên hai buổi không thể dùng hai giá trị L khác nhau;
+     - *từng cửa sổ* (`window_setup_problems`): thanh ghi hai AFE theo trạng thái `0xD2` có hiệu lực trong
+       cửa sổ, mốc thời gian đọc từ FIFO (mốc `SAMP` có L riêng, chưa đo), và hồi quy theo đoạn còn hợp lệ
+       (hỏng thì trục lùi về một đường thẳng, không phải mô hình lúc đo L). Trạng thái chip bắt đầu sau
+       cửa sổ không xác nhận được gì cho cửa sổ đó.
+
+     Khác một điểm thì cờ `pat:latency_setup_differs`, không có PAT, và cửa sổ được cắt trên trục **chưa
+     trừ L** (`without_latency`). L ghi sai 100 ms mà vẫn trừ thì cửa sổ lấy cả mẫu sau `t0`, tức lúc cuff
+     đang bơm. Đặc trưng PPG của cửa sổ đó vẫn tính.
+     PAT còn cần `clock_id` trong metadata; thiếu thì cờ `pat:clock_unverified` và PAT để trống.
   3. **Cử động từ IMU** (`motion.py`): mỗi cửa sổ chính có đúng một trạng thái, `motion`,
-     `no_motion_detected` hoặc `not_evaluable`. Quy tắc bias gyro ở [protocol](protocol_outline_v0.2.md)
-     7.3 ý 5. Cờ `motion` và `motion:not_evaluable` không dừng phép tính nào.
+     `no_motion_detected` hoặc `not_evaluable`. Quy tắc bias gyro, khoảng 30 s nghỉ và cách ghép sáu trục ở
+     [SQI v1](sqi_specification_v1.md) mục 3.2. Cờ `motion` và `motion:not_evaluable` không dừng phép tính
+     nào; metadata thiếu tốc độ danh định của IMU thì chỉ mất cờ cử động, ECG và PPG vẫn chạy tiếp.
   4. **`time:outside_checked_span`**: cửa sổ của bản ghi thiết bị không nằm trọn trong [602,04; 4 202,04) s
      của đồng hồ MCU. Chỉ dùng cho endpoint 15 của SAP.
   5. **Độ rộng 50 %** cần ít nhất 3 nhịp đo được độ rộng (`ppg:too_few_half_height_pulses`), như các đặc
      trưng PPG khác cần 3 chân sóng. Trước đó trung vị của một nhịp cũng được nhận.
+  6. **Đổi độ rộng xung LED giữa phiên** không làm mất tên màu của khe nữa, nên đặc trưng PPG của cả phiên
+     vẫn còn. Chỉ khoảng cách khe của đỏ và hồng ngoại là không biết (`slot_offset_unknown`); PAT ở các cửa
+     sổ sau lúc đổi bị chặn theo ý 2.
 
 - **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v6;
   [bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 9.10).** STATUS bit 2 không

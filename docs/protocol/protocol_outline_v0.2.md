@@ -595,6 +595,8 @@ Bốn tiêu chí 1–4 dưới đây là ứng viên từ v0.1–v0.2, được 
      **Đoạn đó là (chốt 2026-12-23):** 30 s ngay trước $t_0$ của lần cuff M0 đầu tiên trong phiên MCU
      mà 60 s trước $t_0$ không có dấu nào của người vận hành (sự kiện mã 4). Người vận hành nhìn người
      tham gia trong 60 s đó và không đánh dấu, đó là lời xác nhận. MCU khởi động lại thì tính lại.
+     Chuyển động và bão hòa của đoạn này xét cả gyro lẫn gia tốc. Bias chỉ dùng cho cửa sổ có $t_0$ từ
+     lúc đoạn đó kết thúc trở đi, để cờ của một cửa sổ không phụ thuộc mẫu sau $t_0$ của chính nó.
    - Chỉ số burst: tính phân vị 95 trên cửa sổ trượt 1 s, bước 0,1 s, rồi lấy giá trị lớn nhất
      trong cửa sổ phân tích. Lý do: P95 tính trên cả 10 s sẽ bỏ sót cú giật < 0,5 s. Xuất kèm
      P95 của toàn cửa sổ, tỉ lệ mẫu vượt ngưỡng và giá trị lớn nhất.
