@@ -9,24 +9,30 @@ CAS-BP, so a run that holds both is refused).
   ``numpy.random.Generator(PCG64(seed))``; position i goes to fold i mod 5. The
   inner folds of outer fold k split the people of the other four outer folds
   (before filtering) with seed_inner + k.
-- ``fit_ridge`` / ``predict_ridge``: ridge with an unpenalised intercept; inputs
-  z-scored with the unweighted mean and SD (ddof 0) of the training rows; a
-  column with SD 0 is set to 0; rows weighted by ``paper1_inference.row_weights``.
-- ``fit_pat_only`` / ``predict_pat_only``: delta BP = beta x Δ(1/PAT²), no
-  intercept, input divided by its SD only (so Δ = 0 predicts 0).
+- ``ridge_path``: ridge with an unpenalised intercept; inputs z-scored with the
+  unweighted mean and SD (ddof 0) of the training rows; a column with SD 0 is set
+  to 0; rows weighted by ``paper1_inference.row_weights``.
+- ``pat_only_path``: delta BP = beta x Δ(1/PAT²), no intercept, input divided by
+  its SD only (so Δ = 0 predicts 0).
+- ``plan_folds``: which rows every fit trains on and predicts. An inner fold is
+  usable when its training set has at least N_train subjects and its held-out part
+  has a scored subject; an outer fold needs a training set of N_train subjects and
+  all five inner folds usable, else its subjects are "not estimable".
 - ``cross_fit``: out-of-fold predictions; alpha chosen per outer fold on the 13
   grid values by the per-subject MAE of section 4.1 on the inner out-of-fold
-  predictions, ties (up to rounding) to the larger alpha. An inner fold is usable when its
-  training set has at least N_train subjects and its held-out part has a scored
-  subject; an outer fold needs a training set of N_train subjects and all five
-  inner folds usable, else its subjects are "not estimable" (no prediction).
+  predictions, ties (up to rounding) to the larger alpha.
+
+A path holds the fits of one training set at every alpha and for every outcome
+column, from one eigendecomposition. The simulation of section 7 needs thousands of
+runs of this very code, so ``cross_fit`` takes many outcome columns at once
+(2026-12-23; the results are those of one fit per alpha and column).
 """
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from software.evaluation.paper1_inference import row_weights, subject_mae
+from software.evaluation.paper1_inference import row_weights
 
 FOLDS = 5
 N_TRAIN = 20
@@ -38,7 +44,9 @@ def check_single_source(source):
     """Refuse rows of more than one dataset in one run (DUAs of both datasets)."""
     values = set(np.asarray(source, dtype=object).tolist())
     if len(values) != 1:
-        raise ValueError(f"one run must hold one dataset, got {sorted(map(str, values))}")
+        raise ValueError(
+            f"one run must hold one dataset, got {sorted(map(str, values))}"
+        )
     return values.pop()
 
 
@@ -59,145 +67,204 @@ def inner_folds(outer, k, seed_inner, folds=FOLDS):
     return {sid: i % folds for i, sid in enumerate(_permuted(others, seed_inner + k))}
 
 
-@dataclass(frozen=True)
-class RidgeFit:
-    mean: np.ndarray
-    scale: np.ndarray  # SD of each column; 0 marks a constant column
-    intercept: float
-    coef: np.ndarray
-
-
-def _standardise(x, mean, scale):
-    with np.errstate(divide="ignore", invalid="ignore"):
-        z = np.where(scale > 0, (x - mean) / np.where(scale > 0, scale, 1.0), 0.0)
-    return z
-
-
-def fit_ridge(x, y, weight, alpha):
-    """Weighted ridge, unpenalised intercept, z-scored inputs (train rows)."""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    weight = np.asarray(weight, dtype=float)
-    mean = x.mean(axis=0)
+def column_sd(x):
+    """Unweighted SD (ddof 0) of each column, exactly 0 for a constant one."""
     # A constant column has SD 0 in exact arithmetic but std() can return ~1e-17
     # when its value is not representable (0.1, 0.3); test max == min instead.
-    scale = np.where(np.ptp(x, axis=0) == 0, 0.0, x.std(axis=0, ddof=0))
-    z = _standardise(x, mean, scale)
-    design = np.column_stack([np.ones(len(z)), z])
-    penalty = np.diag([0.0] + [float(alpha)] * z.shape[1])
-    lhs = design.T @ (design * weight[:, None]) + penalty
-    rhs = design.T @ (weight * y)
-    solution = np.linalg.lstsq(lhs, rhs, rcond=None)[0]
-    return RidgeFit(mean, scale, float(solution[0]), solution[1:])
-
-
-def predict_ridge(fit, x):
-    return fit.intercept + _standardise(np.asarray(x, dtype=float), fit.mean, fit.scale) @ fit.coef
+    return np.where(np.ptp(x, axis=0) == 0, 0.0, x.std(axis=0, ddof=0))
 
 
 @dataclass(frozen=True)
-class PatOnlyFit:
-    scale: float
-    beta: float
+class LinearPath:
+    """The fits of one training set at every alpha, one column per outcome.
+
+    A constant input takes no part: the arrays after ``scale`` hold the others only,
+    so a model with a constant input predicts to the last bit what the model without
+    it does, and their difference is 0 and not rounding noise. ``alpha`` below is one
+    number, one per outcome ``(outcomes,)``, or a grid ``(alphas, 1, 1)`` that puts an
+    axis for the alphas in front of the result.
+    """
+
+    mean: np.ndarray
+    scale: np.ndarray  # SD of each input; 0 marks a constant one
+    centre: np.ndarray  # weighted mean of the z-scores; 0 without an intercept
+    offset: np.ndarray  # weighted mean of each outcome; 0 without an intercept
+    eigenvalues: np.ndarray
+    vectors: np.ndarray
+    projected: np.ndarray  # (inputs, outcomes)
+
+    def coef(self, alpha):
+        """(inputs, outcomes) coefficients of the z-scores."""
+        return self.vectors @ (self.projected / (self.eigenvalues[:, None] + alpha))
+
+    def intercept(self, alpha):
+        """(outcomes,) prediction at the training mean of every input."""
+        return self.offset - self.centre @ self.coef(alpha)
+
+    def predict(self, x, alpha):
+        """(rows, outcomes) predictions."""
+        z = _z_scores(np.asarray(x, dtype=float), self.mean, self.scale)
+        return self.offset + (z - self.centre) @ self.coef(alpha)
 
 
-def fit_pat_only(x, y, weight, alpha):
+def _z_scores(x, mean, scale):
+    """z-scores of the inputs that are not constant."""
+    varies = scale > 0
+    return (x[:, varies] - mean[varies]) / scale[varies]
+
+
+def ridge_path(x, y, weight):
+    """Weighted ridge, unpenalised intercept, z-scored inputs (train rows)."""
+    mean, scale = x.mean(axis=0), column_sd(x)
+    z = _z_scores(x, mean, scale)
+    total = weight.sum()
+    centre, offset = weight @ z / total, weight @ y / total
+    weighted = (z - centre) * weight[:, None]
+    eigenvalues, vectors = np.linalg.eigh(weighted.T @ (z - centre))
+    projected = vectors.T @ (weighted.T @ (y - offset))
+    return LinearPath(mean, scale, centre, offset, eigenvalues, vectors, projected)
+
+
+def pat_only_path(x, y, weight):
     """ΔBP = beta x Δ(1/PAT²) / SD, no intercept, no centring."""
-    x = np.asarray(x, dtype=float).reshape(-1)
-    y = np.asarray(y, dtype=float)
-    weight = np.asarray(weight, dtype=float)
-    scale = 0.0 if np.ptp(x) == 0 else float(x.std(ddof=0))
-    if not scale > 0:
-        return PatOnlyFit(0.0, 0.0)
-    z = x / scale
-    return PatOnlyFit(scale, float((weight * z * y).sum() / ((weight * z * z).sum() + alpha)))
+    if x.shape[1] != 1:
+        raise ValueError("the PAT-only model has one input, the change of 1/PAT²")
+    zero, scale = np.zeros(1), column_sd(x)
+    z = _z_scores(x, zero, scale)
+    weighted = z * weight[:, None]
+    return LinearPath(
+        zero,
+        scale,
+        np.zeros(z.shape[1]),
+        np.zeros(y.shape[1]),
+        (weighted * z).sum(axis=0),
+        np.eye(z.shape[1]),
+        weighted.T @ y,
+    )
 
 
-def predict_pat_only(fit, x):
-    x = np.asarray(x, dtype=float).reshape(-1)
-    if not fit.scale > 0:
-        return np.zeros_like(x)
-    return fit.beta * x / fit.scale
+MODELS = {"ridge": ridge_path, "pat_only": pat_only_path}
 
 
-MODELS = {"ridge": (fit_ridge, predict_ridge), "pat_only": (fit_pat_only, predict_pat_only)}
+@dataclass(frozen=True)
+class FoldPlan:
+    """The rows of every fit of one nested cross-validation."""
+
+    splits: dict  # estimable outer fold -> (train, test, ((fit, held), ...)) row masks
+    not_estimable: tuple  # outer folds without prediction, with the reason
+    unusable_inner: dict  # outer fold -> inner folds that did not count
+
+    @property
+    def n_predicted(self):
+        """Rows that get a prediction."""
+        return int(sum(test.sum() for _, test, _ in self.splits.values()))
+
+
+def plan_folds(subject, outer, seed_inner, n_train=N_TRAIN):
+    """``FoldPlan`` of the scored rows whose subjects are given, one per row.
+
+    ``outer`` comes from ``outer_folds`` over every id before filtering. Rows whose
+    subject is not in it raise (the folds must come first). What can be estimated
+    follows from the people alone, so one row per person gives the same folds.
+    """
+    subject = np.asarray(subject).astype(str)
+    missing = sorted(set(subject) - set(outer))
+    if missing:
+        raise ValueError(f"{len(missing)} scored subjects have no outer fold")
+    fold_of_row = np.array([outer[s] for s in subject])
+    splits, not_estimable, unusable = {}, [], {}
+    for k in range(FOLDS):
+        test = fold_of_row == k
+        train = ~test
+        if not test.any():
+            not_estimable.append((k, "no scored subject"))
+            continue
+        if len(set(subject[train])) < n_train:
+            not_estimable.append((k, "training set below N_train"))
+            continue
+        inner = inner_folds(outer, k, seed_inner)
+        inner_of_row = np.array([inner.get(s, -1) for s in subject])
+        pairs = [(train & (inner_of_row != j), inner_of_row == j) for j in range(FOLDS)]
+        unusable[k] = [
+            j
+            for j, (fit_rows, held) in enumerate(pairs)
+            if not held.any() or len(set(subject[fit_rows])) < n_train
+        ]
+        if unusable[k]:
+            not_estimable.append((k, "fewer than five usable inner folds"))
+            continue
+        splits[k] = (train, test, tuple(pairs))
+    return FoldPlan(splits, tuple(not_estimable), unusable)
 
 
 @dataclass(frozen=True)
 class CrossFit:
-    prediction: np.ndarray  # one per row, NaN where not estimable
-    alpha: dict  # outer fold -> chosen alpha (None when not estimable)
+    prediction: np.ndarray  # same shape as y, NaN where not estimable
+    # outer fold -> chosen alpha, None when not estimable; for y with a column axis
+    # a tuple with one alpha per column
+    alpha: dict
     not_estimable: tuple  # outer folds without prediction, with the reason
     unusable_inner: dict  # outer fold -> inner folds that did not count
+    constant_columns: int  # inputs with SD 0, summed over every training set
 
 
-def _fit_predict(model, x, y, subject, day, train, test, alpha):
-    fit, predict = MODELS[model]
-    weight = row_weights(subject[train], day[train])
-    return predict(fit(x[train], y[train], weight, alpha), x[test])
-
-
-def cross_fit(x, y, subject, day, outer, seed_inner, model="ridge",
-              n_train=N_TRAIN, alphas=ALPHA_GRID):
+def cross_fit(
+    x,
+    y,
+    subject,
+    day,
+    outer,
+    seed_inner,
+    model="ridge",
+    n_train=N_TRAIN,
+    alphas=ALPHA_GRID,
+):
     """Out-of-fold predictions of one model over the scored rows given.
 
-    ``x`` (rows, columns) and ``y`` (rows,) are the training/scoring rows of one
-    dataset (later-visit rows of eligible subjects; the baseline is not a row);
-    ``outer`` comes from ``outer_folds`` over every id before filtering. Rows
-    whose subject is not in ``outer`` raise (the folds must come first).
+    ``x`` (rows, columns) and ``y`` are the training/scoring rows of one dataset
+    (later-visit rows of eligible subjects; the baseline is not a row). ``y`` is
+    (rows,) or (rows, outcomes); every outcome column gets its own alphas and the
+    predictions it would get alone.
     """
     x = np.asarray(x, dtype=float)
     if x.ndim == 1:
         x = x[:, None]
     y = np.asarray(y, dtype=float)
+    columns = y.reshape(len(y), -1)
     subject = np.asarray(subject).astype(str)
-    day = np.asarray(day)
-    missing = sorted(set(subject) - set(outer))
-    if missing:
-        raise ValueError(f"{len(missing)} scored subjects have no outer fold")
-    fold_of_row = np.array([outer[s] for s in subject])
-    prediction = np.full(len(y), np.nan)
-    chosen, not_estimable, unusable = {}, [], {}
-    for k in range(FOLDS):
-        test = fold_of_row == k
-        train = ~test
-        if not test.any():
-            chosen[k] = None
-            not_estimable.append((k, "no scored subject"))
-            continue
-        if len(set(subject[train])) < n_train:
-            chosen[k] = None
-            not_estimable.append((k, "training set below N_train"))
-            continue
-        inner = inner_folds(outer, k, seed_inner)
-        inner_of_row = np.array([inner.get(s, -1) for s in subject])
-        usable = []
-        for j in range(FOLDS):
-            held = train & (inner_of_row == j)
-            fit_rows = train & (inner_of_row != j)
-            if held.any() and len(set(subject[fit_rows])) >= n_train:
-                usable.append(j)
-        unusable[k] = [j for j in range(FOLDS) if j not in usable]
-        if len(usable) < FOLDS:
-            chosen[k] = None
-            not_estimable.append((k, "fewer than five usable inner folds"))
-            continue
-        scores = []
-        for alpha in alphas:
-            inner_pred = np.full(len(y), np.nan)
-            for j in usable:
-                held = train & (inner_of_row == j)
-                fit_rows = train & (inner_of_row != j)
-                inner_pred[held] = _fit_predict(model, x, y, subject, day, fit_rows, held, alpha)
-            rows = train
-            _, mae = subject_mae(inner_pred[rows] - y[rows], subject[rows], day[rows])
-            scores.append(mae.mean())
+    plan = plan_folds(subject, outer, seed_inner, n_train)
+    # A person's rows are all in a training set or all out of it, so their weights
+    # are the same in every one of them.
+    weight = row_weights(subject, np.asarray(day))
+    fit = MODELS[model]
+    grid = np.asarray(alphas, dtype=float)
+    prediction = np.full(columns.shape, np.nan)
+    chosen = dict.fromkeys(range(FOLDS))
+    constant = 0
+    for k, (train, test, inner) in plan.splits.items():
+        # Mean over the people of the MAE of section 4.1: with these weights it is
+        # the weighted sum of |error| over the number of people.
+        score = np.zeros((grid.size, columns.shape[1]))
+        for fit_rows, held in inner:
+            path = fit(x[fit_rows], columns[fit_rows], weight[fit_rows])
+            error = np.abs(path.predict(x[held], grid[:, None, None]) - columns[held])
+            score += np.einsum("r,aro->ao", weight[held], error)
+            constant += np.count_nonzero(path.scale == 0)
+        score /= len(set(subject[train]))
         # Ties go to the larger alpha. Scores equal in exact arithmetic can differ
         # by rounding (a constant input fits the same intercept at every alpha),
         # so a tie is within 1e-12 of the best, relative (2026-12-13).
-        best = min(scores)
-        tolerance = ALPHA_TIE_TOLERANCE * max(1.0, abs(best))
-        alpha = max(a for a, s in zip(alphas, scores) if s - best <= tolerance)
-        chosen[k] = alpha
-        prediction[test] = _fit_predict(model, x, y, subject, day, train, test, alpha)
-    return CrossFit(prediction, chosen, tuple(not_estimable), unusable)
+        best = score.min(axis=0)
+        tied = score - best <= ALPHA_TIE_TOLERANCE * np.maximum(1.0, np.abs(best))
+        alpha = np.where(tied, grid[:, None], -np.inf).max(axis=0)
+        path = fit(x[train], columns[train], weight[train])
+        prediction[test] = path.predict(x[test], alpha)
+        constant += np.count_nonzero(path.scale == 0)
+        chosen[k] = float(alpha[0]) if y.ndim == 1 else tuple(alpha.tolist())
+    return CrossFit(
+        prediction.reshape(y.shape),
+        chosen,
+        plan.not_estimable,
+        plan.unusable_inner,
+        int(constant),
+    )

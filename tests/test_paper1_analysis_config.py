@@ -527,10 +527,9 @@ def test_xgboost_parameters_are_those_of_b3():
 
 def test_registered_lists_are_those_of_the_sap():
     for protocol, digests in aurora_bp.REGISTERED_DEV_LIST_SHA256.items():
-        assert len(digests) == 3, protocol
-        for digest in digests:
+        assert len(set(digests.values())) == 3, protocol
+        for digest in digests.values():
             assert digest in SAP_TEXT
         # The three lists in the order of the text: whole group, tuning, held out.
-        whole, *halves = sorted(digests, key=SAP_TEXT.index)
-        assert aurora_bp.FULL_DEV_LIST_SHA256[protocol] == whole
-        assert len(halves) == 2
+        in_text = sorted(digests, key=lambda part: SAP_TEXT.index(digests[part]))
+        assert in_text == ["full", "tuning", "holdout"]

@@ -23,8 +23,9 @@ single-source isolation, release-order, and lock-manifest rules:
   CAS-BP) before both Phase 1 (count) and Phase 2 (analysis) of either dataset.
 - ``decision_from_size_runs`` is the decision rule of section 7 on rejection
   counts; ``verify_decision_level`` recomputes it and compares every derived field
-  of ``paper1-decision-level-v1`` (bounds, criteria (a)/(b), alpha-prime search,
-  confirmation, ``status``, levels), the counts file and the technical acceptance.
+  of ``paper1-decision-level-v1`` (boundary search on its recorded grid, bounds,
+  criteria (a)/(b), alpha-prime search, confirmation, ``status``, levels), the counts
+  file and the technical acceptance.
 - ``check_unmask_counts``: the counts file to the letter, both before it is written
   and before Phase 2.
 - ``append_unblind_log``: an append-only log; a reader that can see labels writes
@@ -52,7 +53,13 @@ import unicodedata
 from scipy.stats import beta as beta_dist
 
 from software._provenance import strict_json, text_file_sha256, text_sha256
-from software.evaluation.paper1_models import outer_folds
+from software.evaluation.paper1_boundary import (
+    PARAMETERS,
+    SearchState,
+    boundary_entry,
+    replay_search,
+)
+from software.evaluation.paper1_models import outer_folds, plan_folds
 from software.feature_extraction.paper1_aurora import (
     LockedSignalConfig,
     SignalConfigError,
@@ -164,6 +171,29 @@ DECISION_LEVEL_KEYS = frozenset(
         "reason_code",
         "alpha_one_sided",
         "holm_levels",
+    }
+)
+
+SIZE_RUN_KEYS = frozenset(
+    {
+        "seed_set",
+        "rho",
+        "outcome",
+        "scenario",
+        "a",
+        "n_runs",
+        "n_reject",
+        "cp_upper",
+    }
+)
+DIAGNOSTIC_KEYS = frozenset(
+    {
+        "sd_sum_ppg_features",
+        "r2_pat_on_ppg_and_time",
+        "n_estimable_subjects",
+        "source_pool_sha256",
+        "false_claims",
+        "elapsed_seconds",
     }
 )
 
@@ -451,6 +481,14 @@ def verify_git_head_and_clean(
     return head
 
 
+def clean_head_commit() -> str:
+    """HEAD of this repository, for a file that names the code it came from; refused
+    while the working tree has changes."""
+    root = Path(os.path.abspath(_repo_root()))
+    head = _git_output(root, "rev-parse", "--verify", "HEAD")
+    return verify_git_head_and_clean(root, head or "")
+
+
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     out = dict(pairs)
     if len(out) != len(pairs):
@@ -478,8 +516,9 @@ def _parse_json_object(raw_bytes: bytes, label: str) -> dict:
     return data
 
 
-def load_external_json(path: Path, label: str) -> tuple[dict, str]:
+def load_external_json(path: str | os.PathLike[str], label: str) -> tuple[dict, str]:
     """Load a JSON file outside Git and return ``(parsed_dict, raw_byte_sha256)``."""
+    path = Path(path)
     if not path.is_file():
         raise LockManifestError(f"{label} file not found: {path}")
     raw_bytes = path.read_bytes()
@@ -638,6 +677,7 @@ class VerifiedGateC:
     signal_config_path: str
     signal_config_sha256: str
     signal_config: LockedSignalConfig
+    source_pool_sha256: str  # of the type I error check
     cas_bp_addendum_path: str | None
     cas_bp_addendum_sha256: str | None
 
@@ -963,7 +1003,8 @@ def verify_gate_c_manifest(
       verification, the amendments and analysis config in force for the dataset
       (``resolve_effective_rules``), tracked code files, the environment lock, the
       signal configuration that runs (always required, SAP section 2), and the
-      CAS-BP addendum (required for CAS-BP).
+      CAS-BP addendum (required for CAS-BP). The SHA-256 of the source pool is taken
+      from it by whoever opens the pool or the decision file.
     """
     if dataset not in DATASETS:
         raise ValueError(f"dataset must be one of {DATASETS}, got {dataset!r}")
@@ -1036,6 +1077,10 @@ def verify_gate_c_manifest(
         dataset=dataset,
         beside=m_path.parent,
     )
+    if not is_hex_sha256(data.get("source_pool_sha256")):
+        raise LockManifestError(
+            "Gate C manifest missing valid source_pool_sha256 (SAP paper 1 section 2)"
+        )
 
     addendum_path = data.get("cas_bp_addendum_path")
     addendum_sha = data.get("cas_bp_addendum_sha256")
@@ -1094,6 +1139,7 @@ def verify_gate_c_manifest(
         signal_config_path=sig_path,
         signal_config_sha256=data["signal_config_sha256"],
         signal_config=signal_config,
+        source_pool_sha256=data["source_pool_sha256"],
         cas_bp_addendum_path=verified_addendum_path,
         cas_bp_addendum_sha256=(
             addendum_sha if verified_addendum_path is not None else None
@@ -1272,8 +1318,10 @@ def _read_size_runs(size_runs: object) -> dict[tuple[str, float, str, int, str],
 
     table: dict[tuple[str, float, str, int, str], int] = {}
     for entry in size_runs:
-        if not isinstance(entry, dict):
-            raise LockManifestError("Each size_runs entry must be a JSON object")
+        if not isinstance(entry, dict) or set(entry) != SIZE_RUN_KEYS:
+            raise LockManifestError(
+                f"Each size_runs entry needs exactly the fields {sorted(SIZE_RUN_KEYS)}"
+            )
         seed_set = entry.get("seed_set")
         rho = entry.get("rho")
         outcome = entry.get("outcome")
@@ -1320,21 +1368,22 @@ def _read_size_runs(size_runs: object) -> dict[tuple[str, float, str, int, str],
             raise LockManifestError(f"Duplicate size_runs key: {key}")
         table[key] = n_reject
 
-    # 192 distinct valid keys are the whole grid. p <= a at a smaller level implies
-    # p <= a at a larger one, so the counts of one component cannot go down with a.
-    levels = sorted(EXPECTED_SIZE_A_VALUES, key=float)
-    for seed_set, rho_f, outcome, scenario, a_str in table:
-        if a_str != levels[0]:
-            smaller = levels[levels.index(a_str) - 1]
-            if (
-                table[(seed_set, rho_f, outcome, scenario, smaller)]
-                > table[(seed_set, rho_f, outcome, scenario, a_str)]
-            ):
-                raise LockManifestError(
-                    f"size_runs n_reject goes down from a={smaller} to a={a_str} for "
-                    f"{(seed_set, rho_f, outcome, scenario)}"
-                )
+    # 192 distinct valid keys are the whole grid.
+    _refuse_drops(table, "size_runs n_reject")
     return table
+
+
+def _refuse_drops(table: Mapping[tuple, int], what: str) -> None:
+    """What happens in a run at one level happens at every larger one too, so a count
+    cannot go down with the level, the last part of its key."""
+    levels = sorted({key[-1] for key in table}, key=float)
+    for *group, level in table:
+        if level != levels[0]:
+            smaller = levels[levels.index(level) - 1]
+            if table[(*group, smaller)] > table[(*group, level)]:
+                raise LockManifestError(
+                    f"{what} goes down from {smaller} to {level} for {tuple(group)}"
+                )
 
 
 def decision_from_size_runs(size_runs: object) -> SizeDecision:
@@ -1490,11 +1539,20 @@ def _same_value(recorded: object, computed: object) -> bool:
     return _same_number(recorded, computed)
 
 
-def _is_count(value: object, low: int = 0) -> bool:
+def is_count(value: object, low: int = 0) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= low
 
 
-def _cuff_pairs_ok(pairs: object, rows_by_day: Sequence[int]) -> bool:
+def rows_by_day_ok(rows: object, dataset: str) -> bool:
+    """One whole number for each later day of the dataset."""
+    return (
+        isinstance(rows, list)
+        and len(rows) == COUNTS_DAYS[dataset]
+        and all(is_count(n) for n in rows)
+    )
+
+
+def cuff_pairs_ok(pairs: object, rows_by_day: Sequence[int]) -> bool:
     """Whether ``[day, i, j]`` are in range, sorted, once each, with j = i + 1.
 
     A label is the mean of the cuffs before and after its recording, so the only cuff
@@ -1506,7 +1564,7 @@ def _cuff_pairs_ok(pairs: object, rows_by_day: Sequence[int]) -> bool:
         and all(
             isinstance(pair, list)
             and len(pair) == 3
-            and all(_is_count(number) for number in pair)
+            and all(is_count(number) for number in pair)
             and pair[0] < len(rows_by_day)
             and 1 <= pair[1] < rows_by_day[pair[0]]
             and pair[2] == pair[1] + 1
@@ -1580,23 +1638,19 @@ def check_unmask_counts(counts: Mapping[str, object], gate_c: VerifiedGateC) -> 
         folds = outer_folds(pids, gate_c.rules.config["seeds"]["outer"])
         for place, entry in enumerate(block):
             rows = entry["scored_rows_by_day"]
-            if (
-                not isinstance(rows, list)
-                or len(rows) != COUNTS_DAYS[dataset]
-                or not all(_is_count(n) for n in rows)
-            ):
+            if not rows_by_day_ok(rows, dataset):
                 raise LockManifestError(
                     f"{where}, entry {place}: scored_rows_by_day must be "
                     f"{COUNTS_DAYS[dataset]} whole number(s)"
                 )
             if (
-                not _is_count(entry["outer_fold"])
+                not is_count(entry["outer_fold"])
                 or entry["outer_fold"] != folds[entry["pid"]]
             ):
                 raise LockManifestError(
                     f"{where}, entry {place}: outer_fold is not the one of section 6"
                 )
-            if cas_bp and not _cuff_pairs_ok(entry["shared_cuff_pairs"], rows):
+            if cas_bp and not cuff_pairs_ok(entry["shared_cuff_pairs"], rows):
                 raise LockManifestError(
                     f"{where}, entry {place}: shared_cuff_pairs must be sorted pairs "
                     "of neighbouring rows of one day"
@@ -1613,53 +1667,201 @@ def count_sizes(counts: Mapping[str, object], protocol: str) -> dict[str, int]:
     }
 
 
-def _check_boundaries(boundaries: object, reason_code: str | None) -> None:
-    """``bracketed`` of every boundary agrees with the way the run ended.
+def _check_boundaries(
+    boundaries: object,
+    reason_code: str | None,
+    n_source: int,
+    size: Mapping[str, object],
+) -> None:
+    """Search every boundary again on its own recorded grid (SAP paper 1 section 7).
 
-    A complete run has all 8 boundaries (rho, outcome, scenario) bracketed;
-    ``boundary_not_bracketed`` has at least one that is not; the reasons before the
-    boundary search have none.
+    ``size`` is ``type_one_error`` of the config in force. The eight entries (rho,
+    outcome, scenario) must be exactly what ``paper1_boundary`` gives for their grids.
+    A complete run has them all bracketed and each run again without the largest
+    source, unless there is only one source. ``boundary_not_bracketed`` has one that
+    is not; scenario 2 is run only when scenario 1 has none. The reasons before the
+    search have no boundaries.
     """
-    if (
-        reason_code in EARLY_STOP_REASON_CODES
-        and reason_code != "boundary_not_bracketed"
-    ):
+    stopped = reason_code == "boundary_not_bracketed"
+    if reason_code in EARLY_STOP_REASON_CODES and not stopped:
         if boundaries is not None:
             raise LockManifestError(
                 f"reason_code {reason_code!r} stops before the boundary search, so "
                 "'boundaries' must be null"
             )
         return
-    if not isinstance(boundaries, list):
-        raise LockManifestError("Decision-level 'boundaries' must be a list")
-    bracketed: dict[tuple[object, object, object], bool] = {}
-    for entry in boundaries:
-        if not isinstance(entry, Mapping) or not isinstance(
-            entry.get("bracketed"), bool
-        ):
-            raise LockManifestError("Each boundary must say whether it is bracketed")
-        key = (entry.get("rho"), entry.get("outcome"), entry.get("scenario"))
-        if (
-            key[0] not in EXPECTED_RHOS
-            or key[1] not in EXPECTED_OUTCOMES
-            or key[2] not in EXPECTED_SCENARIOS
-            or key in bracketed
-        ):
-            raise LockManifestError(f"Invalid or repeated boundary {key}")
-        bracketed[key] = entry["bracketed"]
-    if reason_code == "boundary_not_bracketed":
-        if all(bracketed.values()):
+    keys = [
+        (rho, outcome, scenario)
+        for rho in EXPECTED_RHOS
+        for outcome in EXPECTED_OUTCOMES
+        for scenario in EXPECTED_SCENARIOS
+    ]
+    if (
+        not isinstance(boundaries, list)
+        or not all(
+            isinstance(entry, Mapping)
+            and isinstance(entry.get("grid"), list)
+            and isinstance(entry.get("bracketed"), bool)
+            for entry in boundaries
+        )
+        or [(e.get("rho"), e.get("outcome"), e.get("scenario")) for e in boundaries]
+        != keys
+    ):
+        raise LockManifestError(
+            f"Decision-level 'boundaries' must be the {len(keys)} entries (rho, "
+            "outcome, scenario) in this order, each with its grid and 'bracketed'"
+        )
+    of_scenario_1 = [entry for entry in boundaries if entry["scenario"] == 1]
+    go_on = all(entry["bracketed"] for entry in of_scenario_1)
+    boundary_c = None
+    for entry, (rho, outcome, scenario) in zip(boundaries, keys):
+        where = f"Boundary rho={rho}, {outcome}, scenario {scenario}"
+        state = SearchState()
+        if scenario == 1 or go_on:
+            try:
+                state = replay_search(
+                    entry["grid"],
+                    size["grid"][PARAMETERS[scenario]],
+                    n_runs=size["runs_per_grid_point"],
+                    z=size["z_one_sided"],
+                )
+            except ValueError as exc:
+                raise LockManifestError(f"{where}: {exc}") from exc
+        elif entry["grid"]:
             raise LockManifestError(
-                "reason_code 'boundary_not_bracketed' needs a boundary that is not "
-                "bracketed"
+                f"{where}: not to be run, scenario 1 is not bracketed everywhere"
+            )
+        expected = boundary_entry(
+            rho, outcome, scenario, entry["grid"], state, boundary_c
+        )
+        if scenario == 1:
+            boundary_c = expected["c"]
+        again = entry.get("leave_largest_source_out")
+        # Copied from the grid, where JSON keeps every bit: no tolerance.
+        if entry != expected | {"leave_largest_source_out": again}:
+            raise LockManifestError(f"{where} differs from the search on its grid")
+        if (again is None) != (stopped or n_source == 1) or (
+            again is not None
+            and not (
+                isinstance(again, Mapping)
+                and set(again) == {"value", "estimate", "mc_se"}
+                and all(_is_finite(number) for number in again.values())
+                and again["value"] == expected[expected["parameter"]]
+                and again["mc_se"] >= 0
+            )
+        ):
+            raise LockManifestError(
+                f"{where}: leave_largest_source_out must be the boundary run again "
+                "without the largest source (null with one source, or when a boundary "
+                "is not bracketed)"
+            )
+    if all(entry["bracketed"] for entry in boundaries) == stopped:
+        raise LockManifestError(
+            f"reason_code {reason_code!r} disagrees with the boundaries: "
+            f"{sum(not entry['bracketed'] for entry in boundaries)} of {len(keys)} "
+            "are not bracketed"
+        )
+
+
+def _is_finite(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _check_diagnostics(
+    diagnostics: object,
+    reason_code: str | None,
+    n_estimable: int,
+    source_pool_sha256: str,
+    size_runs: object,
+) -> None:
+    """The reported quantities of ``DIAGNOSTIC_KEYS`` (null when nothing was run).
+
+    The sum of four z-scores has an SD of at most 4. A claim needs the smaller p at or
+    below alpha / 2 (Holm), and a claimed outcome has the p of its true null component
+    there too, so the false claims of a scenario cannot be more than the rejections of
+    its two components at alpha / 2.
+    """
+    if (
+        reason_code in EARLY_STOP_REASON_CODES
+        and reason_code != "boundary_not_bracketed"
+    ):
+        if diagnostics is not None:
+            raise LockManifestError(
+                f"reason_code {reason_code!r} runs nothing, so 'diagnostics' must be "
+                "null"
             )
         return
-    n_expected = len(EXPECTED_RHOS) * len(EXPECTED_OUTCOMES) * len(EXPECTED_SCENARIOS)
-    if len(bracketed) != n_expected or not all(bracketed.values()):
+    if not isinstance(diagnostics, Mapping) or set(diagnostics) != DIAGNOSTIC_KEYS:
         raise LockManifestError(
-            f"Size runs need all {n_expected} boundaries bracketed (SAP paper 1 "
-            "section 7)"
+            f"Decision-level 'diagnostics' needs exactly {sorted(DIAGNOSTIC_KEYS)}"
         )
+    r_squared = diagnostics["r2_pat_on_ppg_and_time"]
+    if not (
+        _is_finite(diagnostics["sd_sum_ppg_features"])
+        and 0 <= diagnostics["sd_sum_ppg_features"] <= 4 + 1e-9
+        and (r_squared is None or (_is_finite(r_squared) and 0 <= r_squared <= 1))
+        and _is_finite(diagnostics["elapsed_seconds"])
+        and diagnostics["elapsed_seconds"] > 0
+    ):
+        raise LockManifestError("Decision-level 'diagnostics' has an impossible value")
+    if diagnostics["source_pool_sha256"] != source_pool_sha256:
+        raise LockManifestError(
+            "Decision-level source_pool_sha256 is not the one of the Gate C manifest"
+        )
+    if (
+        not is_count(diagnostics["n_estimable_subjects"])
+        or diagnostics["n_estimable_subjects"] != n_estimable
+    ):
+        raise LockManifestError(
+            f"Decision-level n_estimable_subjects is "
+            f"{diagnostics['n_estimable_subjects']!r}, the counts file gives "
+            f"{n_estimable}"
+        )
+    false_claims = diagnostics["false_claims"]
+    if reason_code == "boundary_not_bracketed":
+        if false_claims is not None:
+            raise LockManifestError("false_claims needs the size runs")
+        return
+    table = _read_size_runs(size_runs)
+    keys = [
+        (seed_set, rho, scenario, alpha)
+        for seed_set in EXPECTED_SEED_SETS
+        for rho in EXPECTED_RHOS
+        for scenario in EXPECTED_SCENARIOS
+        for alpha in ALPHA_PRIME_HALF_MAP
+    ]
+    if not isinstance(false_claims, list) or len(false_claims) != len(keys):
+        raise LockManifestError(f"false_claims must have {len(keys)} entries")
+    counts = {}
+    for entry, key in zip(false_claims, keys):
+        seed_set, rho, scenario, alpha = key
+        most = min(
+            SIZE_N_RUNS,
+            sum(
+                table[seed_set, rho, outcome, scenario, ALPHA_PRIME_HALF_MAP[alpha]]
+                for outcome in EXPECTED_OUTCOMES
+            ),
+        )
+        n_false = entry.get("n_false") if isinstance(entry, Mapping) else None
+        expected = {
+            "seed_set": seed_set,
+            "rho": rho,
+            "scenario": scenario,
+            "alpha": alpha,
+            "n_runs": SIZE_N_RUNS,
+            "n_false": n_false,
+        }
+        if entry != expected or not is_count(n_false) or n_false > most:
+            raise LockManifestError(
+                f"false_claims {key}: {n_false!r} false claims, at most {most} fit the "
+                "size runs"
+            )
+        counts[key] = n_false
+    _refuse_drops(counts, "false_claims n_false")
 
 
 def verify_decision_level(
@@ -1668,11 +1870,14 @@ def verify_decision_level(
     expected_sha256: str,
     gate_c: VerifiedGateC,
     counts_file_path: str | os.PathLike[str],
+    n_development: int,
 ) -> VerifiedDecisionLevel:
     """Verify ``paper1-decision-level-v1`` before Phase 2 analysis (SAP sections 2 & 7).
 
     Dataset, protocol, commit and technical acceptance come from the verified Gate C
-    manifest, never from the caller. The file is refused when:
+    manifest, never from the caller; ``n_development`` is the size of the verified
+    development list, which the sources of the simulation come from. The file is
+    refused when:
 
     - its raw-byte SHA-256 differs from the typed ``expected_sha256``, or it does not
       have exactly the registered fields;
@@ -1680,6 +1885,10 @@ def verify_decision_level(
       file, or its sizes differ from that counts file;
     - ``technical_acceptance_failed`` is given for a signal config that passed, or is
       missing for one that did not;
+    - ``no_estimable_subjects`` is given although the folds of the counts file leave
+      somebody with a prediction, or is missing when they do not;
+    - a boundary is not the one its recorded grid leads to, or the diagnostics do not
+      fit the counts file and the size runs;
     - a reason that stops before the size runs comes with size runs, criteria or an
       alpha' search, or disagrees with the boundaries;
     - bounds, criteria, alpha' search, ``status``, ``reason_code`` or levels differ
@@ -1758,20 +1967,37 @@ def verify_decision_level(
             f"Decision-level reason_code {reason_code!r} disagrees with the signal "
             f"config, whose technical_acceptance is {acceptance!r}"
         )
-    _check_boundaries(data["boundaries"], reason_code)
     n_source = data["n_source_subjects"]
-    source_known = isinstance(n_source, int) and not isinstance(n_source, bool)
     if reason_code == "technical_acceptance_failed":
-        source_ok = n_source is None or (source_known and n_source >= 0)
+        source_ok = n_source is None
     elif reason_code == "empty_source_pool":
-        source_ok = source_known and n_source == 0
+        source_ok = is_count(n_source) and n_source == 0
     else:
-        source_ok = source_known and n_source > 0
+        source_ok = is_count(n_source, 1) and n_source <= n_development
     if not source_ok:
         raise LockManifestError(
             f"Decision-level n_source_subjects {n_source!r} disagrees with "
-            f"reason_code {reason_code!r}"
+            f"reason_code {reason_code!r} and a development group of {n_development}"
         )
+    block = counts["protocols"][protocol]
+    n_estimable = plan_folds(
+        [entry["pid"] for entry in block if sum(entry["scored_rows_by_day"])],
+        {entry["pid"]: entry["outer_fold"] for entry in block},
+        gate_c.rules.config["seeds"]["inner"],
+    ).n_predicted
+    if reason_code not in ("technical_acceptance_failed", "empty_source_pool") and (
+        reason_code == "no_estimable_subjects"
+    ) != (n_estimable == 0):
+        raise LockManifestError(
+            f"Decision-level reason_code {reason_code!r} disagrees with the counts "
+            f"file, whose folds give {n_estimable} people a prediction"
+        )
+    _check_boundaries(
+        data["boundaries"],
+        reason_code,
+        n_source,
+        gate_c.rules.config["type_one_error"],
+    )
 
     if reason_code in EARLY_STOP_REASON_CODES:
         not_run = ("size_runs", "criteria", "alpha_prime_search")
@@ -1806,6 +2032,13 @@ def verify_decision_level(
                     f"size_runs (SAP paper 1 section 7): file {recorded!r}, "
                     f"recomputed {computed!r}"
                 )
+    _check_diagnostics(
+        data["diagnostics"],
+        reason_code,
+        n_estimable,
+        gate_c.source_pool_sha256,
+        data["size_runs"],
+    )
 
     return VerifiedDecisionLevel(
         path=str(target),
@@ -1830,8 +2063,6 @@ def write_canonical_json(
     Refuses to overwrite an existing file.
     """
     target = Path(path)
-    if target.exists():
-        raise FileExistsError(f"Refusing to overwrite existing file: {target}")
     text = (
         json.dumps(
             strict_json(dict(payload)), indent=2, sort_keys=True, allow_nan=False
@@ -1840,7 +2071,14 @@ def write_canonical_json(
     )
     raw = text.encode("utf-8")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(raw)
+    try:
+        handle = target.open("xb")  # of two runs at once, one stops here
+    except FileExistsError:
+        raise FileExistsError(
+            f"Refusing to overwrite existing file: {target}"
+        ) from None
+    with handle:
+        handle.write(raw)
     return hashlib.sha256(raw).hexdigest()
 
 

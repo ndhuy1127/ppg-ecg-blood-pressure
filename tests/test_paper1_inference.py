@@ -10,6 +10,7 @@ from software.evaluation.paper1_inference import (
     holm_two,
     intersection_union,
     one_sided_p,
+    one_sided_tests,
     row_weights,
     subject_mae,
 )
@@ -19,8 +20,9 @@ from software.evaluation.rq1_sensitivity import draw_counts
 def test_subject_mae_three_to_one_example():
     # SAP paper 1 section 4.1: three rows at D+7 and one at D+21 weigh 1/2 and
     # 1/2, not 3/4 and 1/4. Rows straight would give (1 + 1 + 1 + 5) / 4 = 2.
-    subjects, mae = subject_mae([1.0, -1.0, 1.0, 5.0], ["a", "a", "a", "a"],
-                                [7, 7, 7, 21])
+    subjects, mae = subject_mae(
+        [1.0, -1.0, 1.0, 5.0], ["a", "a", "a", "a"], [7, 7, 7, 21]
+    )
     assert subjects.tolist() == ["a"]
     assert mae.tolist() == [3.0]
 
@@ -42,6 +44,20 @@ def test_subject_mae_one_day_per_subject_equals_row_mean():
     subject = np.repeat(np.arange(4), 3)
     _, mae = subject_mae(error, subject, np.zeros(12))
     np.testing.assert_allclose(mae, np.abs(error).reshape(4, 3).mean(axis=1))
+
+
+def test_subject_mae_of_several_columns_is_each_column_alone():
+    rng = np.random.default_rng(1)
+    subject = rng.integers(0, 6, 40)
+    day = rng.integers(0, 3, 40)
+    error = rng.normal(size=(40, 3))
+    subjects, mae = subject_mae(error, subject, day)
+    assert mae.shape == (len(subjects), 3)
+    for column in range(3):
+        one = subject_mae(error[:, column], subject, day)
+        np.testing.assert_array_equal(one[0], subjects)
+        np.testing.assert_allclose(mae[:, column], one[1], rtol=1e-14)
+    assert subject_mae([], [], [])[1].shape == (0,)
 
 
 def test_subject_mae_rejects_nan_and_bad_shapes():
@@ -74,10 +90,26 @@ def test_one_sided_p_student_part_matches_scipy():
     assert result.p == max(result.p_t, result.p_bt)
 
 
+def test_one_sided_tests_of_several_samples_are_each_sample_alone():
+    rng = np.random.default_rng(8)
+    counts = draw_counts(500, 12, rng)
+    samples = rng.normal(loc=[[-0.8], [0.0], [0.5]], size=(3, 12))
+    samples = np.vstack([samples, np.full(12, -0.1), np.r_[np.zeros(11), -3.0]])
+    together = one_sided_tests(samples, counts)
+    for one, values in zip(together, samples, strict=True):
+        alone = one_sided_p(values, counts)
+        assert (one.n, one.p_bt, one.status) == (alone.n, alone.p_bt, alone.status)
+        np.testing.assert_allclose([one.p_t, one.p], [alone.p_t, alone.p])
+    assert [test.status for test in together] == ["ok"] * 3 + ["degenerate", "ok"]
+    assert together[0].p < together[1].p < together[2].p
+    assert one_sided_tests(np.ones((2, 1)), np.ones((5, 1)))[1].p == 1.0
+
+
 def test_one_sided_p_bootstrap_part_by_hand():
     values = np.array([-3.0, -1.0, -2.0, 0.5, -1.5])
-    counts = np.array([[1, 1, 1, 1, 1], [2, 0, 1, 1, 1], [0, 0, 2, 2, 1],
-                       [1, 2, 0, 0, 2]])
+    counts = np.array(
+        [[1, 1, 1, 1, 1], [2, 0, 1, 1, 1], [0, 0, 2, 2, 1], [1, 2, 0, 0, 2]]
+    )
     result = one_sided_p(values, counts)
     n = values.size
     mean, se = values.mean(), values.std(ddof=1) / np.sqrt(n)

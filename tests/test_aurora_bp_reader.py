@@ -69,19 +69,12 @@ from software.data_io.paper1_guard import (
     sha256_bytes_file,
 )
 from software.evaluation.paper1_models import outer_folds as model_outer_folds
-from tests.paper1_lock_fixture import CONFIG_PATH, LockedRepo
-
-
-FORBIDDEN_SENTINELS = (
-    "FORBIDDEN_SBP_991",
-    "FORBIDDEN_DBP_882",
-    "FORBIDDEN_OBS_773",
-    "FORBIDDEN_PQ_664",
-    "FORBIDDEN_DUR_NONDEV_555",
-    "FORBIDDEN_PRESSURE_444",
-    "FORBIDDEN_FEAT_333",
-    "FORBIDDEN_PARTICIPANT_222",
+from tests.aurora_bp_fixture import (
+    FORBIDDEN_SENTINELS,
+    assert_no_forbidden_text,
+    build_synthetic_aurora_dir,
 )
+from tests.paper1_lock_fixture import CONFIG_PATH, LockedRepo
 
 
 @pytest.fixture(autouse=True)
@@ -89,246 +82,6 @@ def _reset_single_source_guard():
     reset_dataset_source()
     yield
     reset_dataset_source()
-
-
-def _waveform_tsv(
-    n_samples: int = 20,
-    fs_hz: float = 500.0,
-    *,
-    pressure_token: str = "FORBIDDEN_PRESSURE_444",
-    ekg_offset: float = 0.0,
-) -> str:
-    header = "t\tekg\toptical\tpressure\taccel_x\taccel_y\taccel_z"
-    lines = [header]
-    for i in range(n_samples):
-        t = i / fs_hz
-        lines.append(
-            f"{t:.6f}\t{0.5 + ekg_offset + 0.01 * i:.5f}\t{100.0 + i:.3f}\t"
-            f"{pressure_token}\t0.01\t-0.02\t0.98"
-        )
-    return "\n".join(lines) + "\n"
-
-
-def _full_physiological_waveform_tsv(
-    *,
-    duration_s: float = 112.0,
-    fs_hz: float = 500.0,
-    hr_bpm: float = 75.0,
-    pat_ms: float = 200.0,
-    pressure_token: str = "FORBIDDEN_PRESSURE_444",
-) -> str:
-    """Realistic 112 s synthetic 500 Hz waveform that passes P1-P13 full pipeline."""
-    n = int(round(duration_s * fs_hz))
-    t = np.arange(n, dtype=np.float64) / fs_hz
-    rr_s = 60.0 / hr_bpm
-    r_times = np.arange(0.5, duration_s - 0.5, rr_s)
-    ecg = np.zeros(n, dtype=np.float64)
-    ppg = np.zeros(n, dtype=np.float64)
-    rise_s, fall_s = 0.120, 0.420
-    for r_t in r_times:
-        dt = t - r_t
-        m = np.abs(dt) < 0.08
-        d = dt[m]
-        ecg[m] += 1.2 * np.exp(-0.5 * (d / 0.008) ** 2) - 0.2 * np.exp(
-            -0.5 * ((d - 0.022) / 0.010) ** 2
-        )
-        u = t - (r_t + pat_ms / 1000.0)
-        up = (u >= 0.0) & (u <= rise_s)
-        dn = (u > rise_s) & (u <= rise_s + fall_s)
-        ppg[up] += 0.5 * (1.0 - np.cos(np.pi * u[up] / rise_s))
-        ppg[dn] += 0.5 * (1.0 + np.cos(np.pi * (u[dn] - rise_s) / fall_s))
-    header = "t\tekg\toptical\tpressure\taccel_x\taccel_y\taccel_z"
-    rows = [header]
-    for i in range(n):
-        rows.append(
-            f"{t[i]:.6f}\t{ecg[i]:.5f}\t{ppg[i]:.5f}\t{pressure_token}\t0.0\t0.0\t1.0"
-        )
-    return "\n".join(rows) + "\n"
-
-
-def _register_dev_lists(monkeypatch, osc_sha: str, ausc_sha: str) -> None:
-    monkeypatch.setattr(
-        aurora_mod,
-        "REGISTERED_DEV_LIST_SHA256",
-        {
-            "oscillometric": frozenset({osc_sha}),
-            "auscultatory": frozenset({ausc_sha}),
-        },
-    )
-    monkeypatch.setattr(
-        aurora_mod,
-        "FULL_DEV_LIST_SHA256",
-        {"oscillometric": osc_sha, "auscultatory": ausc_sha},
-    )
-
-
-def _build_synthetic_aurora_dir(
-    root: Path,
-    monkeypatch,
-    *,
-    numeric_bp: bool = False,
-    protocol: str = "oscillometric",
-    full_waveforms: bool = False,
-) -> dict:
-    """Create a synthetic Aurora-BP directory with forbidden sentinels embedded.
-
-    The cuffs of the development group are never read, so they are sentinels even
-    with ``numeric_bp``. ``full_waveforms`` gives 112 s recordings and a fourth person
-    whose return file holds text where a number belongs.
-    """
-    root.mkdir(parents=True, exist_ok=True)
-    prefix = "o" if protocol == "oscillometric" else "a"
-    pid_dev = f"{prefix}00001"
-    pid_eval_1 = f"{prefix}00002"
-    pid_eval_2 = f"{prefix}00003"
-
-    (root / "DataUseAgreement_AuroraBPStudyData.pdf").write_bytes(
-        b"%PDF-1.4 synthetic\n"
-    )
-    (root / "README.md").write_text("# Synthetic Aurora-BP fixture\n", encoding="utf-8")
-    (root / "participants.tsv").write_text(
-        "pid\tage\tgender\n"
-        f"{pid_dev}\tFORBIDDEN_PARTICIPANT_222\tF\n"
-        f"{pid_eval_1}\tFORBIDDEN_PARTICIPANT_222\tM\n"
-        f"{pid_eval_2}\tFORBIDDEN_PARTICIPANT_222\tF\n",
-        encoding="utf-8",
-    )
-    (root / "features.tsv").write_text(
-        "pid\tphase\tmeasurement\trPAT\tdelta_sbp\n"
-        f"{pid_eval_1}\treturn\tSitting arm lap\tFORBIDDEN_FEAT_333\tFORBIDDEN_FEAT_333\n",
-        encoding="utf-8",
-    )
-
-    sbp_dev, dbp_dev = "FORBIDDEN_SBP_991", "FORBIDDEN_DBP_882"
-    sbp_1 = "124.5" if numeric_bp else "FORBIDDEN_SBP_991"
-    dbp_1 = "81.0" if numeric_bp else "FORBIDDEN_DBP_882"
-    sbp_2_bad = "70.0" if numeric_bp else "FORBIDDEN_SBP_991"
-    dbp_2_bad = "90.0" if numeric_bp else "FORBIDDEN_DBP_882"  # SBP < DBP invalid
-    sbp_2_ext = "270.0" if numeric_bp else "FORBIDDEN_SBP_991"
-    dbp_2_ext = "110.0" if numeric_bp else "FORBIDDEN_DBP_882"
-
-    wf_dev_init = (
-        f"measurements_{protocol}/{pid_dev}/{pid_dev}.initial.Sitting arm lap.tsv"
-    )
-    wf_dev_ret = (
-        f"measurements_{protocol}/{pid_dev}/{pid_dev}.return.Sitting arm lap.tsv"
-    )
-    wf_e1_init = (
-        f"measurements_{protocol}/{pid_eval_1}/{pid_eval_1}.initial.Sitting arm lap.tsv"
-    )
-    wf_e1_ret = (
-        f"measurements_{protocol}/{pid_eval_1}/{pid_eval_1}.return.Sitting arm lap.tsv"
-    )
-    wf_e2_init = (
-        f"measurements_{protocol}/{pid_eval_2}/{pid_eval_2}.initial.Sitting arm lap.tsv"
-    )
-    wf_e2_ret = (
-        f"measurements_{protocol}/{pid_eval_2}/{pid_eval_2}.return.Sitting arm lap.tsv"
-    )
-
-    header = (
-        "pid\tphase\tmeasurement\tdate_time\tsbp\tdbp\tobserver1_sbp\t"
-        "duration\tpressure_quality\toptical_quality\twaveform_file_path\twaveforms_generated"
-    )
-    e1_ret_dt = "2018-01-02 10:00:00" if full_waveforms else ""
-    rows = [
-        header,
-        f"{pid_eval_2}\tinitial\tSitting arm lap\t2018-01-01 09:00:00\t{sbp_2_bad}\t{dbp_2_bad}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.82\t{wf_e2_init}\t1",
-        f"{pid_eval_2}\treturn\tSitting arm lap\t2018-01-02 10:30:00\t{sbp_2_ext}\t{dbp_2_ext}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.91\t{wf_e2_ret}\t1",
-        f"{pid_dev}\tinitial\tSitting arm lap\t2018-01-01 08:00:00\t{sbp_dev}\t{dbp_dev}\tFORBIDDEN_OBS_773\t42.5\tFORBIDDEN_PQ_664\t0.88\t{wf_dev_init}\t1",
-        f"{pid_dev}\treturn\tSitting arm lap\t2018-01-02 09:15:00\t{sbp_dev}\t{dbp_dev}\tFORBIDDEN_OBS_773\t44.0\tFORBIDDEN_PQ_664\t0.90\t{wf_dev_ret}\t1",
-        f"{pid_eval_1}\tinitial\tSitting arm lap\t2018-01-01 10:00:00\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.77\t{wf_e1_init}\t1",
-        f"{pid_eval_1}\treturn\tSitting arm lap\t{e1_ret_dt}\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.85\t{wf_e1_ret}\t1",
-        f"{pid_eval_1}\treturn\tSitting arm down\t2018-01-02 11:05:00\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t-1\t\t0",
-    ]
-    broken = {
-        phase: f"measurements_{protocol}/{prefix}00004/{prefix}00004.{phase}.Sitting arm lap.tsv"
-        for phase in ("initial", "return")
-    }
-    if full_waveforms:
-        rows += [
-            f"{prefix}00004\t{phase}\tSitting arm lap\t2018-01-0{day} 08:30:00\t{sbp_1}\t{dbp_1}\tFORBIDDEN_OBS_773\tFORBIDDEN_DUR_NONDEV_555\tFORBIDDEN_PQ_664\t0.80\t{broken[phase]}\t1"
-            for day, phase in enumerate(("initial", "return"), start=1)
-        ]
-    (root / f"measurements_{protocol}.tsv").write_text(
-        "\n".join(rows) + "\n", encoding="utf-8"
-    )
-
-    wf_text = (
-        _full_physiological_waveform_tsv()
-        if full_waveforms
-        else _waveform_tsv(25, 500.0)
-    )
-    zip_path = root / f"measurements_{protocol}.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for member in (
-            wf_dev_init,
-            wf_dev_ret,
-            wf_e1_init,
-            wf_e1_ret,
-            wf_e2_init,
-            wf_e2_ret,
-        ):
-            zf.writestr(member, wf_text)
-        if full_waveforms:
-            zf.writestr(broken["initial"], wf_text)
-            zf.writestr(
-                broken["return"],
-                "t\tekg\toptical\tpressure\taccel_x\taccel_y\taccel_z\n"
-                "0.000\tSECRET_SIGNAL_12345\t1.0\tFORBIDDEN_PRESSURE_444\t0\t0\t1\n",
-            )
-
-    # Counterpart auscultatory protocol (with a valid seated pair when full_waveforms=True).
-    other = "auscultatory" if protocol == "oscillometric" else "oscillometric"
-    a_dev = "a00001"
-    a_eval = "a00002"
-    a_init_wf = (
-        f"measurements_{other}/{a_eval}/{a_eval}.initial.Seated calibration 1.tsv"
-    )
-    a_ret_wf = (
-        f"measurements_{other}/{a_eval}/{a_eval}.return.Temporal seated challenge 1.tsv"
-    )
-    a_sbp = "122.0" if numeric_bp else "FORBIDDEN_SBP_991"
-    a_dbp = "78.0" if numeric_bp else "FORBIDDEN_DBP_882"
-    (root / f"measurements_{other}.tsv").write_text(
-        f"{header}\n"
-        f"{a_dev}\tinitial\tSeated calibration 1\t2018-01-01 08:00:00\t{sbp_dev}\t{dbp_dev}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t\t0\n"
-        f"{a_eval}\tinitial\tCalibration start 1\t2018-01-01 08:05:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t\t0\n"
-        f"{a_eval}\tinitial\tSeated calibration 1\t2018-01-01 08:20:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t{a_init_wf}\t1\n"
-        f"{a_eval}\treturn\tTemporal seated challenge 1\t2018-01-02 09:20:00\t{a_sbp}\t{a_dbp}\tFORBIDDEN_OBS_773\t40.0\tFORBIDDEN_PQ_664\t0.9\t{a_ret_wf}\t1\n",
-        encoding="utf-8",
-    )
-    with zipfile.ZipFile(
-        root / f"measurements_{other}.zip", "w", compression=zipfile.ZIP_DEFLATED
-    ) as zf:
-        zf.writestr(a_init_wf, wf_text)
-        zf.writestr(a_ret_wf, wf_text)
-
-    dev_list_osc = root.parent / f"dev_{protocol}.txt"
-    dev_list_osc.write_bytes(format_dev_pid_list([pid_dev]))
-    dev_list_ausc = root.parent / f"dev_{other}.txt"
-    dev_list_ausc.write_bytes(format_dev_pid_list([a_dev]))
-
-    osc_sha = sha256_bytes_file(dev_list_osc)
-    ausc_sha = sha256_bytes_file(dev_list_ausc)
-    _register_dev_lists(monkeypatch, osc_sha=osc_sha, ausc_sha=ausc_sha)
-
-    return {
-        "protocol": protocol,
-        "pid_dev": pid_dev,
-        "pid_eval_1": pid_eval_1,
-        "pid_eval_2": pid_eval_2,
-        "a_eval": a_eval,
-        "dev_list": dev_list_osc,
-        "dev_list_sha256": osc_sha,
-        "dev_list_ausc": dev_list_ausc,
-        "dev_list_ausc_sha256": ausc_sha,
-    }
-
-
-def _assert_no_forbidden_text(blob: str, sentinels=FORBIDDEN_SENTINELS) -> None:
-    for token in sentinels:
-        assert token not in blob, f"Leaked forbidden sentinel {token!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -346,12 +99,12 @@ def test_split_checked_row_only_extracts_allowlisted_columns():
         line_no=2,
     )
     assert extracted == {"pid": "o00001", "optical_quality": "0.9"}
-    _assert_no_forbidden_text(repr(extracted))
+    assert_no_forbidden_text(repr(extracted))
 
 
 def test_registered_dev_list_only_and_immutable_stage(tmp_path, monkeypatch):
     ds = tmp_path / "aurora_reg"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
 
     # Raw dev_pids kwarg is no longer accepted.
     with pytest.raises(TypeError):
@@ -392,10 +145,10 @@ def test_pre_gate_b_never_reads_or_leaks_forbidden_values(
     tmp_path, monkeypatch, caplog
 ):
     ds = tmp_path / "aurora_bp"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
 
     inv = inventory_aurora_bp(ds, require_all_zenodo_files=True)
-    _assert_no_forbidden_text(json.dumps(inv.to_dict()))
+    assert_no_forbidden_text(json.dumps(inv.to_dict()))
 
     reader = AuroraBPReader(
         ds,
@@ -437,10 +190,10 @@ def test_pre_gate_b_never_reads_or_leaks_forbidden_values(
     assert integrity.passed == 6
     assert integrity.failed == 0
 
-    _assert_no_forbidden_text(repr(catalog))
-    _assert_no_forbidden_text(repr(wf))
-    _assert_no_forbidden_text(json.dumps(integrity.to_dict()))
-    _assert_no_forbidden_text(caplog.text)
+    assert_no_forbidden_text(repr(catalog))
+    assert_no_forbidden_text(repr(wf))
+    assert_no_forbidden_text(json.dumps(integrity.to_dict()))
+    assert_no_forbidden_text(caplog.text)
 
 
 def test_features_tsv_missing_header_is_rejected(tmp_path):
@@ -466,7 +219,7 @@ def test_non_dev_integrity_check_is_structural_only_and_never_parses_signals(
     tmp_path, monkeypatch
 ):
     ds = tmp_path / "aurora_struct"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
     zip_path = ds / "measurements_oscillometric.zip"
     nondev_member = (
         f"measurements_oscillometric/{info['pid_eval_1']}/"
@@ -494,14 +247,14 @@ def test_non_dev_integrity_check_is_structural_only_and_never_parses_signals(
     assert integrity.failed == 0
     blob = json.dumps(integrity.to_dict())
     assert "NONDEV_SIG" not in blob
-    _assert_no_forbidden_text(blob)
+    assert_no_forbidden_text(blob)
 
 
 def test_malformed_rows_never_leak_forbidden_values_in_exceptions(
     tmp_path, monkeypatch
 ):
     ds = tmp_path / "aurora_malformed"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
     tsv_path = ds / "measurements_oscillometric.tsv"
     original = tsv_path.read_text(encoding="utf-8")
 
@@ -516,7 +269,22 @@ def test_malformed_rows_never_leak_forbidden_values_in_exceptions(
         reader.load_catalog()
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__context__ is None
-    _assert_no_forbidden_text(str(exc_info.value))
+    assert_no_forbidden_text(str(exc_info.value))
+
+    # A decoding error keeps the bytes it failed on, so it must not come out at all.
+    tsv_path.write_bytes(original.encode("utf-8") + b"o00099\tFORBIDDEN_SBP_991\xff\n")
+    features = ds / "features_bad.tsv"
+    features.write_bytes(b"pid\tFORBIDDEN_SBP_991\xff\no1\t2\n")
+    for read in (
+        reader.load_catalog,
+        lambda: aurora_mod._blinded_measurement_summary(tsv_path),
+        lambda: inspect_features_header_file(features),
+    ):
+        with pytest.raises(AuroraBPFormatError, match="invalid UTF-8") as exc_info:
+            read()
+        assert exc_info.value.__cause__ is None
+        assert exc_info.value.__context__ is None
+        assert_no_forbidden_text(repr(exc_info.value))
 
     # Forbidden sentinel shifted into allowlisted float column.
     bad_row = (
@@ -529,14 +297,14 @@ def test_malformed_rows_never_leak_forbidden_values_in_exceptions(
         reader.load_catalog()
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__context__ is None
-    _assert_no_forbidden_text(str(exc_info.value))
+    assert_no_forbidden_text(str(exc_info.value))
 
 
 def test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values(
     tmp_path, monkeypatch
 ):
     ds = tmp_path / "aurora_bad_wf"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
     zip_path = ds / "measurements_oscillometric.zip"
     dev_member = (
         f"measurements_oscillometric/{info['pid_dev']}/"
@@ -567,11 +335,11 @@ def test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values(
         reader.read_waveform(dev_rec)
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__context__ is None
-    _assert_no_forbidden_text(str(exc_info.value))
+    assert_no_forbidden_text(str(exc_info.value))
 
     integrity = reader.check_waveform_integrity()
     assert integrity.failure_counts["malformed_row"] >= 1
-    _assert_no_forbidden_text(json.dumps(integrity.to_dict()))
+    assert_no_forbidden_text(json.dumps(integrity.to_dict()))
 
 
 # ---------------------------------------------------------------------------
@@ -581,7 +349,7 @@ def test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values(
 
 def test_stage1_pre_gate_b_blocks_non_dev_waveforms_and_duration(tmp_path, monkeypatch):
     ds = tmp_path / "aurora_s1"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=True)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=True)
 
     reader = AuroraBPReader(ds, "oscillometric", dev_list_path=info["dev_list"])
     catalog = reader.load_catalog()
@@ -631,7 +399,7 @@ def unblinding(tmp_path_factory):
     """
     root = tmp_path_factory.mktemp("unblinding")
     with pytest.MonkeyPatch.context() as patch:
-        info = _build_synthetic_aurora_dir(
+        info = build_synthetic_aurora_dir(
             root / "aurora", patch, numeric_bp=True, full_waveforms=True
         )
         locks = LockedRepo(root / "locks")
@@ -690,7 +458,7 @@ def test_dry_run_reports_counts_by_fixed_words_only(unblinding):
     assert summary.error_type_counts == {"AuroraBPFormatError": 1}
     assert summary.signal_config_id == "C0"
     blob = json.dumps(summary.to_dict())
-    _assert_no_forbidden_text(blob, (*FORBIDDEN_SENTINELS, "SECRET_SIGNAL", "o0000"))
+    assert_no_forbidden_text(blob, (*FORBIDDEN_SENTINELS, "SECRET_SIGNAL", "o0000"))
 
     # Nothing else is open in this stage.
     catalog = reader.load_catalog()
@@ -734,10 +502,11 @@ def test_half_of_the_development_group_opens_nothing_but_its_own_signals(
     half = tmp_path / "tuning_half.txt"
     half.write_bytes(format_dev_pid_list([unblinding.info["pid_dev"]]) + b"o00009\n")
     registered = {
-        "oscillometric": frozenset(
-            {unblinding.info["dev_list_sha256"], sha256_bytes_file(half)}
-        ),
-        "auscultatory": frozenset({unblinding.info["dev_list_ausc_sha256"]}),
+        "oscillometric": {
+            "full": unblinding.info["dev_list_sha256"],
+            "tuning": sha256_bytes_file(half),
+        },
+        "auscultatory": {"full": unblinding.info["dev_list_ausc_sha256"]},
     }
     monkeypatch.setattr(aurora_mod, "REGISTERED_DEV_LIST_SHA256", registered)
     reader = AuroraBPReader(unblinding.data, "oscillometric", dev_list_path=half)
@@ -843,7 +612,7 @@ def test_log_entry_is_on_disk_before_the_first_label(unblinding, counted):
     assert entries[2]["event"] == "counts_written"
     assert entries[2]["counts_file_sha256"] == sha256_bytes_file(counted.path)
     assert counted.output.audit_log_sha256 == sha256_bytes_file(counted.log)
-    _assert_no_forbidden_text(counted.log.read_text("utf-8"))
+    assert_no_forbidden_text(counted.log.read_text("utf-8"))
 
 
 def test_count_phase_does_not_open_labels_twice_for_one_file(unblinding, counted):
@@ -877,8 +646,11 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
     )
     # In the count phase labels and waveforms stay inside the count itself.
     assert all(m.sbp is None for m in count_stage.load_catalog().iter_measurements())
+    # Too few people for the folds, so no level comes with this counts file.
     decision = unblinding.locks.decision(
-        count_stage.gate_c, (counted.path, counted.output.counts_file_sha256)
+        count_stage.gate_c,
+        (counted.path, counted.output.counts_file_sha256),
+        n_source_subjects=1,
     )
     arguments = {
         "dev_list_path": unblinding.info["dev_list"],
@@ -924,10 +696,10 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
     assert len(_log_entries(log)) == entries
 
     reader = AuroraBPReader(unblinding.data, "oscillometric", **arguments)
-    assert reader.decision_level.holm_levels == ("0.0125", "0.025")
+    assert reader.decision_level.reason_code == "no_estimable_subjects"
     last = _log_entries(log)[-1]
     assert last["unblind_phase"] == "unblinded_analysis"
-    assert last["decision_level_status"] == "nominal"
+    assert last["decision_level_status"] == "descriptive_only"
     assert last["typed_sha256"]["decision_level"] == decision[1]
     assert last["decision_osf_check"]["checked_by"] == "annotator_a"
 
@@ -1044,7 +816,7 @@ def test_scored_rows_come_after_the_first_usable_baseline(monkeypatch):
 
 def test_direct_zip_reading_extracts_nothing_to_disk(tmp_path, monkeypatch):
     ds = tmp_path / "aurora_zip"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
     before = sorted(p.relative_to(ds).as_posix() for p in ds.rglob("*"))
 
     reader = AuroraBPReader(ds, "oscillometric", dev_list_path=info["dev_list"])
@@ -1081,7 +853,7 @@ def test_dev_pid_draw_determinism_and_list_sha256(tmp_path):
 
 def test_inventory_hashes_and_single_source_guard(tmp_path, monkeypatch):
     ds = tmp_path / "aurora_inv"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
 
     inv = inventory_aurora_bp(ds, require_all_zenodo_files=True)
     assert inv.missing_expected_files == ()
@@ -1126,7 +898,7 @@ def test_inventory_cli_script_writes_lf_json_and_refuses_overwrite(
     from scripts.inventory_aurora_bp import main as cli_main
 
     ds = tmp_path / "aurora_cli"
-    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    info = build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
     out = tmp_path / "inv_report.json"
 
     rc = cli_main(
@@ -1148,7 +920,7 @@ def test_inventory_cli_script_writes_lf_json_and_refuses_overwrite(
     raw_bytes = out.read_bytes()
     assert b"\r\n" not in raw_bytes
     raw = raw_bytes.decode("utf-8")
-    _assert_no_forbidden_text(raw)
+    assert_no_forbidden_text(raw)
     report = json.loads(raw)
     assert report["schema_version"] == "aurora-bp-inventory-v1"
     assert report["waveform_integrity"]["passed"] == 6

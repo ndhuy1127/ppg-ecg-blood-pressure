@@ -39,6 +39,7 @@ from software.data_io.paper1_guard import (
     verify_osf_check,
     verify_release_record,
 )
+from software.evaluation.paper1_boundary import SearchState, boundary_entry
 from tests.paper1_lock_fixture import (
     CODE_PATH,
     CONFIG_PATH,
@@ -47,7 +48,9 @@ from tests.paper1_lock_fixture import (
     LockedRepo,
     counts_block,
     make_boundaries,
+    make_diagnostics,
     make_size_runs,
+    searched_grid,
     size_runs_from,
 )
 
@@ -235,6 +238,7 @@ def test_gate_c_gives_what_runs(locked):
         ({"dataset": "cas_bp"}, "is for dataset 'cas_bp'"),
         ({"dataset": DROP}, "is for dataset None"),
         ({"signal_config_path": DROP}, "needs its path"),
+        ({"source_pool_sha256": DROP}, "source_pool_sha256"),
         ({"signal_config_sha256": "0" * 64}, "Signal config SHA-256 mismatch"),
         ({"code_files": {}}, "non-empty 'code_files'"),
         ({"code_files": {CODE_PATH: "0" * 64}}, "Code file SHA-256 mismatch"),
@@ -514,6 +518,7 @@ def test_decision_rule_at_its_limits():
         (lambda runs: runs[0].update(a=0.025), "Invalid size_runs level"),
         (lambda runs: runs[0].update(rho=0.3), "Invalid size_runs rho"),
         (lambda runs: runs[0].update(n_reject=True), "Invalid size_runs n_reject"),
+        (lambda runs: runs[0].update(pid="o00001"), "exactly the fields"),
     ],
 )
 def test_an_incomplete_or_edited_table_is_refused(change, message):
@@ -536,29 +541,18 @@ ALPHA_PRIME_RUNS = make_size_runs(
     {"0.005": 10, "0.01": 25, "0.02": 45, "0.0225": 60, "0.025": 80},
     {"0.005": 10, "0.01": 25, "0.02": 45, "0.0225": 60},
 )
-STOPPED = {
-    "status": "descriptive_only",
-    "alpha_one_sided": None,
-    "holm_levels": None,
-    "size_runs": None,
-    "criteria": None,
-    "alpha_prime_search": None,
-}
 
 
 def check_decision(shared, *, acceptance="passed", counts=None, **changes):
     gate_c = shared.gate_c[acceptance]
     counts = counts or shared.counts[acceptance]
-    size_runs = changes.get("size_runs")
-    path, digest = shared.repo.decision(
-        gate_c, counts, **{"size_runs": size_runs, **changes}
-    )
-    if "size_runs" in changes and size_runs is None:
-        # The builder fills in a complete run; take it out again.
-        payload = json.loads(path.read_text("utf-8")) | {"size_runs": None}
-        path, digest = shared.repo.save("decision", payload)
+    path, digest = shared.repo.decision(gate_c, counts, **changes)
     return verify_decision_level(
-        path, expected_sha256=digest, gate_c=gate_c, counts_file_path=counts[0]
+        path,
+        expected_sha256=digest,
+        gate_c=gate_c,
+        counts_file_path=counts[0],
+        n_development=28,
     )
 
 
@@ -592,10 +586,14 @@ def test_a_valid_decision_file_gives_the_levels(shared):
         ({"n_rows": 3}, "n_rows is 3"),
         ({"n_with_rows": 3}, "n_with_rows is 3"),
         ({"n_source_subjects": 0}, "n_source_subjects 0 disagrees"),
-        ({"boundaries": make_boundaries()[:7]}, "all 8 boundaries"),
-        ({"boundaries": make_boundaries(bracketed=False)}, "all 8 boundaries"),
-        ({"boundaries": None}, "must be a list"),
+        ({"n_source_subjects": 29}, "development group of 28"),
+        ({"boundaries": make_boundaries()[:7]}, "must be the 8 entries"),
+        ({"boundaries": make_boundaries()[::-1]}, "must be the 8 entries"),
+        ({"boundaries": make_boundaries(bracketed=False)}, "leave_largest_source_out"),
+        ({"boundaries": None}, "must be the 8 entries"),
         ({"diagnostics": DROP}, "missing \\['diagnostics'\\]"),
+        ({"diagnostics": {}}, "'diagnostics' needs exactly"),
+        ({"diagnostics": None}, "'diagnostics' needs exactly"),
         ({"comment": "ok"}, "unknown \\['comment'\\]"),
     ],
 )
@@ -612,34 +610,170 @@ def test_one_changed_number_inside_the_criteria_is_refused(shared):
         check_decision(shared, criteria=criteria)
 
 
-@pytest.mark.parametrize(
-    ("reason", "fields"),
-    [
-        ("empty_source_pool", {"boundaries": None, "n_source_subjects": 0}),
-        ("no_estimable_subjects", {"boundaries": None}),
+def edited_boundaries(place, **changes):
+    boundaries = make_boundaries()
+    boundaries[place].update(changes)
+    return boundaries
+
+
+def test_every_boundary_is_searched_again_on_its_grid(shared):
+    c_row, k_row = make_boundaries()[:2]
+    assert (c_row["c"], c_row["k"], c_row["bracket_lower_value"]) == (1.4, 1.0, 1.0)
+    assert (k_row["c"], k_row["k"], k_row["bracket_lower_value"]) == (1.4, 0.8, 0.5)
+    without_u = [{**row, "stage": "coarse"} for row in c_row["grid"][:-1]]
+    for place, changes, message in (
+        (0, {"c": 1.3}, "differs from the search on its grid"),
+        (0, {"k": 0.5}, "differs from the search on its grid"),
+        (0, {"parameter": "k"}, "differs from the search on its grid"),
+        (0, {"bracket_lower_value": None}, "differs from the search on its grid"),
+        (0, {"estimate": 0.0}, "differs from the search on its grid"),
+        (0, {"sign_changes": 3}, "differs from the search on its grid"),
+        (0, {"note": "ok"}, "differs from the search on its grid"),
+        (1, {"c": 1.3}, "differs from the search on its grid"),
+        (0, {"grid": c_row["grid"][:-1]}, "fine grid is not 1.0 to 1.5 in 6 points"),
+        (0, {"grid": without_u}, "end of the search|grid is not"),
+        (0, {"grid": k_row["grid"]}, "the coarse grid is not 0.0 to 3.0"),
+        (0, {"grid": []}, "the coarse grid"),
+        (0, {"grid": None}, "each with its grid"),
+        (0, {"rho": 0.6}, "must be the 8 entries"),
+        (5, {"leave_largest_source_out": None}, "leave_largest_source_out"),
         (
-            "boundary_not_bracketed",
-            {"boundaries": make_boundaries(bracketed=False)},
+            5,
+            {"leave_largest_source_out": {"value": 0.7, "estimate": 0, "mc_se": 0}},
+            "leave_largest_source_out",
         ),
-    ],
+    ):
+        with pytest.raises(LockManifestError, match=message):
+            check_decision(shared, boundaries=edited_boundaries(place, **changes))
+    # Copied from the grid, so not a hair away from it.
+    bound = make_boundaries()[0]["mc_upper95"] + 4e-10
+    with pytest.raises(LockManifestError, match="differs from the search on its grid"):
+        check_decision(shared, boundaries=edited_boundaries(0, mc_upper95=bound))
+    # With one source there is nobody to leave out.
+    alone = make_boundaries()
+    for entry in alone:
+        entry["leave_largest_source_out"] = None
+    check_decision(shared, boundaries=alone, n_source_subjects=1)
+    with pytest.raises(LockManifestError, match="leave_largest_source_out"):
+        check_decision(shared, n_source_subjects=1)
+
+
+def test_diagnostics_fit_the_counts_and_the_size_runs(shared):
+    with pytest.raises(LockManifestError, match="the counts file gives 48"):
+        check_decision(shared, diagnostics=make_diagnostics(47))
+    with pytest.raises(LockManifestError, match="not the one of the Gate C manifest"):
+        other = {**make_diagnostics(48), "source_pool_sha256": "b" * 64}
+        check_decision(shared, diagnostics=other)
+    for changes in (
+        {"sd_sum_ppg_features": -1.0},
+        {"sd_sum_ppg_features": 4.1},  # of four z-scores
+        {"r2_pat_on_ppg_and_time": 1.5},
+        {"elapsed_seconds": 0},
+    ):
+        with pytest.raises(LockManifestError, match="impossible value"):
+            check_decision(shared, diagnostics={**make_diagnostics(48), **changes})
+    constant_pat = {**make_diagnostics(48), "r2_pat_on_ppg_and_time": None}
+    check_decision(shared, diagnostics=constant_pat)
+    # 10 rejections of each outcome at a = 0.005 leave room for 20 false claims at
+    # alpha = 0.01, the smallest level, in both seed sets.
+    runs = {"size_runs": make_size_runs({"0.005": 10}, {"0.005": 10})}
+    check_decision(shared, **runs, diagnostics=make_diagnostics(48, false_claims=20))
+    for diagnostics in (
+        make_diagnostics(48, false_claims=21),
+        make_diagnostics(48, false_claims=None),
+    ):
+        with pytest.raises(LockManifestError, match="false"):
+            check_decision(shared, **runs, diagnostics=diagnostics)
+    # Never more than one false claim a run, however many rejections there are.
+    many = {"size_runs": make_size_runs({"0.005": 1500}, {"0.005": 1500})}
+    check_decision(shared, **many, diagnostics=make_diagnostics(48, false_claims=2000))
+    with pytest.raises(LockManifestError, match="at most 2000"):
+        check_decision(
+            shared, **many, diagnostics=make_diagnostics(48, false_claims=2001)
+        )
+    # A claim at one level is a claim at every larger one.
+    fewer = make_diagnostics(48, false_claims=20)
+    assert fewer["false_claims"][0]["alpha"] == "0.025"
+    fewer["false_claims"][0]["n_false"] = 19
+    with pytest.raises(LockManifestError, match="n_false goes down .* to 0.025"):
+        check_decision(shared, **runs, diagnostics=fewer)
+
+
+@pytest.mark.parametrize(
+    "reason", ["empty_source_pool", "boundary_not_bracketed", "no_estimable_subjects"]
 )
-def test_a_run_that_stopped_early_is_descriptive_only(shared, reason, fields):
-    stopped = {**STOPPED, "reason_code": reason, **fields}
-    assert not check_decision(shared, **stopped).allows_confirmatory_tests
+def test_a_run_that_stopped_early_is_descriptive_only(shared, reason):
+    counts = shared.counts["passed"]
+    if reason == "no_estimable_subjects":
+        few = {f"o{i}": [1] for i in range(10)}
+        counts = shared.repo.counts(
+            shared.gate_c["passed"],
+            protocols={"auscultatory": [], "oscillometric": counts_block(few)},
+        )
+    stopped = {"counts": counts, "stopped": reason}
+    level = check_decision(shared, **stopped)
+    assert level.reason_code == reason and not level.allows_confirmatory_tests
     # Results next to a reason that says they were never computed.
     with pytest.raises(LockManifestError, match="Early-stop"):
-        check_decision(shared, **{**stopped, "size_runs": make_size_runs()})
+        check_decision(shared, **stopped, criteria=[])
     with pytest.raises(LockManifestError, match="Early-stop"):
-        check_decision(shared, **{**stopped, "status": "nominal"})
+        check_decision(shared, **stopped, status="nominal")
+    with pytest.raises(LockManifestError, match="boundary search|leave_largest"):
+        check_decision(shared, **stopped, boundaries=make_boundaries())
+    with pytest.raises(LockManifestError, match="diagnostics|false_claims"):
+        check_decision(shared, **stopped, diagnostics=make_diagnostics(48))
+
+
+def test_the_folds_of_the_counts_file_say_who_can_be_estimated(shared):
+    # Sixty people with rows: this reason is not true.
+    with pytest.raises(LockManifestError, match="folds give 48 people a prediction"):
+        check_decision(shared, stopped="no_estimable_subjects")
+    # Nobody has a row, and still a level.
+    nobody = shared.repo.counts(
+        shared.gate_c["passed"],
+        protocols={
+            "auscultatory": [],
+            "oscillometric": counts_block({f"o{i:02d}": [0] for i in range(60)}),
+        },
+    )
+    assert check_decision(shared, counts=nobody).reason_code == "no_estimable_subjects"
+    complete = json.loads(
+        shared.repo.decision(shared.gate_c["passed"], shared.counts["passed"])[
+            0
+        ].read_text("utf-8")
+    )
+    changes = {
+        key: value
+        for key, value in complete.items()
+        if key not in ("counts_file_sha256", "n_subjects", "n_with_rows", "n_rows")
+    }
+    with pytest.raises(LockManifestError, match="folds give 0 people a prediction"):
+        check_decision(shared, counts=nobody, **changes)
+
+
+def test_a_search_that_stops_at_scenario_1_never_runs_scenario_2(shared):
+    boundaries = make_boundaries(bracketed=False)
+    flat, state = searched_grid(0.0, "c")
+    boundaries[0] = boundary_entry(0.0, "sbp", 1, flat, state, None)
+    stopped = {"stopped": "boundary_not_bracketed"}
+    with pytest.raises(LockManifestError, match="not to be run"):
+        check_decision(shared, **stopped, boundaries=boundaries)
+    for place in (1, 3, 5, 7):
+        entry = boundaries[place]
+        boundaries[place] = boundary_entry(
+            entry["rho"], entry["outcome"], 2, [], SearchState(), None
+        )
+    check_decision(shared, **stopped, boundaries=boundaries)
+    # Every boundary found, and still the reason that one was not.
+    found = make_boundaries()
+    for entry in found:
+        entry["leave_largest_source_out"] = None
+    with pytest.raises(LockManifestError, match="0 of 8 are not bracketed"):
+        check_decision(shared, **stopped, boundaries=found)
 
 
 def test_failed_technical_acceptance_leaves_only_the_descriptive_report(shared):
-    failed = {
-        **STOPPED,
-        "reason_code": "technical_acceptance_failed",
-        "boundaries": None,
-        "n_source_subjects": None,
-    }
+    failed = {"stopped": "technical_acceptance_failed"}
     failing = {"acceptance": "holdout_check_failed"}
     assert not check_decision(shared, **failing, **failed).allows_confirmatory_tests
     # A signal config that failed cannot come with a level, and one that passed

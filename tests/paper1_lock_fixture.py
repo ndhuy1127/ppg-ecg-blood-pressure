@@ -21,6 +21,7 @@ import numpy as np
 from software._provenance import text_file_sha256
 from software.data_io.aurora_bp import SEED_OUTER
 from software.data_io.paper1_guard import (
+    ALPHA_PRIME_HALF_MAP,
     COUNTS_PROTOCOLS,
     DECISION_LEVEL_SCHEMA,
     DECISION_PROTOCOL,
@@ -41,7 +42,12 @@ from software.data_io.paper1_guard import (
     decision_from_size_runs,
     write_canonical_json,
 )
-from software.evaluation.paper1_models import outer_folds
+from software.evaluation.paper1_boundary import (
+    PARAMETERS,
+    boundary_entry,
+    search_state,
+)
+from software.evaluation.paper1_models import outer_folds, plan_folds
 from software.feature_extraction.paper1_aurora import (
     PAPER1_CONFIGS,
     signal_config_payload,
@@ -147,6 +153,7 @@ class LockedRepo:
         config: str = CONFIG_PATH,
         **changes,
     ) -> tuple[Path, str]:
+        """``source_pool_sha256`` is the one of ``make_diagnostics``."""
         gate_b_path, gate_b_sha = self.gate_b()
         signal_path, signal_sha = signal or self.signal_config()
         return self.save(
@@ -163,6 +170,7 @@ class LockedRepo:
                 "effective_config_sha256": self.sha(config),
                 "signal_config_path": signal_path.name,
                 "signal_config_sha256": signal_sha,
+                "source_pool_sha256": "a" * 64,
                 "code_commit": self.head(),
                 "code_files": {CODE_PATH: self.sha(CODE_PATH)},
                 "env_lock_path": ENV_PATH,
@@ -185,7 +193,7 @@ class LockedRepo:
         )
 
     def counts(self, gate_c: VerifiedGateC, **changes) -> tuple[Path, str]:
-        """Three people of each protocol, two of them with a scored row."""
+        """Sixty people of each protocol, every fifth of them without a scored row."""
         return self.save(
             "counts",
             {
@@ -195,7 +203,7 @@ class LockedRepo:
                 "git_commit": gate_c.code_commit,
                 "protocols": {
                     protocol: counts_block(
-                        {f"{protocol[0]}{i:05d}": [int(i < 2)] for i in range(3)}
+                        {f"{protocol[0]}{i:05d}": [int(i % 5 > 0)] for i in range(60)}
                     )
                     for protocol in COUNTS_PROTOCOLS[gate_c.dataset]
                 },
@@ -208,15 +216,54 @@ class LockedRepo:
         gate_c: VerifiedGateC,
         counts: tuple[Path, str],
         *,
+        stopped: str | None = None,
         size_runs: list[dict] | None = None,
         **changes,
     ) -> tuple[Path, str]:
-        """A decision file for ``counts``; a complete run unless changed."""
+        """A decision file for ``counts``: a complete run with ``size_runs``, or one
+        that ended early with the reason code ``stopped`` (by itself when nobody in
+        the counts file gets a prediction)."""
         protocol = DECISION_PROTOCOL[gate_c.dataset]
         block = json.loads(counts[0].read_text("utf-8"))["protocols"][protocol]
-        rows = [sum(person["scored_rows_by_day"]) for person in block]
-        size_runs = size_runs or make_size_runs()
-        decision = decision_from_size_runs(size_runs)
+        rows = {person["pid"]: sum(person["scored_rows_by_day"]) for person in block}
+        seeds = gate_c.rules.config["seeds"]
+        n_estimable = plan_folds(
+            [pid for pid, n in rows.items() if n],
+            outer_folds(rows, seeds["outer"]),
+            seeds["inner"],
+        ).n_predicted
+        if stopped is None and not n_estimable:
+            stopped = "no_estimable_subjects"
+        if stopped is None:
+            size_runs = size_runs or make_size_runs()
+            decision = decision_from_size_runs(size_runs)
+            result = {
+                "boundaries": make_boundaries(),
+                "size_runs": size_runs,
+                "criteria": list(decision.criteria),
+                "alpha_prime_search": decision.alpha_prime_search,
+                "diagnostics": make_diagnostics(n_estimable),
+                "status": decision.status,
+                "reason_code": decision.reason_code,
+                "alpha_one_sided": decision.alpha_one_sided,
+                "holm_levels": decision.holm_levels and list(decision.holm_levels),
+            }
+        else:
+            result = {
+                "boundaries": None,
+                "size_runs": None,
+                "criteria": None,
+                "alpha_prime_search": None,
+                "diagnostics": None,
+                "status": "descriptive_only",
+                "reason_code": stopped,
+                "alpha_one_sided": None,
+                "holm_levels": None,
+            }
+            if stopped == "boundary_not_bracketed":
+                result["boundaries"] = make_boundaries(bracketed=False)
+                result["diagnostics"] = make_diagnostics(n_estimable, false_claims=None)
+        n_source = {"technical_acceptance_failed": None, "empty_source_pool": 0}
         return self.save(
             "decision",
             {
@@ -228,20 +275,10 @@ class LockedRepo:
                 "git_commit": gate_c.code_commit,
                 "seeds": EXPECTED_SEEDS,
                 "n_subjects": len(rows),
-                "n_with_rows": sum(n > 0 for n in rows),
-                "n_rows": sum(rows),
-                "n_source_subjects": 40,
-                "boundaries": make_boundaries(),
-                "size_runs": size_runs,
-                "criteria": list(decision.criteria),
-                "alpha_prime_search": decision.alpha_prime_search,
-                "diagnostics": {},
-                "status": decision.status,
-                "reason_code": decision.reason_code,
-                "alpha_one_sided": decision.alpha_one_sided,
-                "holm_levels": (
-                    None if decision.holm_levels is None else list(decision.holm_levels)
-                ),
+                "n_with_rows": sum(n > 0 for n in rows.values()),
+                "n_rows": sum(rows.values()),
+                "n_source_subjects": n_source.get(stopped, 20),
+                **result,
             },
             changes,
         )
@@ -256,16 +293,69 @@ def counts_block(rows_by_day: Mapping[str, list[int]], **extra) -> list[dict]:
     ]
 
 
+def searched_grid(slope: float, parameter: str, n_runs: int = SIZE_N_RUNS):
+    """``(grid, end state)`` of a search on theta = 0.3 - slope x value."""
+    size = json.loads((REPO / CONFIG_PATH).read_text("utf-8"))["type_one_error"]
+    steps, z, se = size["grid"][parameter], size["z_one_sided"], 0.01
+    grid = []
+    while (state := search_state(grid, steps)).stage is not None:
+        for value in state.values:
+            estimate = 0.3 - slope * value
+            grid.append(
+                {
+                    "stage": state.stage,
+                    "value": value,
+                    "n_runs": n_runs,
+                    "estimate": estimate,
+                    "mc_se": se,
+                    "mc_lower95": estimate - z * se,
+                    "mc_upper95": estimate + z * se,
+                }
+            )
+    return grid, state
+
+
 def make_boundaries(*, bracketed: bool = True) -> list[dict]:
     """The eight boundaries; with ``bracketed=False`` the last one is not found."""
-    boundaries = [
-        {"rho": rho, "outcome": outcome, "scenario": scenario, "bracketed": True}
-        for rho in EXPECTED_RHOS
-        for outcome in EXPECTED_OUTCOMES
-        for scenario in EXPECTED_SCENARIOS
-    ]
-    boundaries[-1]["bracketed"] = bracketed
+    boundaries = []
+    for rho in EXPECTED_RHOS:
+        for outcome in EXPECTED_OUTCOMES:
+            c = None
+            for scenario in EXPECTED_SCENARIOS:
+                last = not bracketed and (rho, outcome, scenario) == (0.6, "dbp", 2)
+                slope = 0.0 if last else {1: 0.24, 2: 0.4}[scenario]
+                grid, state = searched_grid(slope, PARAMETERS[scenario])
+                entry = boundary_entry(rho, outcome, scenario, grid, state, c)
+                c = entry["c"]
+                if bracketed:
+                    entry["leave_largest_source_out"] = {
+                        "value": state.value,
+                        "estimate": 0.001,
+                        "mc_se": 0.01,
+                    }
+                boundaries.append(entry)
     return boundaries
+
+
+def make_diagnostics(n_estimable: int, *, false_claims: int | None = 0) -> dict:
+    """``false_claims`` is the same count everywhere; None after an early stop."""
+    keys = [
+        {"seed_set": seed_set, "rho": rho, "scenario": scenario, "alpha": alpha}
+        for seed_set in EXPECTED_SEED_SETS
+        for rho in EXPECTED_RHOS
+        for scenario in EXPECTED_SCENARIOS
+        for alpha in ALPHA_PRIME_HALF_MAP
+    ]
+    return {
+        "sd_sum_ppg_features": 2.0,
+        "r2_pat_on_ppg_and_time": 0.3,
+        "n_estimable_subjects": n_estimable,
+        "source_pool_sha256": "a" * 64,
+        "false_claims": None
+        if false_claims is None
+        else [{**key, "n_runs": SIZE_N_RUNS, "n_false": false_claims} for key in keys],
+        "elapsed_seconds": 100.0,
+    }
 
 
 _upper = lru_cache(maxsize=None)(clopper_pearson_upper_95)

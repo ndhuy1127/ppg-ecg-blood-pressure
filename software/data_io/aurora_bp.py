@@ -39,7 +39,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import math
 import os
@@ -67,6 +68,7 @@ from software.data_io.paper1_guard import (
     check_unmask_counts,
     claim_dataset_source,
     hash_bytes_file,
+    is_count,
     is_hex_sha256,
     load_signal_config,
     resolve_effective_rules,
@@ -95,35 +97,22 @@ PROTOCOL_PID_PREFIX = {"auscultatory": "a", "oscillometric": "o"}
 # SAP paper 1 section 6: locked outer-fold seed.
 SEED_OUTER = 20261209
 
-# Registered dev/tune/holdout PID list SHA-256 digests (SAP sections 3.1 & 5).
-REGISTERED_DEV_LIST_SHA256: dict[str, frozenset[str]] = {
-    "oscillometric": frozenset(
-        {
-            # Full dev set (28 subjects, SAP section 3.1)
-            "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
-            # Tuning half (14 subjects, SAP section 5, 2026-12-17)
-            "50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3",
-            # Holdout half (14 subjects, SAP section 5, 2026-12-17)
-            "3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8",
-        }
-    ),
-    "auscultatory": frozenset(
-        {
-            # Full dev set (34 subjects, SAP section 3.1)
-            "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
-            # Tuning half (17 subjects, SAP section 5, 2026-12-17)
-            "b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c",
-            # Holdout half (17 subjects, SAP section 5, 2026-12-17)
-            "fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc",
-        }
-    ),
-}
-
-# The whole group. From Gate B on nothing else will do: with half a list the other
-# half would count as scored people (SAP section 2, 2026-12-23).
-FULL_DEV_LIST_SHA256 = {
-    "oscillometric": "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
-    "auscultatory": "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
+# SHA-256 of the registered PID lists of the development group: all of it (28
+# oscillometric and 34 auscultatory people, SAP section 3.1), and its tuning and
+# holdout halves (14 and 17 people each, SAP section 5, 2026-12-17). A run that scores
+# people takes "full" only: with half a list the other half would count as scored
+# people (SAP section 2, 2026-12-23).
+REGISTERED_DEV_LIST_SHA256: dict[str, dict[str, str]] = {
+    "oscillometric": {
+        "full": "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
+        "tuning": "50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3",
+        "holdout": "3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8",
+    },
+    "auscultatory": {
+        "full": "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
+        "tuning": "b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c",
+        "holdout": "fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc",
+    },
 }
 
 # Primary RQ-A baseline & scored measurement labels (SAP paper 1 section 3.2).
@@ -270,7 +259,8 @@ def load_dev_pid_list(
     target = Path(path)
     if not target.is_file():
         raise InventoryError(f"Dev PID list file not found: {target}")
-    actual_sha = sha256_bytes_file(target)
+    raw = target.read_bytes()  # once: the people read are the people hashed
+    actual_sha = hashlib.sha256(raw).hexdigest()
     if expected_sha256 is not None:
         if not is_hex_sha256(expected_sha256):
             raise InventoryError(
@@ -284,23 +274,15 @@ def load_dev_pid_list(
     if require_registered:
         if protocol not in REGISTERED_DEV_LIST_SHA256:
             raise ValueError(f"Unknown protocol for registered dev list: {protocol!r}")
-        if actual_sha not in REGISTERED_DEV_LIST_SHA256[protocol]:
+        if actual_sha not in REGISTERED_DEV_LIST_SHA256[protocol].values():
             raise BlindingViolationError(
                 f"Dev PID list SHA-256 {actual_sha} is not a registered list for "
                 f"protocol {protocol!r} (SAP paper 1 sections 2, 3.1 and 5)"
             )
-    utf8_failed = False
-    raw_text = ""
-    try:
-        raw_text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        utf8_failed = True
-    if utf8_failed:
-        raise AuroraBPFormatError("Could not read dev PID list as UTF-8")
-
     pids: list[str] = []
     seen: set[str] = set()
-    for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
+    lines = _decode_utf8(raw, "dev_list").splitlines()
+    for line_no, raw_line in enumerate(lines, start=1):
         token = raw_line.strip()
         if not token:
             continue
@@ -691,7 +673,10 @@ class DryRunSummary:
     """Aggregate-only Gate C dry-run summary on synthetic labels (SAP section 2).
 
     ``subjects_scored`` is n_C of the type I error check: people of the primary
-    scored set before the valid-cuff rule (SAP section 7).
+    scored set before the valid-cuff rule (SAP section 7). The file made from it is
+    posted, so anything but totals that agree, under fixed words, is refused here,
+    when it is made and when it is read back. An error is known by its type name, in
+    which a digit, as in the id of a person, has no place.
     """
 
     protocol: str
@@ -708,6 +693,31 @@ class DryRunSummary:
     flag_counts: Mapping[str, int]
     error_type_counts: Mapping[str, int]
     elapsed_seconds: float
+
+    def __post_init__(self) -> None:
+        tables = (self.status_counts, self.flag_counts, self.error_type_counts)
+        people = [
+            self.subjects_total,
+            self.subjects_with_seated_row,
+            self.subjects_with_baseline,
+            self.subjects_scored,
+        ]
+        if not (
+            all(isinstance(table, Mapping) for table in tables)
+            and all(is_count(n) for table in tables for n in table.values())
+            and all(map(is_count, (*people, self.rows_scored, self.rows_processed)))
+            and people == sorted(people, reverse=True)
+            and set(self.status_counts) <= set(DRY_RUN_STATUSES)
+            and set(self.flag_counts) <= set(DRY_RUN_FLAGS)
+            and all(name.replace("_", "").isalpha() for name in self.error_type_counts)
+            and sum(self.status_counts.values()) == self.rows_processed
+            and sum(self.error_type_counts.values())
+            == self.status_counts.get("error", 0)
+        ):
+            raise BlindingViolationError(
+                "A dry run gives totals under its fixed words, and nothing else (SAP "
+                "paper 1 section 2)"
+            )
 
     def to_dict(self) -> dict:
         return strict_json(
@@ -832,6 +842,17 @@ def count_participants_file(participants_path: str | os.PathLike[str]) -> int:
     return count
 
 
+def _decode_utf8(raw: bytes, context_name: str) -> str:
+    """Text of ``raw``. A ``UnicodeDecodeError`` keeps the bytes it failed on, which
+    may be blood pressure, so it never leaves here, not even as a context (SAP
+    section 2)."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    raise AuroraBPFormatError(f"{context_name}: invalid UTF-8 bytes")
+
+
 def _reads_as_number(text: str) -> bool:
     try:
         float(text)
@@ -851,8 +872,8 @@ def inspect_features_header_file(
     target = Path(features_path)
     if not target.is_file():
         raise InventoryError(f"features.tsv not found: {target}")
-    with target.open("r", encoding="utf-8", errors="strict") as handle:
-        first_line = handle.readline()
+    with target.open("rb") as handle:
+        first_line = _decode_utf8(handle.readline(), "features.tsv:1")
     cleaned = _strip_line_ending(first_line).lstrip("\ufeff")
     if not cleaned or not cleaned.strip():
         raise AuroraBPFormatError("features.tsv:1: empty header")
@@ -873,7 +894,8 @@ def _blinded_measurement_summary(tsv_path: Path) -> dict[str, object]:
     row_count = 0
     waveforms_generated_count = 0
     context = tsv_path.name
-    with tsv_path.open("r", encoding="utf-8", errors="strict") as handle:
+    text = _decode_utf8(tsv_path.read_bytes(), context)
+    with io.StringIO(text, newline=None) as handle:
         header_line = handle.readline()
         if not header_line:
             raise AuroraBPFormatError(f"{context}:1: empty file")
@@ -1101,6 +1123,7 @@ class ScoredRow:
     record: MeasurementRecord
     features: WindowFeatureResult
     delta: DeltaFeatureResult
+    days: float  # from the baseline to this row, the time variable of section 3.2
 
 
 @dataclass(frozen=True)
@@ -1153,7 +1176,8 @@ def select_scored_rows(
             continue
         delta = compute_delta_features(baseline_features, features)
         if delta.has_primary_features:
-            rows.append(ScoredRow(record, features, delta))
+            days = (record.date_time - baseline.date_time) / timedelta(days=1)
+            rows.append(ScoredRow(record, features, delta, days))
     return ScoredSet(baseline, baseline_features, tuple(rows))
 
 
@@ -1231,7 +1255,7 @@ class AuroraBPReader:
         )
         if (
             stage != AccessStage.PRE_GATE_B
-            and dev_list_sha != FULL_DEV_LIST_SHA256[protocol]
+            and dev_list_sha != REGISTERED_DEV_LIST_SHA256[protocol]["full"]
         ):
             raise BlindingViolationError(
                 f"{stage.value} needs the list of the whole development group; with a "
@@ -1336,6 +1360,7 @@ class AuroraBPReader:
                     expected_sha256=expected_decision_level_sha256,
                     gate_c=gate_c,
                     counts_file_path=counts_file_path,
+                    n_development=len(dev_pids),
                 )
                 osf_check = verify_osf_check(
                     decision_osf_check,
@@ -1426,7 +1451,8 @@ class AuroraBPReader:
                 f"Labels cannot be read in stage {self.stage.value!r} (SAP paper 1 "
                 "section 2)"
             )
-        source_sha = sha256_bytes_file(self.measurements_path)
+        raw = self.measurements_path.read_bytes()
+        source_sha = hashlib.sha256(raw).hexdigest()
         context = self.measurements_path.name
         prefix = PROTOCOL_PID_PREFIX[self.protocol]
 
@@ -1440,9 +1466,7 @@ class AuroraBPReader:
         by_pid_phase: dict[str, dict[str, list[MeasurementRecord]]] = {}
         total_rows = 0
 
-        with self.measurements_path.open(
-            "r", encoding="utf-8", errors="strict"
-        ) as handle:
+        with io.StringIO(_decode_utf8(raw, context), newline=None) as handle:
             header_line = handle.readline()
             if not header_line:
                 raise AuroraBPFormatError(f"{context}:1: empty measurements TSV")
@@ -1794,6 +1818,12 @@ class AuroraBPReader:
             namelist_set = frozenset(zf.namelist())
             return self._read_waveform_from_zip(zf, namelist_set, record)
 
+    def read_window_features(self, record: MeasurementRecord) -> WindowFeatureResult:
+        """The locked pipeline on a waveform that ``read_waveform`` may give out."""
+        self._check_direct_waveform_access(record.pid)
+        with zipfile.ZipFile(self.zip_path, "r") as zf:
+            return self._window_features(zf, frozenset(zf.namelist()), record)
+
     def check_waveform_integrity(
         self,
         records: Iterable[MeasurementRecord] | None = None,
@@ -2036,13 +2066,6 @@ class AuroraBPReader:
                 scored_people += bool(selected.rows)
                 rows_scored += len(selected.rows)
 
-        unknown = (set(status_counts) - set(DRY_RUN_STATUSES)) | (
-            set(flag_counts) - set(DRY_RUN_FLAGS)
-        )
-        if unknown:
-            raise BlindingViolationError(
-                "The dry run produced a word outside its fixed vocabulary"
-            )
         return DryRunSummary(
             protocol=self.protocol,
             seed=int(seed),

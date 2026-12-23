@@ -7,9 +7,9 @@ on the file says nothing about the code, so ``check_analysis_config`` compares t
 two value by value and refuses the config in force when one differs. The Aurora-BP
 reader calls it from Gate B on.
 
-Values that no code uses yet (the simulation of section 7, the endpoints of section
-4.3, delta) have no constant here on purpose: the code that needs them reads them
-from the config in force (``EffectiveRules.config``), so they exist once.
+Values that the code reads from the config in force (``EffectiveRules.config``: the
+simulation of section 7, delta), and those that no code uses yet (the endpoints of
+section 4.3), have no constant here on purpose, so they exist once.
 """
 
 from collections.abc import Mapping
@@ -21,6 +21,7 @@ from software.data_io import aurora_bp, paper1_guard
 from software.data_io.paper1_guard import LockManifestError
 from software.evaluation import (
     mean_intervals,
+    paper1_boundary,
     paper1_marking_page,
     paper1_models,
     paper1_tuning,
@@ -151,6 +152,7 @@ def code_values() -> dict:
         "type_one_error": {
             "rho": list(paper1_guard.EXPECTED_RHOS),
             "runs_per_check": paper1_guard.SIZE_N_RUNS,
+            "grid_extensions": paper1_boundary.GRID_EXTENSIONS,
             "ceiling_upper_bound": paper1_guard.SIZE_CEILING,
             "ceiling_point_estimate": paper1_guard.POINT_CEILING,
             "alpha_prime_grid": [alpha for alpha, _ in paper1_guard.ALPHA_PRIME_GRID],
