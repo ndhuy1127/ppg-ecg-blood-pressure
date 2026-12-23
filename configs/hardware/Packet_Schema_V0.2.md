@@ -256,8 +256,20 @@ bắt đầu giữa phiên vẫn nhận được trong vòng 10 s.
 >   file kết quả và đầu thu quang đã dùng. Nếu khe xanh lá không đo trực tiếp được (phương án
 >   đỏ/IR của mục 11.9), `0xF1` để null.
 > - Giá trị chỉ dùng cho đúng bộ đã đo: bo, bản build firmware (ELF SHA-256), thanh ghi thu (gồm
->   `LED_PW`, dải ADC, dòng LED), chế độ mốc FIFO và mô hình trục thời gian của phân tích. Đổi một
->   thứ trong đó thì để null lại tới khi đo lại.
+>   `LED_PW`, dải ADC), chế độ mốc FIFO và mô hình trục thời gian của phân tích. Đổi một thứ trong
+>   đó thì để null lại tới khi đo lại.
+>   - **Sửa 2026-12-23: bỏ dòng LED khỏi danh sách.** Protocol 6.1 khóa mã LED riêng từng người, nên
+>     giữ điều kiện này thì L không dùng được cho ai. Thời điểm lấy mẫu do độ rộng xung và thứ tự khe
+>     quyết định, không do biên độ dòng LED (mục 7 của V0.1). Đây là suy luận từ datasheet: loạt A5
+>     chỉ đo ở một bộ mã LED. Muốn kiểm thì đo thêm một lượt trên bàn ở bộ mã khác; không bắt buộc.
+>   - Bản build nghiên cứu chỉ khác bản đo đồng bộ ở cờ `BOARD_STIM`, cùng commit `d4da796`. Ghi cả
+>     hai ELF SHA-256 và nêu là giới hạn của phép đo, như kế hoạch đo đồng bộ đã định.
+>   - Ingest so từng bản ghi thiết bị với bộ đã đo (khối `latency_setup` của
+>     [device_session_v2.json](../data/device_session_v2.json), từ `device-features-v6`). Lệch một
+>     thứ thì không có PAT, cờ `pat:latency_setup_differs`; đặc trưng PPG và nhãn vẫn giữ.
+>   - Điền L vào khối đó và vào
+>     [mẫu metadata](../session_app/session_metadata_template_v1.json) cùng một lúc, kèm mã bo đã đo.
+>     Chưa điền thì ứng dụng buổi đo không mở chế độ người tham gia.
 > - L là hằng số theo kênh nên triệt tiêu trong ΔPAT khi hai phiên dùng cùng giá trị; biến thiên
 >   giữa các lần khởi động vẫn còn và do A5 kiểm. PAT tuyệt đối vẫn chưa kiểm chứng (kế hoạch mục
 >   11.1). `latency_samp_l_us`, `latency_samp_source` không dùng.
@@ -803,11 +815,11 @@ lần khởi động (không ghi NVM).
 - **Trần dòng LED (chốt 2026-10-29):** mỗi mã ≤ `0x7F` (25,4 mA mỗi nhánh; xanh tổng
   50,8 mA); vượt thì kết quả 8, không làm gì.
   - `0x7F` là trần trên cho cả nghiên cứu, ghi trong hồ sơ đạo đức.
-  - Sau bring-up mục 8 (trên bàn, không người), hạ trần xuống mức cần thiết cộng phần
-    dư. Con số chờ số đo: dòng và nguồn ở mã cao
-    (`hardware/test_reports/v1_bringup_procedure.md` mục 8 bước 2, 3, 9); mức ADC ở cổ
-    tay chỉ đo được trên người, sau phê duyệt đạo đức, ở pilot (mức 30–70 % thang đo
-    thường cần dưới trần).
+  - **Giữ `0x7F` (chốt 2026-12-23).** Bản 2026-10-29 định hạ trần sau bring-up mục 8. Nguồn LED
+    và 3V3 tại module đã đạt với cả ba màu ở `0x7F` ngày 2026-11-27
+    (`hardware/test_reports/2026-11-20_v1_bringup.md` mục 12.8). Quy trình chỉnh LED lại dừng ở
+    30–70 % thang đo, nên chưa có số nào để hạ trần theo. Xem lại sau pilot, khi có mã LED của
+    từng người.
   - Chỉ được nâng trần bằng một sửa đổi có ngày của spec này. Đổi trần thì đổi cùng
     lúc `CMD_LED_CODE_MAX` (firmware) và `LED_CODE_MAX`
     (`software/data_io/command_wire.py`).

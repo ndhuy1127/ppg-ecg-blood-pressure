@@ -69,15 +69,15 @@
 | 7 | Điện cực | [3M Red Dot 2228](https://minhtrimedical.com/dien-cuc-do-tim-3m-2228-red-dot-4cm-x-33cm), 4 × 3,3 cm, hộp 50 miếng | Minh Trí Medical | 1 hộp | 150.000 đ | Còn hàng | 10 điện cực kèm kit MAX30001 |
 | 8 | Kết nối | Cáp USB-C có dây dữ liệu, khoảng 1 m, đầu kia khớp cổng laptop (USB-A hay USB-C); đổi 2026-10-27 theo bo Waveshare | Chưa chọn nơi bán | 1 | Chưa tra | — | Cáp USB-C có dữ liệu bất kỳ (không dùng cáp chỉ sạc) |
 | 9 | Lắp bo cổ tay | [Header đực 1×40, 2,54 mm](https://hshop.vn/rao-duc-don-chon-thang-40chon) | hshop | 2 | 2.000 đ | Còn hàng | — |
-| 10 | Đầu chuyển ECG | Phích đực 3,5 mm TRS hàn dây, ổ cái 3,5 mm TRS, điện trở chân cắm ±1 % cho tip/ring (giá trị còn mở, A.2), ống co nhiệt, hộp bọc (chốt 2026-11-19) | Chưa chọn nơi bán | 1 bộ | Chưa tra | — | — |
+| 10 | Đầu chuyển ECG (bỏ 2026-11-26, không mua) | Cáp điện cực cắm thẳng vào jack của breakout (`custom_board_proposal.md` A.2) | — | 0 | — | — | — |
 | 11 | Giá đỡ MAX30101 | Vật liệu đen chắn được 880 nm (in 3D hoặc cắt mica đen), miếng đệm không keo cho góc thứ tư (chốt 2026-11-19) | Chưa chọn nơi bán | 1 | Chưa tra | — | Mua thêm một SEN-16474 nếu giá đỡ không đạt (A.3) |
 
-Tạm tính mua trong nước: **154.000 đ** cộng 1 cáp USB-C, dòng 10 và 11 (chưa tra giá), chưa
+Tạm tính mua trong nước: **154.000 đ** cộng 1 cáp USB-C và dòng 11 (chưa tra giá), chưa
 gồm phí ship.
 
 - Header đực (dòng 9) để hàn M1 (MAX30101) và M3 (BMI270) lên bo cổ tay
   ([custom_board_proposal.md](../../configs/hardware/custom_board_proposal.md) A.3).
-- Dòng 10–11 thay cho việc sửa module: không thay, gỡ hay cắt linh kiện trên module
+- Dòng 11 thay cho việc sửa module: không thay, gỡ hay cắt linh kiện trên module
   (chốt 2026-11-19, `custom_board_proposal.md` A.1).
 
 - MCU là bo Waveshare ESP32-S3-DEV-KIT-N8R8-M, đặt 2026-10-27 (dòng 6, mục 1.1);
