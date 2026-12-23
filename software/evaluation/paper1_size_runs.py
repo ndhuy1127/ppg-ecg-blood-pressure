@@ -307,6 +307,11 @@ def gate_c_report(
         },
         "Dry run",
     )
+    if dry_run["analysis_error_type"] is not None:
+        raise LockManifestError(
+            "The analysis did not get through the synthetic labels of this dry run "
+            f"({dry_run['analysis_error_type']}); mend the code and run it again"
+        )
     n_c = DryRunSummary(**{key: dry_run[key] for key in DRY_RUN_TOTALS}).subjects_scored
     fraction = config["type_one_error"]["gate_c_second_size_fraction"]
     at_n_c, fewer = (

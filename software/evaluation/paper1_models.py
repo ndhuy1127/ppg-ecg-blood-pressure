@@ -21,6 +21,8 @@ CAS-BP, so a run that holds both is refused).
 - ``cross_fit``: out-of-fold predictions; alpha chosen per outer fold on the 13
   grid values by the per-subject MAE of section 4.1 on the inner out-of-fold
   predictions, ties (up to rounding) to the larger alpha.
+- ``cross_fit_xgboost``: endpoint 7, fixed parameters on the same outer folds, rows
+  and weights.
 
 A path holds the fits of one training set at every alpha and for every outcome
 column, from one eigendecomposition. The simulation of section 7 needs thousands of
@@ -206,6 +208,7 @@ class CrossFit:
     not_estimable: tuple  # outer folds without prediction, with the reason
     unusable_inner: dict  # outer fold -> inner folds that did not count
     constant_columns: int  # inputs with SD 0, summed over every training set
+    paths: dict  # estimable outer fold -> fit on its training rows, for endpoint 9
 
 
 def cross_fit(
@@ -230,7 +233,7 @@ def cross_fit(
     if x.ndim == 1:
         x = x[:, None]
     y = np.asarray(y, dtype=float)
-    columns = y.reshape(len(y), -1)
+    columns = y[:, None] if y.ndim == 1 else y
     subject = np.asarray(subject).astype(str)
     plan = plan_folds(subject, outer, seed_inner, n_train)
     # A person's rows are all in a training set or all out of it, so their weights
@@ -239,7 +242,7 @@ def cross_fit(
     fit = MODELS[model]
     grid = np.asarray(alphas, dtype=float)
     prediction = np.full(columns.shape, np.nan)
-    chosen = dict.fromkeys(range(FOLDS))
+    chosen, paths = dict.fromkeys(range(FOLDS)), {}
     constant = 0
     for k, (train, test, inner) in plan.splits.items():
         # Mean over the people of the MAE of section 4.1: with these weights it is
@@ -257,7 +260,7 @@ def cross_fit(
         best = score.min(axis=0)
         tied = score - best <= ALPHA_TIE_TOLERANCE * np.maximum(1.0, np.abs(best))
         alpha = np.where(tied, grid[:, None], -np.inf).max(axis=0)
-        path = fit(x[train], columns[train], weight[train])
+        paths[k] = path = fit(x[train], columns[train], weight[train])
         prediction[test] = path.predict(x[test], alpha)
         constant += np.count_nonzero(path.scale == 0)
         chosen[k] = float(alpha[0]) if y.ndim == 1 else tuple(alpha.tolist())
@@ -267,4 +270,29 @@ def cross_fit(
         plan.not_estimable,
         plan.unusable_inner,
         int(constant),
+        paths,
     )
+
+
+def cross_fit_xgboost(
+    x, y, subject, day, outer, seed_inner, *, params, seed, n_train=N_TRAIN
+):
+    """(rows,) out-of-fold predictions of XGBoost with fixed parameters (SAP section 6,
+    endpoint 7); NaN where not estimable.
+
+    Nothing is tuned, so the inner folds only say, as in ``cross_fit``, whose
+    predictions exist: both kinds of model are compared on the same people.
+    """
+    from xgboost import XGBRegressor  # slow to load, needed by one endpoint
+
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    subject = np.asarray(subject).astype(str)
+    weight = row_weights(subject, np.asarray(day))
+    prediction = np.full(y.shape, np.nan)
+    for train, test, _ in plan_folds(
+        subject, outer, seed_inner, n_train
+    ).splits.values():
+        model = XGBRegressor(**params, random_state=seed)
+        model.fit(x[train], y[train], sample_weight=weight[train])
+        prediction[test] = model.predict(x[test])
+    return prediction

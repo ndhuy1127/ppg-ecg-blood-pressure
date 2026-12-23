@@ -8,8 +8,8 @@ two value by value and refuses the config in force when one differs. The Aurora-
 reader calls it from Gate B on.
 
 Values that the code reads from the config in force (``EffectiveRules.config``: the
-simulation of section 7, delta), and those that no code uses yet (the endpoints of
-section 4.3), have no constant here on purpose, so they exist once.
+simulation of section 7, the models and endpoints of the analysis, delta) have no
+constant here on purpose, so they exist once.
 """
 
 from collections.abc import Mapping

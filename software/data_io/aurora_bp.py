@@ -31,18 +31,25 @@ Implements the data-access, blinding, and unblinding rules of
   summaries).
 - **Labels of the development group are never read, in any stage.**
 - **One selection of baseline and scored rows** (``primary_candidates``,
-  ``select_scored_rows``) for the dry run, the count phase and the analysis phase.
+  ``select_scored_rows``) for the dry run, the count phase and the analysis phase;
+  the endpoints of section 4.3 go through the same ``select_rows``.
+- **Analysis phase:** ``load_analysis_input`` gives the labels, signal features and
+  self-reported description (``participants.tsv``) of the people outside the
+  development group; ``scored_row_counts`` makes the entries of the counts file from
+  them once more, for the comparison with the file of the count phase.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import hashlib
 import io
 import math
+from operator import attrgetter
 import os
 from pathlib import Path
 import time
@@ -174,6 +181,19 @@ MEASUREMENT_ALLOWED_COLUMNS = (
 )
 DEV_ONLY_MEASUREMENT_COLUMNS = ("duration",)
 UNBLINDED_LABEL_COLUMNS = ("sbp", "dbp")
+# ``participants.tsv``, read in the analysis phase only (SAP sections 2 and 11); the
+# names and values are those of the public documentation of the dataset.
+PARTICIPANT_COLUMNS = (
+    "pid",
+    "age",
+    "height",
+    "weight",
+    "gender",
+    "self_report_htn",
+    "cvd_meds",
+)
+GENDERS = ("F", "M")
+HYPERTENSION_STATUSES = ("norm", "managed", "unmanaged")
 
 # Waveform allowlist NEVER includes ``pressure`` (tonometry wrist pressure tracks BP).
 WAVEFORM_ALLOWED_COLUMNS = ("t", "ekg", "optical", "accel_x", "accel_y", "accel_z")
@@ -673,7 +693,8 @@ class DryRunSummary:
     """Aggregate-only Gate C dry-run summary on synthetic labels (SAP section 2).
 
     ``subjects_scored`` is n_C of the type I error check: people of the primary
-    scored set before the valid-cuff rule (SAP section 7). The file made from it is
+    scored set before the valid-cuff rule (SAP section 7). ``analysis_error_type`` is
+    None when the whole analysis ran on the synthetic labels. The file made from it is
     posted, so anything but totals that agree, under fixed words, is refused here,
     when it is made and when it is read back. An error is known by its type name, in
     which a digit, as in the id of a person, has no place.
@@ -692,10 +713,15 @@ class DryRunSummary:
     status_counts: Mapping[str, int]
     flag_counts: Mapping[str, int]
     error_type_counts: Mapping[str, int]
+    analysis_error_type: str | None
     elapsed_seconds: float
 
     def __post_init__(self) -> None:
         tables = (self.status_counts, self.flag_counts, self.error_type_counts)
+        error_types = [
+            *self.error_type_counts,
+            *([] if self.analysis_error_type is None else [self.analysis_error_type]),
+        ]
         people = [
             self.subjects_total,
             self.subjects_with_seated_row,
@@ -709,7 +735,7 @@ class DryRunSummary:
             and people == sorted(people, reverse=True)
             and set(self.status_counts) <= set(DRY_RUN_STATUSES)
             and set(self.flag_counts) <= set(DRY_RUN_FLAGS)
-            and all(name.replace("_", "").isalpha() for name in self.error_type_counts)
+            and all(str(name).replace("_", "").isalpha() for name in error_types)
             and sum(self.status_counts.values()) == self.rows_processed
             and sum(self.error_type_counts.values())
             == self.status_counts.get("error", 0)
@@ -735,6 +761,7 @@ class DryRunSummary:
                 "status_counts": dict(sorted(self.status_counts.items())),
                 "flag_counts": dict(sorted(self.flag_counts.items())),
                 "error_type_counts": dict(sorted(self.error_type_counts.items())),
+                "analysis_error_type": self.analysis_error_type,
                 "elapsed_seconds": self.elapsed_seconds,
             }
         )
@@ -840,6 +867,19 @@ def count_participants_file(participants_path: str | os.PathLike[str]) -> int:
             if raw_line.strip():
                 count += 1
     return count
+
+
+def check_participants_header(participants_path: str | os.PathLike[str]) -> None:
+    """Refuse a ``participants.tsv`` without the columns of the people table. Only the
+    column names are looked at, so this can run before the labels are opened."""
+    target = Path(participants_path)
+    if not target.is_file():
+        raise InventoryError(f"participants.tsv not found: {target}")
+    with target.open("rb") as handle:
+        header = _decode_utf8(handle.readline(), target.name)
+    _parse_tsv_header(
+        header, required_columns=PARTICIPANT_COLUMNS, context_name=target.name
+    )
 
 
 def _decode_utf8(raw: bytes, context_name: str) -> str:
@@ -1065,24 +1105,43 @@ def is_extreme_cuff(sbp: float, dbp: float) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def after_every_supine(visit: VisitRecord, record: MeasurementRecord) -> bool:
+    """Whether a row comes strictly after every supine ("start") measurement of its
+    auscultatory visit; if not, its posture is unknown (SAP section 3.2, time order
+    1)."""
+    return not any(
+        m.date_time >= record.date_time
+        for m in visit.measurements
+        if "start" in m.measurement.lower() and m.date_time is not None
+    )
+
+
 def row_exclusion(visit: VisitRecord, record: MeasurementRecord) -> str | None:
     """Why a seated row cannot be used, from the file structure alone, else None
-    (one of ``ROW_EXCLUSIONS``; no cuff or waveform value is read here).
-
-    Auscultatory rows must come strictly after every supine ("start") measurement
-    of the same visit, or their posture is unknown (SAP section 3.2, time order 1).
-    """
+    (one of ``ROW_EXCLUSIONS``; no cuff or waveform value is read here)."""
     if not record.waveforms_generated or not record.waveform_file_path:
         return "no_waveform"
     if record.date_time is None:
         return "no_date_time"
-    if record.protocol == "auscultatory" and any(
-        m.date_time >= record.date_time
-        for m in visit.measurements
-        if "start" in m.measurement.lower() and m.date_time is not None
-    ):
+    if record.protocol == "auscultatory" and not after_every_supine(visit, record):
         return "not_after_supine"
     return None
+
+
+def usable_records(
+    participant: ParticipantRecord, phase: str, names: Iterable[str]
+) -> tuple[MeasurementRecord, ...]:
+    """The rows of one visit with the given names, in the order of the names, that
+    the file structure leaves in."""
+    visit = participant.get_visit(phase)
+    if visit is None:
+        return ()
+    return tuple(
+        record
+        for name in names
+        for record in visit.by_name(name)
+        if row_exclusion(visit, record) is None
+    )
 
 
 def primary_candidates(
@@ -1094,26 +1153,14 @@ def primary_candidates(
     A person seen at one visit only has the other list empty; the marking sample
     keeps such people (SAP section 5), the scored set drops them by itself.
     """
-
-    def usable(phase: str, name: str) -> list[MeasurementRecord]:
-        visit = participant.get_visit(phase)
-        if visit is None:
-            return []
-        return [r for r in visit.by_name(name) if row_exclusion(visit, r) is None]
-
     protocol = participant.protocol
-    baselines = [
-        record
-        for name in PRIMARY_BASELINE_CANDIDATES[protocol]
-        for record in usable("initial", name)
-    ]
-    returns = [
-        record
-        for name in PRIMARY_RETURN_MEASUREMENTS[protocol]
-        for record in usable("return", name)
-    ]
-    returns.sort(key=lambda record: record.row_index)
-    return tuple(baselines), tuple(returns)
+    baselines = usable_records(
+        participant, "initial", PRIMARY_BASELINE_CANDIDATES[protocol]
+    )
+    returns = usable_records(
+        participant, "return", PRIMARY_RETURN_MEASUREMENTS[protocol]
+    )
+    return baselines, tuple(sorted(returns, key=attrgetter("row_index")))
 
 
 @dataclass(frozen=True)
@@ -1135,38 +1182,45 @@ class ScoredSet:
     rows: tuple[ScoredRow, ...]
 
 
-def select_scored_rows(
-    participant: ParticipantRecord,
+FeaturesOf = Callable[[MeasurementRecord], WindowFeatureResult | None]
+CuffOf = Callable[[MeasurementRecord], tuple[float | None, float | None]]
+
+
+def select_rows(
+    candidates: Iterable[MeasurementRecord],
+    later: Iterable[MeasurementRecord],
     *,
-    features_of: Callable[[MeasurementRecord], WindowFeatureResult | None],
-    cuff_of: Callable[[MeasurementRecord], tuple[float | None, float | None]],
+    features_of: FeaturesOf,
+    cuff_of: CuffOf,
+    baseline_usable: Callable[[WindowFeatureResult], bool] = attrgetter(
+        "has_absolute_features"
+    ),
+    change_usable: Callable[[DeltaFeatureResult], bool] = attrgetter(
+        "has_primary_features"
+    ),
 ) -> ScoredSet:
-    """The primary scored set of RQ-A for one person (SAP sections 3.1 and 3.2).
+    """Baseline and scored rows of one person (SAP section 3.1); ``features_of``
+    returns None for an unreadable waveform.
 
-    The one implementation for the dry run (synthetic cuffs), the count phase and
-    the analysis phase, so n_C, the counts file and the analysis cannot select
-    rows differently. ``features_of`` returns None for an unreadable waveform.
-
-    - Baseline: the first candidate, in the locked order, with a valid cuff and
-      usable absolute features; no later row is looked at.
-    - Scored row: a return row strictly after that baseline, with a valid cuff,
-      from which delta PAT (same ECG orientation) and the four PPG changes exist.
+    - Baseline: the first of ``candidates``, in the order given, with a valid cuff
+      and ``baseline_usable`` features; no later row is looked at.
+    - Scored row: one of ``later`` strictly after that baseline, with a valid cuff,
+      whose change from the baseline is ``change_usable``.
     """
-    candidates, returns = primary_candidates(participant)
     baseline: MeasurementRecord | None = None
     baseline_features: WindowFeatureResult | None = None
     for record in candidates:
         if not is_valid_cuff(*cuff_of(record)):
             continue
         features = features_of(record)
-        if features is not None and features.has_absolute_features:
+        if features is not None and baseline_usable(features):
             baseline, baseline_features = record, features
             break
     if baseline is None or baseline_features is None:
         return ScoredSet(None, None, ())
 
     rows: list[ScoredRow] = []
-    for record in returns:
+    for record in later:
         if record.date_time <= baseline.date_time or not is_valid_cuff(
             *cuff_of(record)
         ):
@@ -1175,10 +1229,152 @@ def select_scored_rows(
         if features is None:
             continue
         delta = compute_delta_features(baseline_features, features)
-        if delta.has_primary_features:
+        if change_usable(delta):
             days = (record.date_time - baseline.date_time) / timedelta(days=1)
             rows.append(ScoredRow(record, features, delta, days))
     return ScoredSet(baseline, baseline_features, tuple(rows))
+
+
+def select_scored_rows(
+    participant: ParticipantRecord, *, features_of: FeaturesOf, cuff_of: CuffOf
+) -> ScoredSet:
+    """The primary scored set of RQ-A for one person (SAP sections 3.1 and 3.2).
+
+    The one implementation for the dry run (synthetic cuffs), the count phase and
+    the analysis phase, so n_C, the counts file and the analysis cannot select
+    rows differently. Usable means absolute PAT and the four PPG features at the
+    baseline, delta PAT (same ECG orientation) and the four PPG changes in a scored
+    row.
+    """
+    return select_rows(
+        *primary_candidates(participant), features_of=features_of, cuff_of=cuff_of
+    )
+
+
+def scored_row_counts(
+    people: Iterable[ParticipantRecord], *, features_of: FeaturesOf, cuff_of: CuffOf
+) -> tuple[SubjectCountEntry, ...]:
+    """The entries of one protocol in the counts file: everybody outside the
+    development group, sorted by id. The count phase writes them and the analysis
+    phase makes them again to compare (SAP section 2)."""
+    people = sorted(people, key=attrgetter("pid"))
+    # The config in force has the same seed: the reader compared them.
+    folds = compute_outer_folds([person.pid for person in people], SEED_OUTER)
+    return tuple(
+        SubjectCountEntry(
+            pid=person.pid,
+            outer_fold=int(folds[person.pid]),
+            scored_rows_by_day=(
+                len(
+                    select_scored_rows(
+                        person, features_of=features_of, cuff_of=cuff_of
+                    ).rows
+                ),
+            ),
+        )
+        for person in people
+    )
+
+
+# ---------------------------------------------------------------------------
+# What the analysis phase works on
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ParticipantInfo:
+    """What one person said about themselves; None where the cell is empty or holds
+    something the public documentation does not list."""
+
+    age_years: float | None
+    bmi: float | None  # kg/m2, from height and weight
+    gender: str | None  # one of GENDERS
+    hypertension: str | None  # one of HYPERTENSION_STATUSES
+    cvd_meds: bool | None
+
+
+@dataclass(frozen=True)
+class AnalysisInput:
+    """One protocol as the analysis sees it: the people outside the development
+    group with their labels, and the signal features of their seated rows."""
+
+    dataset: str
+    protocol: str
+    n_development: int
+    people: tuple[ParticipantRecord, ...]  # sorted by id
+    features: Mapping[int, WindowFeatureResult | None]  # by row_index; None: unreadable
+    participants: Mapping[str, ParticipantInfo]
+
+    def features_of(self, record: MeasurementRecord) -> WindowFeatureResult | None:
+        return self.features[record.row_index]
+
+    @staticmethod
+    def cuff_of(record: MeasurementRecord) -> tuple[float | None, float | None]:
+        return record.sbp, record.dbp
+
+
+def seated_records(participant: ParticipantRecord) -> tuple[MeasurementRecord, ...]:
+    """Every seated row an endpoint may use that the file structure leaves in."""
+    return tuple(
+        record
+        for phase, names in SEATED_MEASUREMENTS[participant.protocol].items()
+        for record in usable_records(participant, phase, names)
+    )
+
+
+_TRUE_FALSE = {
+    "1": True,
+    "1.0": True,
+    "true": True,
+    "0": False,
+    "0.0": False,
+    "false": False,
+}
+
+
+def _finite_number(token: str) -> float | None:
+    try:
+        value = float(token)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _participant_info(row: Mapping[str, str]) -> ParticipantInfo:
+    """One row of ``participants.tsv``: height in inches, weight in pounds."""
+    cell = {name: token.strip() for name, token in row.items()}
+    height, weight = _finite_number(cell["height"]), _finite_number(cell["weight"])
+    known = height is not None and weight is not None and height > 0 and weight > 0
+    return ParticipantInfo(
+        age_years=_finite_number(cell["age"]),
+        bmi=weight * 0.45359237 / (height * 0.0254) ** 2 if known else None,
+        gender=cell["gender"] if cell["gender"] in GENDERS else None,
+        hypertension=cell["self_report_htn"]
+        if cell["self_report_htn"] in HYPERTENSION_STATUSES
+        else None,
+        cvd_meds=_TRUE_FALSE.get(cell["cvd_meds"].lower()),
+    )
+
+
+def _with_synthetic_cuffs(
+    participant: ParticipantRecord, rng: np.random.Generator
+) -> ParticipantRecord:
+    """The person with a made-up valid cuff in every row of both visits; the rows
+    come from a catalog without labels (SAP section 2, dry run)."""
+
+    def labelled(record: MeasurementRecord) -> MeasurementRecord:
+        sbp = float(np.clip(rng.normal(120.0, 12.0), 90.0, 180.0))
+        pulse = float(np.clip(rng.normal(45.0, 8.0), 15.0, 80.0))
+        return replace(record, sbp=sbp, dbp=sbp - pulse)
+
+    return replace(
+        participant,
+        visits={
+            phase: replace(visit, measurements=tuple(map(labelled, visit.measurements)))
+            for phase, visit in participant.visits.items()
+            if phase in ("initial", "return")
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1382,6 +1578,10 @@ class AuroraBPReader:
                 zip_path.name: sha256_bytes_file(zip_path),
                 f"dev_list_{protocol}": dev_list_sha,
             }
+            if stage == AccessStage.UNBLINDED_ANALYSIS:
+                people_path = root_dir / "participants.tsv"
+                check_participants_header(people_path)
+                input_sha[people_path.name] = sha256_bytes_file(people_path)
             append_unblind_log(
                 audit_log_path,
                 build_unblind_audit_record(
@@ -1410,6 +1610,7 @@ class AuroraBPReader:
         object.__setattr__(self, "signal_config_sha256", signal_config_sha)
         object.__setattr__(self, "release_record", release_rec)
         object.__setattr__(self, "decision_level", decision_level)
+        object.__setattr__(self, "input_sha256", input_sha)
 
     @property
     def stage(self) -> AccessStage:
@@ -2003,6 +2204,9 @@ class AuroraBPReader:
         out; an exception leaves its type name and nothing else. Any error makes its
         row unusable here, so one run shows them all; the count phase accepts only an
         unreadable file and stops on anything else, so fix the others before Gate C.
+
+        The whole analysis then runs in memory on the synthetic labels, tables and
+        figures included; whether it got through is all that is kept of it.
         """
         if self.stage != AccessStage.GATE_B_TO_GATE_C:
             raise BlindingViolationError(
@@ -2018,20 +2222,23 @@ class AuroraBPReader:
             raise InventoryError(f"Waveform zip archive not found: {self.zip_path}")
 
         catalog = self.load_catalog()
-        people = [p for p in catalog.participants.values() if not p.is_dev]
         rng = np.random.Generator(np.random.PCG64(int(seed)))
+        people = tuple(
+            _with_synthetic_cuffs(person, rng)
+            for person in catalog.participants.values()
+            if not person.is_dev
+        )
         status_counts: Counter[str] = Counter()
         flag_counts: Counter[str] = Counter()
         error_type_counts: Counter[str] = Counter()
-        rows_processed = rows_scored = 0
-        with_seated_row = with_baseline = scored_people = 0
+        features: dict[int, WindowFeatureResult | None] = {}
+        with_seated_row = 0
         t0 = time.monotonic()
 
         with zipfile.ZipFile(self.zip_path, "r") as zf:
             namelist_set = frozenset(zf.namelist())
             for person in people:
-                features: dict[int, WindowFeatureResult | None] = {}
-                cuffs: dict[int, tuple[float, float]] = {}
+                rows_before = len(features)
                 for phase, names in SEATED_MEASUREMENTS[self.protocol].items():
                     visit = person.get_visit(phase)
                     if visit is None:
@@ -2039,10 +2246,6 @@ class AuroraBPReader:
                     for record in visit.measurements:
                         if record.measurement not in names:
                             continue
-                        rows_processed += 1
-                        sbp = float(np.clip(rng.normal(120.0, 12.0), 90.0, 180.0))
-                        pulse = float(np.clip(rng.normal(45.0, 8.0), 15.0, 80.0))
-                        cuffs[record.row_index] = (sbp, sbp - pulse)
                         features[record.row_index] = None
                         status = row_exclusion(visit, record)
                         if status is None:
@@ -2056,15 +2259,24 @@ class AuroraBPReader:
                                 status = result.window_status
                                 flag_counts.update(_dry_run_flags(result))
                         status_counts[status] += 1
-                with_seated_row += bool(cuffs)
-                selected = select_scored_rows(
-                    person,
-                    features_of=lambda record: features[record.row_index],
-                    cuff_of=lambda record: cuffs[record.row_index],
-                )
-                with_baseline += selected.baseline is not None
-                scored_people += bool(selected.rows)
-                rows_scored += len(selected.rows)
+                with_seated_row += len(features) > rows_before
+
+        data = AnalysisInput(
+            dataset=DATASET_SOURCE,
+            protocol=self.protocol,
+            n_development=catalog.n_dev_participants,
+            people=people,
+            features=features,
+            participants={},
+        )
+        scored = [
+            select_scored_rows(
+                person, features_of=data.features_of, cuff_of=data.cuff_of
+            )
+            for person in people
+        ]
+        # Imported here because that module works on the input defined in this one.
+        from software.evaluation.paper1_analysis_runs import rehearse_analysis
 
         return DryRunSummary(
             protocol=self.protocol,
@@ -2073,23 +2285,36 @@ class AuroraBPReader:
             signal_config_id=self.signal_config.config_id,
             subjects_total=len(people),
             subjects_with_seated_row=with_seated_row,
-            subjects_with_baseline=with_baseline,
-            subjects_scored=scored_people,
-            rows_scored=rows_scored,
-            rows_processed=rows_processed,
+            subjects_with_baseline=sum(s.baseline is not None for s in scored),
+            subjects_scored=sum(bool(s.rows) for s in scored),
+            rows_scored=sum(len(s.rows) for s in scored),
+            rows_processed=len(features),
             status_counts=dict(sorted(status_counts.items())),
             flag_counts=dict(sorted(flag_counts.items())),
             error_type_counts=dict(sorted(error_type_counts.items())),
+            analysis_error_type=rehearse_analysis(data, self.rules.config),
             elapsed_seconds=time.monotonic() - t0,
         )
+
+    def _features_or_none(
+        self,
+        zf: zipfile.ZipFile,
+        namelist_set: frozenset[str],
+        record: MeasurementRecord,
+    ) -> WindowFeatureResult | None:
+        """The rule of both unblinded phases: an unreadable file makes its row
+        unusable, any other error stops the run."""
+        try:
+            return self._window_features(zf, namelist_set, record)
+        except (AuroraBPFormatError, FileNotFoundError, BlindingViolationError):
+            return None
 
     def _compute_protocol_unmask_counts(self) -> tuple[SubjectCountEntry, ...]:
         """Run the full locked Phase-1 pipeline for this protocol and return ONLY
         ``SubjectCountEntry`` records (no cuff counts, no labels, no loss table).
 
-        Shared logic for both Phase 1 (count) and Phase 2 verification. The signal
-        configuration, the PPG sign and the fold seed are those of the Gate C
-        manifest; there is nothing to pass.
+        The signal configuration, the PPG sign and the fold seed are those of the
+        Gate C manifest; there is nothing to pass.
         """
         if self.gate_c is None:
             raise BlindingViolationError(
@@ -2097,39 +2322,80 @@ class AuroraBPReader:
                 "UNBLINDED_ANALYSIS with verified Gate C and release record"
             )
         catalog = self._load_catalog_internal(read_labels=True)
-        people = [p for p in catalog.participants.values() if not p.is_dev]
-        people.sort(key=lambda person: person.pid)
-        # The config in force has the same seed: the constructor compared them.
-        folds = compute_outer_folds([person.pid for person in people], SEED_OUTER)
-
-        entries: list[SubjectCountEntry] = []
         with zipfile.ZipFile(self.zip_path, "r") as zf:
             namelist_set = frozenset(zf.namelist())
+            return scored_row_counts(
+                [p for p in catalog.participants.values() if not p.is_dev],
+                features_of=lambda record: self._features_or_none(
+                    zf, namelist_set, record
+                ),
+                cuff_of=AnalysisInput.cuff_of,
+            )
 
-            def features_of(record: MeasurementRecord) -> WindowFeatureResult | None:
-                try:
-                    return self._window_features(zf, namelist_set, record)
-                except (
-                    AuroraBPFormatError,
-                    FileNotFoundError,
-                    BlindingViolationError,
-                ):
-                    return None
-
-            for person in people:
-                selected = select_scored_rows(
-                    person,
-                    features_of=features_of,
-                    cuff_of=lambda record: (record.sbp, record.dbp),
-                )
-                entries.append(
-                    SubjectCountEntry(
-                        pid=person.pid,
-                        outer_fold=int(folds[person.pid]),
-                        scored_rows_by_day=(len(selected.rows),),
+    def _read_participants(self, pids: Iterable[str]) -> dict[str, ParticipantInfo]:
+        """``participants.tsv`` for the people given; of the others, the development
+        group and the other protocol, only the id is looked at."""
+        path = self.dataset_dir / "participants.tsv"
+        context, wanted = path.name, frozenset(pids)
+        found: dict[str, ParticipantInfo] = {}
+        with io.StringIO(_decode_utf8(path.read_bytes(), context), newline=None) as f:
+            n_cols, index_map = _parse_tsv_header(
+                f.readline(), required_columns=PARTICIPANT_COLUMNS, context_name=context
+            )
+            cells = partial(
+                _split_checked_row, expected_cols=n_cols, context_name=context
+            )
+            pid_only = {"pid": index_map["pid"]}
+            for line_no, line in enumerate(f, start=2):
+                if not line.strip():
+                    continue
+                pid = cells(line, index_map=pid_only, line_no=line_no)["pid"].strip()
+                if pid not in wanted:
+                    continue
+                if pid in found:
+                    raise AuroraBPFormatError(
+                        f"{context}:{line_no}: a second row for the same person"
                     )
+                found[pid] = _participant_info(
+                    cells(line, index_map=index_map, line_no=line_no)
                 )
-        return tuple(entries)
+        return found
+
+    def load_analysis_input(
+        self, progress: Callable[[str], None] = lambda line: None
+    ) -> AnalysisInput:
+        """Labels, signal features and self-reported description of the people outside
+        the development group, for the analysis phase only (SAP section 2, phase 2).
+
+        Every seated row that the file structure leaves in is processed, under the
+        rule of the count phase for an unreadable file. ``progress`` gets totals only.
+        """
+        if self.stage != AccessStage.UNBLINDED_ANALYSIS:
+            raise BlindingViolationError(
+                "load_analysis_input requires AccessStage.UNBLINDED_ANALYSIS (SAP "
+                "paper 1 section 2)"
+            )
+        catalog = self.load_catalog()
+        people = tuple(p for p in catalog.participants.values() if not p.is_dev)
+        participants = self._read_participants(person.pid for person in people)
+        records = [record for person in people for record in seated_records(person)]
+        features: dict[int, WindowFeatureResult | None] = {}
+        with zipfile.ZipFile(self.zip_path, "r") as zf:
+            namelist_set = frozenset(zf.namelist())
+            for n, record in enumerate(records, start=1):
+                features[record.row_index] = self._features_or_none(
+                    zf, namelist_set, record
+                )
+                if n % 500 == 0 or n == len(records):
+                    progress(f"{self.protocol}: {n} of {len(records)} recordings")
+        return AnalysisInput(
+            dataset=DATASET_SOURCE,
+            protocol=self.protocol,
+            n_development=catalog.n_dev_participants,
+            people=people,
+            features=features,
+            participants=participants,
+        )
 
 
 def _dry_run_flags(result: WindowFeatureResult) -> list[str]:

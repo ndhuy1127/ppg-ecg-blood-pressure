@@ -9,6 +9,7 @@ from software.evaluation.paper1_models import (
     ALPHA_GRID,
     check_single_source,
     cross_fit,
+    cross_fit_xgboost,
     inner_folds,
     outer_folds,
     pat_only_path,
@@ -276,3 +277,64 @@ def test_filtered_out_subjects_leave_folds_without_scored_rows():
     result = cross_fit(x[keep], y[keep], subject[keep], day[keep], outer, 14)
     assert (2, "no scored subject") in result.not_estimable
     assert np.isfinite(result.prediction).all()
+
+
+def test_the_fit_of_every_outer_fold_is_kept():
+    """Endpoint 9 predicts new rows of a person with the fit made without them."""
+    rng = np.random.default_rng(7)
+    x, y, subject, day = _data(150, 2, rng)
+    outer = outer_folds(np.unique(subject), 20261209)
+    fitted = cross_fit(x, y, subject, day, outer, 20261210)
+    fold = np.array([outer[s] for s in subject])
+    assert sorted(fitted.paths) == [0, 1, 2, 3, 4]
+    for k, path in fitted.paths.items():
+        again = path.predict(x[fold == k], fitted.alpha[k])[:, 0]
+        np.testing.assert_array_equal(again, fitted.prediction[fold == k])
+
+
+def test_nobody_scored_is_an_empty_result():
+    outer = outer_folds([f"s{i}" for i in range(30)], 1)
+    empty = np.empty(0)
+    fitted = cross_fit(np.empty((0, 2)), empty, empty.astype(str), empty, outer, 2)
+    assert fitted.prediction.shape == (0,) and len(fitted.not_estimable) == 5
+
+
+XGB = {"n_estimators": 20, "max_depth": 3, "learning_rate": 0.1, "n_jobs": 1}
+
+
+def test_xgboost_learns_on_the_other_folds_with_the_weights_of_ridge():
+    from xgboost import XGBRegressor
+
+    rng = np.random.default_rng(8)
+    x, y, subject, day = _data(120, 3, rng)
+    keep = rng.random(len(y)) < 0.7
+    x, y, subject, day = x[keep], y[keep], subject[keep], day[keep]
+    outer = outer_folds(np.unique(subject), 20261209)
+    fold = np.array([outer[s] for s in subject])
+    arguments = subject, day, outer, 20261210
+    prediction = cross_fit_xgboost(x, y, *arguments, params=XGB, seed=42)
+    for k in range(5):
+        train = fold != k
+        model = XGBRegressor(**XGB, random_state=42)
+        weight = row_weights(subject[train], day[train])
+        model.fit(x[train], y[train], sample_weight=weight)
+        np.testing.assert_array_equal(prediction[~train], model.predict(x[~train]))
+    # The labels of a fold reach no prediction in it.
+    other = np.where(fold == 3, y + 50.0, y)
+    changed = cross_fit_xgboost(x, other, *arguments, params=XGB, seed=42)
+    np.testing.assert_array_equal(changed[fold == 3], prediction[fold == 3])
+    assert (changed[fold != 3] != prediction[fold != 3]).all()
+
+
+def test_xgboost_predicts_for_the_people_ridge_predicts_for():
+    rng = np.random.default_rng(9)
+    x, y, subject, day = _data(150, 1, rng)
+    outer = outer_folds(np.unique(subject), 13)
+    keep = np.array([outer[s] != 2 for s in subject])  # nobody of outer fold 2 scored
+    few = np.isin(subject, np.unique(subject)[:30])  # too few people to learn from
+    for rows in (keep, few):
+        data = x[rows], y[rows], subject[rows], day[rows], outer, 14
+        ridge = cross_fit(*data).prediction
+        trees = cross_fit_xgboost(*data, params=XGB, seed=42)
+        assert (np.isfinite(ridge) == np.isfinite(trees)).all()
+    assert np.isnan(trees).all()

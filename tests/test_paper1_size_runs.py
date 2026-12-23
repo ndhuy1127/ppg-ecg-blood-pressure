@@ -175,6 +175,7 @@ def dry_run_of(gate_c, **changes) -> dict:
         status_counts={"ok": 240},
         flag_counts={},
         error_type_counts={},
+        analysis_error_type=None,
         elapsed_seconds=1.0,
     )
     return {
@@ -546,6 +547,7 @@ def test_the_dry_run_must_be_the_one_of_this_pool(locked):
         ({"signal_config_sha256": "0" * 64}, "Dry run signal_config_sha256"),
         ({"protocol": "auscultatory"}, "Dry run protocol"),
         ({"pids": ["o00001"]}, r"fields differ: \['pids'\]"),
+        ({"analysis_error_type": "KeyError"}, r"did not get through .*\(KeyError\)"),
     ):
         with pytest.raises(LockManifestError, match=message):
             gate_c_report(

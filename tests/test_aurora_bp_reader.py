@@ -13,8 +13,8 @@ Covers SAP paper 1 sections 2, 3.1, 3.2, 5 and 6 (updated 2026-12-23):
 - direct streaming from ZIP archives with zero disk extraction;
 - the Gate B -> C dry run: the locked pipeline itself, counts by fixed words only;
 - the count phase and the analysis phase on complete synthetic recordings: log
-  entry on disk before the first label, labels of the development group never
-  parsed, one selection of rows shared with the dry run;
+  entry on disk before the first label, labels and descriptions of the development
+  group never parsed, one selection of rows shared with the dry run;
 - process-level single-source guard blocking a second dataset in one process.
 
 The locks themselves (manifests, amendments, release record, decision file) are
@@ -27,6 +27,7 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
+import shutil
 from types import SimpleNamespace
 import zipfile
 
@@ -68,6 +69,7 @@ from software.data_io.paper1_guard import (
     reset_dataset_source,
     sha256_bytes_file,
 )
+import software.evaluation.paper1_analysis_runs as runs
 from software.evaluation.paper1_models import outer_folds as model_outer_folds
 from tests.aurora_bp_fixture import (
     FORBIDDEN_SENTINELS,
@@ -75,6 +77,11 @@ from tests.aurora_bp_fixture import (
     build_synthetic_aurora_dir,
 )
 from tests.paper1_lock_fixture import CONFIG_PATH, LockedRepo
+
+
+# PAT of the complete recordings of the fixture: the pulse starts 200 ms after R,
+# and the foot, where the tangent of the rise meets the level before it, is later.
+FOOT_MS = 216.0
 
 
 @pytest.fixture(autouse=True)
@@ -457,6 +464,7 @@ def test_dry_run_reports_counts_by_fixed_words_only(unblinding):
     assert summary.flag_counts == {"pat_ok": 5, "ppg_ok": 5}
     assert summary.error_type_counts == {"AuroraBPFormatError": 1}
     assert summary.signal_config_id == "C0"
+    assert summary.analysis_error_type is None  # the analysis ran, tables and all
     blob = json.dumps(summary.to_dict())
     assert_no_forbidden_text(blob, (*FORBIDDEN_SENTINELS, "SECRET_SIGNAL", "o0000"))
 
@@ -468,6 +476,28 @@ def test_dry_run_reports_counts_by_fixed_words_only(unblinding):
         reader.read_waveform(other.measurements[0])
     with pytest.raises(BlindingViolationError, match="Labels cannot be read"):
         reader._load_catalog_internal(read_labels=True)
+
+
+def test_dry_run_keeps_only_the_type_of_an_error_in_the_analysis(
+    unblinding, monkeypatch
+):
+    seen = []
+
+    def broken(inputs, config, judgements):
+        seen.extend(inputs)
+        raise ZeroDivisionError("o00002 has SBP 131")
+
+    monkeypatch.setattr(runs, "analyse", broken)
+    summary = _dry_run_reader(unblinding).run_gate_c_dry_run(seed=20261223)
+    assert summary.to_dict()["analysis_error_type"] == "ZeroDivisionError"
+    assert_no_forbidden_text(json.dumps(summary.to_dict()), ("o0000", "131"))
+    # What was rehearsed: these signals with drawn labels, no description of anybody.
+    [data] = seen
+    assert [person.pid for person in data.people] == ["o00002", "o00003", "o00004"]
+    assert data.participants == {}
+    record = data.people[0].get_visit("initial").measurements[0]
+    assert data.features_of(record).pat.pat_median_ms == pytest.approx(FOOT_MS, abs=2)
+    assert data.cuff_of(record) != (124.5, 81.0) and None not in data.cuff_of(record)
 
 
 def test_dry_run_needs_the_signal_config_whose_hash_is_posted(unblinding):
@@ -633,10 +663,8 @@ def test_count_phase_does_not_open_labels_twice_for_one_file(unblinding, counted
     assert counted.log.read_bytes() == before
 
 
-def test_analysis_phase_opens_labels_of_the_scored_people_only(
-    unblinding, counted, tmp_path
-):
-    log = tmp_path / "log.jsonl"
+def _analysis_arguments(unblinding, counted, log: Path) -> dict:
+    """Everything the analysis phase asks for, with a decision file for ``counted``."""
     count_stage = AuroraBPReader(
         unblinding.data,
         "oscillometric",
@@ -652,7 +680,7 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
         (counted.path, counted.output.counts_file_sha256),
         n_source_subjects=1,
     )
-    arguments = {
+    return {
         "dev_list_path": unblinding.info["dev_list"],
         "stage": AccessStage.UNBLINDED_ANALYSIS,
         **_unblinding_arguments(unblinding, log),
@@ -665,6 +693,13 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
             "osf_sha256": decision[1],
         },
     }
+
+
+def test_analysis_phase_opens_labels_of_the_scored_people_only(
+    unblinding, counted, tmp_path
+):
+    log = tmp_path / "log.jsonl"
+    arguments = _analysis_arguments(unblinding, counted, log)
     entries = len(_log_entries(log))
     for missing, message in (
         ("decision_osf_check", "decision_osf_check"),
@@ -700,7 +735,8 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
     last = _log_entries(log)[-1]
     assert last["unblind_phase"] == "unblinded_analysis"
     assert last["decision_level_status"] == "descriptive_only"
-    assert last["typed_sha256"]["decision_level"] == decision[1]
+    typed = arguments["expected_decision_level_sha256"]
+    assert last["typed_sha256"]["decision_level"] == typed
     assert last["decision_osf_check"]["checked_by"] == "annotator_a"
 
     people = reader.load_catalog().participants
@@ -709,6 +745,88 @@ def test_analysis_phase_opens_labels_of_the_scored_people_only(
     assert not hasattr(reader.read_waveform(scored), "pressure")
     for record in people[unblinding.info["pid_dev"]].all_measurements():
         assert record.sbp is None and record.dbp is None
+
+
+def test_analysis_input_is_what_the_models_may_see(unblinding, counted, tmp_path):
+    """Labels, signal features and descriptions of the people outside the development
+    group, whose own cells hold words that no number could be made of."""
+    arguments = _analysis_arguments(unblinding, counted, tmp_path / "log.jsonl")
+    reader = AuroraBPReader(unblinding.data, "oscillometric", **arguments)
+    people = unblinding.data / "participants.tsv"
+    entry = _log_entries(tmp_path / "log.jsonl")[-1]
+    assert entry["input_sha256"][people.name] == sha256_bytes_file(people)
+
+    said = []
+    data = reader.load_analysis_input(said.append)
+    assert [person.pid for person in data.people] == ["o00002", "o00003", "o00004"]
+    assert (data.dataset, data.protocol) == ("aurora_bp", "oscillometric")
+    assert data.n_development == 1
+    records = {
+        (r.pid, r.phase, r.measurement): r
+        for person in data.people
+        for r in person.all_measurements()
+    }
+    assert data.cuff_of(records["o00003", "initial", "Sitting arm lap"]) == (70.0, 90.0)
+    first = data.features_of(records["o00002", "initial", "Sitting arm lap"])
+    assert first.pat.pat_median_ms == pytest.approx(FOOT_MS, abs=2)
+    assert data.features_of(records["o00004", "return", "Sitting arm lap"]) is None
+    # A row without a recording was never read, the unreadable one was.
+    no_file = records.pop(("o00002", "return", "Sitting arm down"))
+    assert not no_file.waveforms_generated
+    assert set(data.features) == {record.row_index for record in records.values()}
+    assert said == ["oscillometric: 6 of 6 recordings"]
+
+    known, unknown = data.participants["o00002"], data.participants["o00003"]
+    assert known.bmi == pytest.approx(25.9, abs=0.05)  # 70 in and 180.5 lb
+    assert (known.age_years, known.gender) == (58.0, "M")
+    assert (known.hypertension, known.cvd_meds) == ("managed", True)
+    # Empty, height 0 and words that the documentation does not list.
+    assert set(vars(unknown).values()) == {None}
+    assert set(data.participants) == {"o00002", "o00003"}  # o00004 has no row
+
+
+def test_only_the_analysis_phase_makes_the_analysis_input(unblinding, tmp_path):
+    counting = AuroraBPReader(
+        unblinding.data,
+        "oscillometric",
+        dev_list_path=unblinding.info["dev_list"],
+        stage=AccessStage.UNBLINDED_COUNT,
+        **_unblinding_arguments(unblinding, tmp_path / "log.jsonl"),
+    )
+    before = AuroraBPReader(
+        unblinding.data, "oscillometric", dev_list_path=unblinding.info["dev_list"]
+    )
+    for reader in (counting, _dry_run_reader(unblinding), before):
+        with pytest.raises(BlindingViolationError, match="UNBLINDED_ANALYSIS"):
+            reader.load_analysis_input()
+
+
+def test_a_participants_file_that_cannot_be_used(unblinding, counted, tmp_path):
+    """A missing column is found before the labels are opened; a person described
+    twice stops the run."""
+    log = tmp_path / "log.jsonl"
+    arguments = _analysis_arguments(unblinding, counted, log)
+    before = log.read_bytes()
+    good = (unblinding.data / "participants.tsv").read_text("utf-8")
+    folder = tmp_path / "aurora"
+    folder.mkdir()
+    for name in ("measurements_oscillometric.tsv", "measurements_oscillometric.zip"):
+        shutil.copyfile(unblinding.data / name, folder / name)
+
+    with pytest.raises(InventoryError, match="participants.tsv not found"):
+        AuroraBPReader(folder, "oscillometric", **arguments)
+    path = folder / "participants.tsv"
+    path.write_text(good.replace("cvd_meds", "medication", 1), encoding="utf-8")
+    with pytest.raises(AuroraBPFormatError, match="cvd_meds") as error:
+        AuroraBPReader(folder, "oscillometric", **arguments)
+    assert_no_forbidden_text(str(error.value))
+    assert log.read_bytes() == before
+
+    path.write_text(good + good.splitlines()[2] + "\n", encoding="utf-8")
+    reader = AuroraBPReader(folder, "oscillometric", **arguments)
+    with pytest.raises(AuroraBPFormatError, match="second row") as error:
+        reader.load_analysis_input()
+    assert_no_forbidden_text(str(error.value), (*FORBIDDEN_SENTINELS, "o0000"))
 
 
 def _record(name, hour, *, phase="initial", protocol="auscultatory", index=0, **given):

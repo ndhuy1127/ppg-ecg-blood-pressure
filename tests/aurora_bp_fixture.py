@@ -101,8 +101,9 @@ def build_synthetic_aurora_dir(
     """Create a synthetic Aurora-BP directory with forbidden sentinels embedded.
 
     The cuffs of the development group are never read, so they are sentinels even
-    with ``numeric_bp``. ``full_waveforms`` gives 112 s recordings and a fourth person
-    whose return file holds text where a number belongs.
+    with ``numeric_bp``, and so is what that group said about itself.
+    ``full_waveforms`` gives 112 s recordings and a fourth person whose return file
+    holds text where a number belongs.
     """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "o" if protocol == "oscillometric" else "a"
@@ -114,11 +115,16 @@ def build_synthetic_aurora_dir(
         b"%PDF-1.4 synthetic\n"
     )
     (root / "README.md").write_text("# Synthetic Aurora-BP fixture\n", encoding="utf-8")
+    secret = "FORBIDDEN_PARTICIPANT_222"
+    about = {pid: [secret] * 7 for pid in (pid_dev, pid_eval_1, pid_eval_2)}
+    if numeric_bp:
+        about[pid_eval_1] = ["58", secret, "70", "180.5", "M", "managed", "1"]
+        about[pid_eval_2] = ["", secret, "0", "150", "X", "unknown", "maybe"]
+    columns = "pid age aurora_size height weight gender self_report_htn cvd_meds"
     (root / "participants.tsv").write_text(
-        "pid\tage\tgender\n"
-        f"{pid_dev}\tFORBIDDEN_PARTICIPANT_222\tF\n"
-        f"{pid_eval_1}\tFORBIDDEN_PARTICIPANT_222\tM\n"
-        f"{pid_eval_2}\tFORBIDDEN_PARTICIPANT_222\tF\n",
+        "\t".join(columns.split())
+        + "\n"
+        + "".join("\t".join([pid, *cells]) + "\n" for pid, cells in about.items()),
         encoding="utf-8",
     )
     (root / "features.tsv").write_text(

@@ -21,7 +21,7 @@ mục 9.
 
 ## Bài 1 (Aurora-BP, CAS-BP)
 
-Theo [SAP bài 1](../../docs/protocol/sap_paper1_v0.md); thêm và sửa 2026-12-23.
+Theo [SAP bài 1](../../docs/protocol/sap_paper1_v0.md); thêm và sửa 2026-12-24.
 
 | File | Vai trò |
 | --- | --- |
@@ -33,6 +33,12 @@ Theo [SAP bài 1](../../docs/protocol/sap_paper1_v0.md); thêm và sửa 2026-12
 | [paper1_simulation.py](paper1_simulation.py) | Kiểm sai lầm loại I và bảng khả năng phát hiện trên huyết áp mô phỏng (mục 7), chia ra nhiều tiến trình |
 | [paper1_boundary.py](paper1_boundary.py) | Các bước tìm biên của c và k; bộ đọc dùng lại để kiểm file mức quyết định |
 | [paper1_size_runs.py](paper1_size_runs.py) | Tập nguồn, báo cáo Cổng C, file mức quyết định (mục 2, 7) |
+| [paper1_rows.py](paper1_rows.py) | Nhãn ΔBP và hàng chấm của phân tích chính và của từng endpoint tự chọn hàng (mục 3, 4.3, 4.4) |
+| [paper1_analysis.py](paper1_analysis.py) | Phân tích chính, quyết định, endpoint 2, 3, 5, 7–14 của Aurora-BP (mục 4, 8, 9); phần của CAS-BP chờ bộ đọc |
+| [paper1_flow.py](paper1_flow.py) | Mất mẫu từng bước, kiểm tín hiệu, bảng mô tả người, σ_rep (mục 5, 9–11) |
+| [paper1_analysis_runs.py](paper1_analysis_runs.py) | Lần chạy pha phân tích, lần chạy thử, bảng sai lệch, provenance (mục 2, 11) |
+| [paper1_report.py](paper1_report.py) | Bảng và hình vẽ từ `report.json` (mục 11) |
+| [paper1_trial.py](paper1_trial.py) | Người SYNTHETIC sinh từ seed, có sẵn các lỗi hay gặp để thử từng bước mất mẫu |
 
 Thứ tự của quy trình chỉnh, làm trên phần chỉnh trước rồi phần giữ lại:
 
