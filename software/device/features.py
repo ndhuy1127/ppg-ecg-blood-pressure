@@ -54,10 +54,13 @@ from software.signal_processing.pat_validity import (
 # (ecg_orientation, the rule P4 of the paper 1 SAP): ecg:inverted and
 # ecg:orientation_unclear stop PAT, nothing is turned over by software; and a
 # latency L is used only on the setup it was measured on (latency_setup_problems):
-# pat:latency_setup_differs stops PAT too. Two flags that stop nothing: the motion
-# status of the window from the wrist IMU (motion.py, added by scripts/device_session.py)
-# and time:outside_checked_span, for a window that is not wholly inside the time since
-# MCU start over which the ECG-PPG offset was checked (SAP v1 endpoint 15).
+# pat:latency_setup_differs stops PAT too. The 50 % width needs min_beats beats that
+# have one, as the other PPG features need min_beats feet; before, the median of a
+# single beat passed (ppg:too_few_half_height_pulses). Two flags stop nothing: the
+# motion status of the window from the wrist IMU (motion.py, added by
+# scripts/device_session.py) and time:outside_checked_span, for a window that is not
+# wholly inside the time since MCU start over which the ECG-PPG offset was checked
+# (SAP v1 endpoint 15).
 VERSION = "device-features-v6"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
@@ -657,6 +660,10 @@ def window_features(cuff, series, packets, session, config, identity):
                                                "fit, latency L from session metadata")
                               if verified else "")
         result = extract_window(window, plain, VERSION_V2, upstream_issues=upstream)
+        if (result["features"]["ppg_width50_median_ms"] is not None
+                and result["quality"]["ppg_width50_beat_count"] < signal.min_beats):
+            result["features"]["ppg_width50_median_ms"] = None
+            result["flags"].append("ppg:too_few_half_height_pulses")
         validity = None
         color_flags = [f for f in result["flags"] if f not in LEGACY_PAT_FLAGS]
         legacy_flags = [f for f in result["flags"] if f in LEGACY_PAT_FLAGS]

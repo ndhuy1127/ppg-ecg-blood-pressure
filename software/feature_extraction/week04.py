@@ -214,6 +214,9 @@ def extract_window(window: SignalWindow, config: SignalConfig,
     quality["pat_edge_unpaired_foot_count"] = edge_foot
     quality["pat_pair_fraction"] = len(pairs) / len(r_times) if len(r_times) else None
     if version == VERSION_V2:
+        # Beats behind the median width: one that stays above half height has none
+        # (added 2026-12-23).
+        quality["ppg_width50_beat_count"] = sum(b[4] is not None for b in beats)
         # Not computed is not "0 pairs": say why instead of counting every beat.
         quality["pat_quality_unavailable"] = ";".join(timing_reasons) or None
         if timing_reasons:

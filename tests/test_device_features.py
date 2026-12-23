@@ -710,6 +710,24 @@ def test_window_outside_the_checked_time_span_is_flagged(tmp_path, window_s, out
     assert chosen["pat_validity"]["n_valid"] > 0            # it stops nothing
 
 
+@pytest.mark.parametrize("whole", [0, 2, 3])
+def test_width_needs_three_beats_that_have_one(tmp_path, monkeypatch, whole):
+    # A beat that does not fall below half height before the next foot has no width;
+    # the other features of the window do not depend on it (v6).
+    from software.feature_extraction import week04
+
+    found = week04.ppg_fiducials
+    monkeypatch.setattr(week04, "ppg_fiducials", lambda *args: [
+        b if n < whole else (*b[:4], None) for n, b in enumerate(found(*args))])
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _, chosen, _, _ = _run(tmp_path, spec)
+    assert chosen["quality"]["ppg_width50_beat_count"] == whole
+    assert (chosen["features"]["ppg_width50_median_ms"] is None) is (whole < 3)
+    assert chosen["features"]["ppg_rise_time_median_ms"] is not None
+    assert chosen["flags"] == {0: ["ppg:no_complete_half_height_pulse"],
+                               2: ["ppg:too_few_half_height_pulses"], 3: []}[whole]
+
+
 def test_config_without_the_checked_time_span_is_refused():
     config = {k: v for k, v in CONFIG.items() if k != "checked_time_span"}
     with pytest.raises(ValueError, match="checked_time_span"):
