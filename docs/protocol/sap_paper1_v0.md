@@ -50,9 +50,10 @@
 >   có R đúng ở cả hai lần đo), 7 (ghi rõ các chỗ còn đọc được hai cách khi viết code mô phỏng), 12 (hai
 >   dòng bắt buộc trong file bản sửa).
 > - **Sửa 2026-12-24 (chốt):** mục 2 (thứ tự việc trong pha phân tích; khi nào đọc `participants.tsv`;
->   lần chạy thử chạy cả phần phân tích), 4.4 mới (các chỗ còn đọc được hai cách khi viết code phân tích
->   Aurora-BP), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra). Không chỗ nào đổi
->   quy tắc của phân tích chính.
+>   lần chạy thử chạy cả phần phân tích), 4.3 (báo thêm ở endpoint 3, 7, 8), 4.4 mới (các chỗ còn đọc
+>   được hai cách khi viết code phân tích Aurora-BP), 7 (dung sai của hòa ở p_bt; mẫu hai người), 8 (mức
+>   CI khi hai p_IU bằng nhau), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra).
+>   Quy tắc tuyên bố của phân tích chính không đổi.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -646,9 +647,10 @@ của mục 8 trừ khi ghi khác.
 2. **Mô hình chỉ ΔPAT** (hiệu chuẩn theo người, mục 6): MAE_s(chỉ ΔPAT) − MAE_s(zero-change) và
    MAE_s(PPG + ΔPAT) − MAE_s(chỉ ΔPAT).
 3. **Cùng ngày so với khác ngày:** ba mô hình học lại trên hàng cùng ngày (mục 3.2, 3.3), không có
-   biến thời gian, cùng fold. Báo d cùng ngày và hiệu (d cùng ngày − d khác ngày) trên người có cả
-   hai. Vì mô hình học lại, hiệu này là chênh lệch giữa hai quy trình (khác cả khoảng cách thời gian
-   lẫn dữ liệu học), không phải hiệu ứng riêng của thời gian. Chỉ là kiểm tra nội bộ.
+   biến thời gian, cùng fold. Báo d cùng ngày trên mọi người chấm được ở ngày đó; rồi, chỉ trên người có
+   cả hai ngày, báo d cùng ngày, d khác ngày và hiệu của hai số (ghi rõ 2026-12-24). Vì mô hình học
+   lại, hiệu này là chênh lệch giữa hai quy trình (khác cả khoảng cách thời gian lẫn dữ liệu học), không
+   phải hiệu ứng riêng của thời gian. Chỉ là kiểm tra nội bộ.
 4. **Bước sóng (chỉ CAS-BP, thăm dò; cách hiệu chỉnh chốt 2026-12-10):** d_λ,s = MAE_s(PPG +
    ΔPAT_λ) − MAE_s(PPG) với λ ∈ {đỏ, vàng, xanh lam}; mô hình PPG giữ đặc trưng hồng ngoại. Chấm
    trên các hàng tính được ΔPAT ở cả bốn kênh; bootstrap rút trên tập người của chính tập này. Holm
@@ -664,14 +666,17 @@ của mục 8 trừ khi ghi khác.
 7. **XGBoost thay Ridge** (mục 6). Báo riêng (sửa 2026-12-10): θ và θ⁰ có đổi dấu không; độ lớn đổi
    bao nhiêu; bề rộng CI đổi bao nhiêu; quyết định giao–hợp và Holm có đổi không. Chỉ ghi "không
    vững" khi quyết định đổi, kèm nguyên nhân theo ba mục kia: mất ý nghĩa có thể do CI rộng hơn hay
-   do hiệu ứng nhỏ đi với CI hẹp hơn, hai trường hợp khác nhau.
+   do hiệu ứng nhỏ đi với CI hẹp hơn, hai trường hợp khác nhau. Còn một nguyên nhân nữa là thứ tự Holm:
+   đầu ra kia không qua bước 1 thì đầu ra này không được xét, dù số của nó không đổi. Vì vậy báo cạnh
+   nhau p, mức phải đạt và quyết định của Ridge và của XGBoost (thêm 2026-12-24).
 8. **Kiểu CI khác** (mục 7). Quyết định chính theo giá trị p nên không đổi khi chỉ đổi kiểu CI; vì
    vậy endpoint này làm lại quyết định theo cận CI (sửa 2026-12-10): với mỗi kiểu CI (percentile,
    BCa, bootstrap-t riêng, Student t riêng), một đầu ra đạt một bước Holm khi cận trên của CI hai
    phía của θ và của θ⁰ ở mức của bước đó đều dưới 0, tức phép giao–hợp tương ứng với CI. Mức hai
    phía là 1 − α rồi 1 − 2α, với α là mức quyết định thật của bộ: 97,5 % rồi 95 % khi α = 2,5 %,
    98 % rồi 96 % nếu mục 7 đổi mức thành α′ = 2 % (sửa 2026-12-10). Báo như endpoint 7 (ước lượng điểm
-   không đổi, chỉ CI và quyết định theo cận CI), cạnh quyết định chính.
+   không đổi, chỉ CI và quyết định theo cận CI), cạnh quyết định chính. Ghi cả hai cận trên ở đúng mức
+   của từng bước đã xét, vì mức đó có thể khác mức của CI in trong bảng (thêm 2026-12-24).
 9. **Độ phủ của ΔPAT (chốt 2026-12-02; cách báo chốt 2026-12-10):** tỷ lệ hàng có PPG dùng được
    mà không tính được ΔPAT, mẫu số là các hàng chấm có nhãn hợp lệ và đủ bốn đặc trưng PPG; báo riêng
    ở mốc (số người mất vì mốc không có PAT) và ở ngày sau. Dùng lại mô hình PPG đã học của phân tích
@@ -726,18 +731,23 @@ tả), `paper1_report.py` (bảng, hình), `paper1_analysis_runs.py` (lần ch�
 - *Mức của CI.* θˢ và hiệu MAE_s(PPG) − MAE_s(static) dùng cùng mức thật với θ (mục 8); câu "vượt
   baseline static" (mục 9) đọc ở mức đó. CI của endpoint 7 và 8 cũng ở mức của bảng chính, để bề rộng
   so được với nhau. MAE của từng mô hình và các endpoint khác: 95 %.
-- *Endpoint 3.* Mốc là mốc chính. Một người vào endpoint này khi có ít nhất một hàng ngồi dùng được sau
-  mốc ở lần khám đầu, kể cả khi không có hàng ở lần quay lại. Mô hình static ở đây chỉ còn BP₀.
+- *Endpoint 3.* Mốc là mốc chính. Một người vào endpoint này, cả tập học lẫn tập chấm, khi có ít nhất
+  một hàng ngồi dùng được sau mốc ở lần khám đầu, kể cả khi không có hàng ở lần quay lại. Mô hình static
+  ở đây chỉ còn BP₀.
 - *Endpoint 5 và 12.* Mỗi vị trí tay có mốc, BP₀ và biến thời gian riêng. Các vị trí của một người là
   các hàng của cùng một ngày khi tính MAE_s.
 - *Endpoint 7.* Cùng fold và cùng những người dự đoán được như Ridge. Nguyên nhân khi quyết định đổi
-  đọc từ ba cột: đổi dấu, độ lớn đổi, bề rộng CI đổi.
+  đọc từ ba cột (đổi dấu, độ lớn đổi, bề rộng CI đổi) và từ bảng p, mức phải đạt của hai mô hình.
 - *Endpoint 8.* Mức 1 − α và 1 − 2α chỉ dùng để xét đạt từng bước Holm. Mẫu suy biến không bao giờ đạt.
+- *Số người đổi mốc* (endpoint 12, 14 và độ nhạy cuff ngoài khoảng). So mốc của mọi người có mốc, kể cả
+  người không có hàng chấm. Báo riêng ba số: đổi sang mốc khác, có mốc trong khi phân tích chính không có,
+  và mất mốc.
 - *Endpoint 9.* MAE của nhóm hàng có ΔPAT và của nhóm hàng không có ΔPAT tính riêng, mỗi nhóm trên
   người của nhóm đó. Không tính hiệu hai nhóm, vì hai nhóm khác người.
 - *Endpoint 10.* Pearson r tính trên các hàng với trọng số như mục 6, nên mỗi người nặng như nhau; CI
-  percentile trên cùng các lượt rút người. Hai tỷ lệ là trung bình theo người với CI như mục 7, nên một
-  cận có thể vượt 0 hay 1.
+  percentile trên cùng các lượt rút người. Lượt rút có một cột là hằng số thì không có r: bỏ lượt đó và
+  báo số lượt bỏ; bỏ quá 5 % số lượt thì không báo CI. Hai tỷ lệ là trung bình theo người với CI như mục
+  7, nên một cận có thể vượt 0 hay 1.
 - *Endpoint 11.* Ghép mọi ứng viên mốc ở lần khám đầu với mọi phép đo của tập chấm chính ở ngày lịch
   sau đó. Cả hai lần cuff phải hợp lệ, hai bản ghi cùng hướng ECG và có đủ PAT cùng bốn đặc trưng PPG,
   để mọi SD tính trên cùng các cặp. CI percentile, rút lại người.
@@ -1152,7 +1162,8 @@ phát, không phải giá trị khóa.
   / sai số chuẩn:
   - p_t = F_{t, ν}(t), ν = n − 1;
   - p_bt = (1 + #{t*_b ≤ t}) / (B + 1), với t*_b = (trung bình*_b − trung bình) / sai số chuẩn*_b;
-    hòa tính vào phía ≤. Lượt rút có sai số chuẩn bằng 0 (mọi người được rút cùng một giá trị, nhận
+    hòa tính vào phía ≤. Lệch nhau không quá 10⁻⁹ × max(1; |t|) là hòa, vì cùng một giá trị tính theo hai
+    đường có thể khác ở chữ số cuối (thêm 2026-12-24). Lượt rút có sai số chuẩn bằng 0 (mọi người được rút cùng một giá trị, nhận
     ra từ chính các giá trị chứ không từ phương sai tính ra): t*_b = 0 khi trung bình*_b bằng trung
     bình (sai khác trong mức làm tròn, tức n × 2⁻⁵² × giá trị tuyệt đối lớn nhất của d_s; ghi rõ
     2026-12-22), ngược lại t*_b mang dấu của hiệu đó với độ lớn bằng |t*| lớn
@@ -1162,9 +1173,9 @@ phát, không phải giá trị khóa.
     n = 2): p_bt và CI bootstrap-t không xác định, xử lý như mẫu gốc suy biến dưới đây (thêm
     2026-12-10);
   - mẫu gốc suy biến (sai số chuẩn bằng 0, như khi mọi d_s bằng nhau: mọi lượt rút trùng trung
-    bình, t* = 0 hết và CI co về một điểm; hay n < 2): không có suy luận; báo trung bình, số người và
-    trạng thái "suy biến", quy ước p = 1 (không bác bỏ) để chạy Holm, cách đọc theo δ là "chưa kết
-    luận" (thêm 2026-12-10);
+    bình, t* = 0 hết và CI co về một điểm; hay n < 3, vì với n = 2 bootstrap-t không xác định như trên;
+    sửa 2026-12-24): không có suy luận; báo trung bình, số người và trạng thái "suy biến", quy ước p = 1
+    (không bác bỏ) để chạy Holm, cách đọc theo δ là "chưa kết luận" (thêm 2026-12-10);
   - p = max(p_t; p_bt).
   - **Quy tắc quyết định là giá trị p.** CI được báo ở mức tương ứng; cận trên của khoảng bao ở mức
     hai phía 1 − 2α nằm dưới 0 gần như đúng khi p ≤ α. Sát ngưỡng, hai cách có thể lệch nhau do
@@ -1400,8 +1411,9 @@ phát, không phải giá trị khóa.
   ra đó rồi xét đầu ra kia ở 2,5 %; không thì dừng. Tương ứng xấp xỉ với các bước CI 97,5 % rồi
   95 % của SAP v1; sát ngưỡng thì theo p (mục 7). Bảng báo CI ở mức thật đã dùng: Holm dừng ở bước 1
   thì cả hai đầu ra báo CI 97,5 %; giao thức nghe tim và bộ chỉ báo mô tả (dưới đây) báo CI 95 % (sửa
-  2026-12-10, 2026-12-22). Khi kiểm sai lầm loại I đổi mức thành α′ (mục 7), các mức của Holm đổi theo;
-  CI mô tả vẫn là 95 %.
+  2026-12-10, 2026-12-22). Hai p_IU bằng nhau, như khi cả hai p_bt ở mức nhỏ nhất 1 / 10 001, thì không đầu
+  ra nào đứng trước: tuyên bố không đổi, cả hai đầu ra báo CI 97,5 % (thêm 2026-12-24). Khi kiểm sai lầm
+  loại I đổi mức thành α′ (mục 7), các mức của Holm đổi theo; CI mô tả vẫn là 95 %.
 - **Aurora-BP (chốt 2026-12-08):** họ kiểm định của Aurora-BP là giao thức dao động kế; p_IU,Aurora
   là p_IU của giao thức này. Giao thức nghe tim không vào họ nào.
 - **Lặp lại ở cả hai bộ** cho một đầu ra: p_lặp = max(p_IU,Aurora; p_IU,CAS), dùng p_IU **trước**
@@ -1503,7 +1515,8 @@ phát, không phải giá trị khóa.
   8; lần đếm, lần mở nhãn phân tích hay lần dừng vì đếm lệch trước đó, đọc từ nhật ký. Dòng ghi tay
   nằm ở một file riêng (`paper1-deviations-v1`: ngày, mục, việc, lý do), không có mã người.
 - Đầu ra của pha phân tích (chốt 2026-12-24): báo cáo, bảng và hình chỉ có số tổng hợp, không có mã
-  người. Dự đoán của từng hàng ghi ra một file riêng, để cùng dữ liệu, ngoài Git và OSF. Kết quả từ dữ
+  người; trước khi ghi, code dò mã của mọi người trong bộ, kể cả nhóm phát triển và mã nằm trong tên
+  file. Dự đoán của từng hàng ghi ra một file riêng, để cùng dữ liệu, ngoài Git và OSF. Kết quả từ dữ
   liệu tổng hợp ghi SYNTHETIC ở mọi bảng, hình và tên file.
 - Provenance của mỗi lần chạy: commit, SHA-256 của file dữ liệu và config, phiên bản Python và thư
   viện, seed. Mã phân tích công bố cùng bài, không kèm dữ liệu hay đặc trưng mức bản ghi.
