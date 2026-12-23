@@ -467,12 +467,7 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         raise ValueError(f"Output {output} exists; choose a new directory")
     got = load_inputs(tables, config_path, adjudication, adjudication_lock, session_indexes,
                       planned_visits)
-    report = analyze(got["rows"], got["config"], got["people"], got["planned"])
-    predictions = report.pop("cuff_predictions")
-    report["session_adjudication"] = got["session_adjudication"]
-    report["session_indexes"] = got["session_indexes"]
-    report["source_types"] = got["sources"]
-    report["provenance"] = {
+    return analyze_and_write(got, output, {
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "tables_sha256": {str(p): sha256_file(p) for p in tables},
         "config_sha256": text_file_sha256(config_path),
@@ -482,13 +477,19 @@ def run(tables, config_path, output, adjudication=None, adjudication_lock=None,
         "planned_visits_sha256": planned_visits and sha256_file(planned_visits),
         "feature_provenance": got["feature_provenance"],
         "git_dirty": bool(_git("status", "--porcelain")),
-        "python": platform.python_version()}
-    write_results(report, predictions, got["config"], output, got["synthetic"])
-    return report
+        "python": platform.python_version()}, got["synthetic"])
 
 
-def write_results(report, predictions, config, output, synthetic):
-    """The files of one run, in the new directory ``output``."""
+def analyze_and_write(got, output, provenance, synthetic):
+    """The analysis of what ``load_inputs`` gave, and the files of the run in the new
+    directory ``output``. The label-blind trial run takes this step too."""
+    config = got["config"]
+    report = analyze(got["rows"], config, got["people"], got["planned"])
+    predictions = report.pop("cuff_predictions")
+    report["session_adjudication"] = got["session_adjudication"]
+    report["session_indexes"] = got["session_indexes"]
+    report["source_types"] = got["sources"]
+    report["provenance"] = provenance
     output.mkdir(parents=True)
     write_predictions(predictions, output / "cuff_predictions.csv")
     report["provenance"]["cuff_predictions_sha256"] = sha256_file(
@@ -504,6 +505,7 @@ def write_results(report, predictions, config, output, synthetic):
     comparison = config["comparison"]
     write_figures(report, predictions, (comparison["base"], comparison["full"]), output,
                   synthetic=synthetic)
+    return report
 
 
 def arguments(description):
