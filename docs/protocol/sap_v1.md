@@ -130,7 +130,8 @@
     trượt thì người đó không đạt chuẩn. Một buổi sau không thay được phiên 2.
   - *Phiên 2 ngoài 7–28 ngày* (hiệu số ngày lịch tại nơi đo giữa hai ngày bắt đầu buổi, tính cả
     ngày 7 và 28): giữ mã S002, gắn cờ sai lệch, người đó ra khỏi tập phân tích chính; endpoint phụ
-    14 đưa họ vào lại.
+    14 đưa họ vào lại. Ngày bắt đầu buổi là ngày bắt đầu của bản ghi sớm nhất có lần cuff trong buổi
+    đó (ghi rõ 2026-12-23).
   - Code phân tích nhận **bảng đã xét duyệt** và vẫn dừng khi gặp mã khác S001, S002.
   - Báo: số lần sửa mã, ca chưa giải quyết, buổi thứ ba, buổi bị dừng, sai lệch khoảng cách, và số
     người mất khỏi phân tích chính vì từng lý do.
@@ -152,6 +153,10 @@
   nó, nên lần chạy RQ1 kiểm thêm giữa hai buổi: buổi 1 phải có đúng một bộ mã; buổi 2 phải dùng cùng bộ
   mã đó, trừ khi cả buổi mang cờ `led_readjusted`. Không thỏa thì lần chạy dừng và nêu mã người, không
   tự loại ai. Chỉnh sai do ghi chép thì sửa trong nhật ký buổi có lưu vết rồi ingest lại.
+  - Phép kiểm chạy **sau** xét duyệt mã phiên, nên buổi bị gõ nhầm mã cũng được so.
+  - Bản ghi đo có mã khóa không rõ ở buổi 1 thì cũng dừng. Không sửa được thì hai người xét duyệt cách
+    ly buổi đó kèm lý do; buổi đã cách ly không được so nữa.
+  - Buổi 1 dừng trước bản ghi đo đầu tiên thì không có bộ mã nào để so, và người đó không có BP₀.
 - **Báo kèm:** số người tuyển, sàng lọc, đạt chuẩn, bỏ cuộc và lý do; số lần cuff theo người,
   phiên, nghiệm pháp; tỷ lệ lần đo mất ECG theo người. Thêm 2026-12-23: tuổi, giới, tay thuận, chu vi
   bắp tay phải, cỡ vòng bít, số người chênh huyết áp hai tay và số người chưa biết chênh lệch, cho mọi
@@ -186,13 +191,15 @@
   5. tập đã lọc SQI ([SQI v1](sqi_specification_v1.md) mục 5). Báo hai lần (thêm 2026-12-23): theo tập
      loại đã định, rồi bỏ thêm các lần cuff không đánh giá được cử động (`motion:not_evaluable`);
   6. có cả các phiên `led_readjusted` và các lần cuff có cờ `ppg:led_not_locked` (thêm
-     2026-11-15), chạy lại cả hiệu chuẩn và tư cách đạt chuẩn;
+     2026-11-15), chạy lại cả hiệu chuẩn và tư cách đạt chuẩn. Lần cuff của bản ghi bị ngắt **không**
+     được đưa lại (2026-12-23): nhãn của nó không có tín hiệu đi kèm, nên chỉ làm đổi BP₀;
   7. bỏ các lần cuff mang cờ dừng an toàn (protocol 10);
   8. RQ2b: cùng phiên so với khác phiên (RQ mục 5.B); chỉ mô tả (RQ cập nhật 2026-12-01). Có trong
      code từ 2026-12-23: mỗi lượt LOSO của phân tích chính dự đoán thêm các lần cuff M1, M2 phiên 1
      của người được giữ lại. Các lần cuff này không vào tập chính và không đổi phần học. Ba mô hình
      (zero-change, PPG-only, PPG + PAT) dùng cùng các lần cuff, tức lần cuff có cả PPG và PAT như
-     tập chính. Bản gộp cuff tính trên người có cuff nghiệm pháp ở cả hai tập;
+     tập chính. Bản gộp cuff tính trên người có cuff nghiệm pháp ở cả hai tập. Báo MAE của từng tập và
+     hiệu của chúng, mỗi số kèm CI 95 % theo mục 5;
   9. Pearson r giữa ΔBP tham chiếu và dự đoán; tỷ lệ |sai số| ≤ 5 và ≤ 10 mmHg (chỉ mô tả).
   10. **PAT khi mô hình đã biết pha** (chốt 2026-11-12): pha + PPG so với
       pha + PPG + PAT. Hai mô hình thêm cùng ba biến chỉ pha (mục 4), cùng cách chia SD, cùng
@@ -207,7 +214,8 @@
       động (trước `t0`) và có lượt đo lại hợp lệ, dùng lượt đo lại đầu tiên cùng cửa sổ của nó; các
       vị trí khác giữ như phân tích chính.
   14. **Có người phiên 2 ngoài 7–28 ngày** (chốt 2026-11-27): đưa phiên 2 gốc của họ vào, mọi quy
-      tắc khác giữ nguyên; báo số người sớm, muộn và khoảng cách thật. Buổi thứ ba vẫn bị loại.
+      tắc khác giữ nguyên; báo số người sớm, muộn và khoảng cách thật. Buổi thứ ba vẫn bị loại. Người
+      còn trượt vì lý do khác (pilot, phiên không đạt) thì không tính là được đưa lại.
   15. **Miền thời gian đã kiểm của đồng bộ ECG–PPG** (chốt 2026-12-10). Phép đo A6
       chỉ kiểm độ trôi offset ECG–PPG từ phút 10 tới phút 70 tính từ sự kiện mã 3 đầu tiên, trên
       một lượt khoảng 72 phút chạy pin, và chấm trung bình của ba khối 20 phút, không chứng nhận
@@ -797,7 +805,8 @@ Theo protocol mục 10, khóa lại ở đây:
 - **Buổi hay lần cuff không diễn ra (thêm 2026-12-23):** bảng đặc trưng chỉ có các lần cuff đã bấm,
   nên phần này đếm từ sổ lịch đo dự kiến ([quy ước dữ liệu](../data_convention.md) mục 4.7). Báo theo
   phiên và pha: số vị trí dự kiến, số vị trí mất vì cả buổi không diễn ra, số vị trí đã bấm cuff, số vị
-  trí có nhãn; kèm danh sách buổi không diễn ra và lý do. Người làm pilot không tính.
+  trí có nhãn; kèm danh sách buổi không diễn ra và lý do. Người làm pilot không tính. Số vị trí đã bấm
+  lấy từ nhật ký buổi, nên gồm cả lần cuff đã bơm nhưng bị dừng trước khi có kết quả.
 - **Không điền dữ liệu thiếu bằng mô hình.** Phân tích chính dùng mọi lần cuff có sẵn của người
   đạt chuẩn (complete case ở mức lần cuff).
 - Nếu tỷ lệ mất ECG khác nhau rõ giữa nghiệm pháp, nêu là rủi ro thiên lệch, không sửa bằng

@@ -450,6 +450,7 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     trước khi chạy RQ1; file khóa không chứa mã người. Lần chạy so hash của bảng với file khóa. Đã cài
     cùng ngày (`run_rq1_analysis.py --adjudication-lock`). Sửa 2026-12-23: mỗi dòng của bảng ứng với
     một (người, mã buổi gốc, bản ghi), vì hai buổi của một người dùng chung tên bản ghi (`cal1`, `meas1`).
+    Mã LED hai buổi và sổ lịch đo được so **sau** khi áp bảng này.
 14. **Lần đo hai tay khi sàng lọc (buổi 1)** chỉ ghi vào nhật ký buổi và phiếu giấy, không vào
     `cuff_log.csv` (không phải M0–M2). Vẫn tính vào số lần bơm và ngưỡng an toàn 180/110 (mục 6.4,
     6.5). Từ 2026-12-23 chênh lệch hai tay có trong chỉ mục buổi (mục 10.3 điểm 39).

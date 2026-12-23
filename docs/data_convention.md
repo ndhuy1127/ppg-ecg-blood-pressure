@@ -222,9 +222,15 @@ code; commit; version; SHA-256 của `cuff_features.csv` và `cuff_features.json
 nhật ký rồi ingest lại thì có thêm `session_index_2.json`, `_3`..., bản cũ giữ nguyên và chỉ bản mới
 nhất được dùng. Chỉ mục ghi: người, buổi, SHA-256 của nhật ký cuff, danh sách `event_id`, từng lần
 ingest với SHA-256 của bảng, các bộ mã LED đã khóa (`led_locks`, thứ tự xanh, đỏ, hồng ngoại), pilot,
-thông tin người tham gia, kết quả đo hai tay, các chỗ đã sửa và các bản ghi bị ngắt. Lần chạy RQ1 từ
-chối khi thiếu bảng, thừa bảng, bảng của buổi khác, chỉ mục cũ, `pilot` khác nhau giữa hai buổi, hoặc
-hai buổi khác mã LED mà không có `led_readjusted`.
+thông tin người tham gia, kết quả đo hai tay, số vị trí đã bấm cuff theo pha (`slots_pressed`, đếm từ
+nhật ký buổi), các chỗ đã sửa và các bản ghi bị ngắt. Buổi dừng trước bản ghi đầu tiên, ví dụ ở lần đo
+sàng lọc, cũng có chỉ mục. Lần chạy RQ1 từ chối khi:
+
+- thiếu bảng, thừa bảng, bảng của buổi khác, hay chỉ mục cũ;
+- `pilot` khác nhau giữa hai buổi, hay giữa bảng đặc trưng và chỉ mục;
+- hai bản ghi hay hai buổi thành cùng một phiên sau xét duyệt mã phiên;
+- hai buổi khác mã LED mà không có `led_readjusted`, so sau xét duyệt ([SAP v1](protocol/sap_v1.md)
+  mục 2).
 
 ### 4.7. Sổ lịch đo dự kiến (`planned_visits.csv`, thêm 2026-12-23)
 
@@ -241,16 +247,19 @@ CSV, UTF-8, cột đúng thứ tự:
 - `pilot`: 0 hoặc 1, giống nhau ở hai dòng và khớp với lựa chọn trong ứng dụng.
 - `planned_date`: ngày hẹn đầu tiên, dạng `YYYY-MM-DD`. Dời hẹn thì **không sửa ô này**; ghi ngày mới và
   lý do vào `reason`.
-- `m0`, `m1`, `m2`: số lần cuff dự kiến của từng pha, thường là 2, 1, 1. Người tham gia từ chối trước một
-  nghiệm pháp thì ghi 0 và nêu ở `reason`. M1, M2 bị bỏ trong buổi vì ngưỡng an toàn thì **giữ số dự
-  kiến**, để số lần mất được đếm.
-- `outcome`: `done` khi buổi đã bắt đầu thủ tục, kể cả bị dừng; `missed` khi buổi không bao giờ bắt
-  đầu, và khi đó `reason` bắt buộc. Trong lúc thu thì để trống; còn ô trống thì lần chạy RQ1 dừng.
+- `m0`, `m1`, `m2`: số lần cuff dự kiến của từng pha. `m0` luôn là 2; `m1`, `m2` là 1, hoặc 0 khi người
+  tham gia từ chối trước nghiệm pháp đó, và khi đó `reason` bắt buộc. M1, M2 bị bỏ trong buổi vì ngưỡng
+  an toàn thì **giữ số dự kiến**, để số lần mất được đếm. Lượt đo lại không tính vào đây.
+- `outcome`: `done` khi buổi đã bắt đầu thủ tục, kể cả bị dừng ở lần đo sàng lọc hay bị cách ly khi xét
+  duyệt mã phiên; `missed` khi buổi không bao giờ bắt đầu, và khi đó `reason` bắt buộc. Trong lúc thu
+  thì để trống; còn ô trống thì lần chạy RQ1 dừng.
+- Buổi thứ ba (hẹn lại sau khi phiên 2 bị dừng) không ghi vào sổ này.
 - `reason`: chữ tự do, không ghi tên, số điện thoại hay thông tin nhận dạng.
 
 File để ở `data/processed/planned_visits.csv` (Git bỏ qua), sao lưu cùng dữ liệu người. Lần chạy RQ1 so
-sổ với các buổi đã đo: buổi đo mà sổ không ghi `done`, buổi sổ ghi `done` mà không có dữ liệu, hay người
-pilot khác nhau thì dừng. Báo cáo ghi SHA-256 của sổ.
+sổ với chỉ mục của các buổi đã đo, sau xét duyệt mã phiên. Nó dừng khi: buổi đã đo mà sổ không ghi `done`;
+buổi sổ ghi `done` mà không có chỉ mục; người pilot khác nhau; hay một pha có số vị trí đã bấm nhiều hơn
+dự kiến. Báo cáo ghi SHA-256 của sổ.
 
 ### 4.8. Thông tin buổi (`visit.json`, `session-app-visit-v2`, 2026-12-23)
 
