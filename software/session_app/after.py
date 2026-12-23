@@ -260,25 +260,32 @@ def rebuild(visit, config, paper=None, by=None):
     return append_journal(visit, {"type": "outputs_written", "rebuilt": True, **fields})
 
 
+def _decode(rec):
+    """``decode.json`` of a recording, or None when there is none or a power cut left
+    it unreadable (that of a whole recording is checked by ``verify``)."""
+    try:
+        return json.loads((Path(rec) / "decode.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
 def reconcile(visit, rows):
     """Problems of the cuff-log rows against the decode.json of their recordings
     (empty when every ordinal checks out). A recording declared interrupted has no
-    decode.json: only the reuse of an ordinal is checked there."""
+    usable decode.json: only the reuse of an ordinal is checked there."""
     lost = interrupted(visit)
     decodes, problems, used = {}, [], {}
     for row in rows:
         name = row["recording"]
         if name not in decodes:
-            path = Path(visit) / name / "decode.json"
-            decodes[name] = (json.loads(path.read_text(encoding="utf-8"))
-                             if path.is_file() else None)
+            decodes[name] = None if name in lost else _decode(Path(visit) / name)
         decode = decodes[name]
         where = f"{row['event_id']} ({name})"
         events = None
         if name not in lost:
             if decode is None:
-                problems.append(f"{where}: recording has no decode.json (declare it "
-                                "interrupted if its logger was killed)")
+                problems.append(f"{where}: recording has no readable decode.json (declare "
+                                "it interrupted if its logger was killed)")
                 continue
             session = next((s for s in decode["sessions"]
                             if str(s["session_id"]) == row["device_session_id"]), None)

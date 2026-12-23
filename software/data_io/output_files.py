@@ -8,12 +8,15 @@ bytes it parses. ``compressed_outputs`` in the manifest maps a name to the file
 that holds it; a name not in that map is stored as is. The gzip header carries
 no file name and time 0, so equal content gives equal ``.gz`` bytes.
 
+``read_manifest`` (2026-12-23) says whether the logger of a recording ever finished.
+
 This module only opens the files it is given; it reads no dataset by itself.
 """
 
 import gzip
 import hashlib
 import io
+import json
 from pathlib import Path
 
 SUFFIX = ".gz"
@@ -80,6 +83,18 @@ def content_sha256(path):
         for block in iter(lambda: handle.read(CHUNK), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def read_manifest(directory):
+    """``session_manifest.json`` of a recording, or None when its logger never finished:
+    there is none, or a power cut left it unreadable. The one rule for what counts as an
+    interrupted recording; the content is checked by ``session_ingest.verify_recording``.
+    """
+    try:
+        manifest = json.loads((Path(directory) / "session_manifest.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
 
 
 def open_text(directory, name, compressed_outputs=None):

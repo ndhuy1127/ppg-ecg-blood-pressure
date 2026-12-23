@@ -36,6 +36,7 @@ if str(REPO) not in sys.path:
 
 from software._provenance import text_file_sha256  # noqa: E402
 from software.device import features as fe  # noqa: E402
+from software.data_io.output_files import read_manifest  # noqa: E402
 from software.data_io.packet_receiver import is_participant  # noqa: E402
 from software.device import motion as mo  # noqa: E402
 from software.device import session_ingest as si  # noqa: E402
@@ -137,14 +138,15 @@ def _provenance(output, cuff_log, config_path, identity, **fields):
 
 def run_interrupted(recording_dir, cuff_log, config_path, output, started_utc,
                     raw_root=None):
-    """A label-only feature table for the cuffs of a recording without a manifest
-    (session app spec 10.3, decided 2026-12-23). Its signal is not used, but its
+    """A label-only feature table for the cuffs of a recording without a manifest, or
+    with one that a power cut left unreadable (``output_files.read_manifest``; session
+    app spec 10.3, decided 2026-12-23). Its signal is not used, but its
     labels keep their slots, since the label of a slot is chosen before any signal
     is looked at (SAP section 2) and a later repeat names one of them. The LED lock
     cannot be checked, so every row also has ``ppg:led_not_locked``.
     ``started_utc``: start of the recording from the session journal."""
     output, recording_dir = check_output(output, raw_root), Path(recording_dir)
-    if (recording_dir / "session_manifest.json").exists():
+    if read_manifest(recording_dir) is not None:
         raise ValueError(f"{recording_dir} has a manifest: ingest it the normal way")
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     metadata = json.loads((recording_dir / "session_metadata.json").read_text(
@@ -197,7 +199,6 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
         # L holds only on the setup it was measured on (Packet Schema V0.2 section 7).
         identity["latency_setup_problems"] = fe.latency_setup_problems(
             session, recording["metadata"], config)
-        summary["latency_setup_problems"] = identity["latency_setup_problems"]
     # A10 runs on every packet of the recording (sync test plan 11.2, 11.4).
     fe.annotate_ecg_timing(recording["packets"])
     version = int(session["packet_schema"].rsplit("v0.", 1)[1])
@@ -206,22 +207,25 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
                and p["chain_id"] is not None]
     motion = mo.load_motion_config(config)
     gap = config["signal"]["gap_factor"]
-    frames = mo.imu_frames(si.session_series(recording, session_index, timebase_model,
-                                             si.IMU_KEYS)[0], motion)
-    bias = mo.rest_bias(frames, windows, events, motion, gap)
+    frames, no_frames = mo.read_frames(recording, session_index, timebase_model, motion)
+    bias = mo.rest_bias(frames, windows, events, motion, gap, no_frames)
     summary["gyro_bias"] = bias
-    range_problem = mo.range_problem(session, manifest["source_type"])
     results, rows = [], []
     for cuff in windows:
         result = fe.window_features(cuff, series, packets, session, config, identity)
         moved = mo.window_motion(frames, cuff["t0_us"] - config["window"]["primary_pre_s"] * 1e6,
-                                 cuff["t0_us"], bias, motion, gap, range_problem)
+                                 cuff["t0_us"], bias, motion, gap, no_frames)
         result["motion"] = moved
         if moved["status"] in mo.FLAGS:
             result["hardware_flags"] = sorted({*result["hardware_flags"],
                                                mo.FLAGS[moved["status"]]})
         results.append(result)
         rows.append(fe.cuff_row(cuff, result, identity, config["pat_ppg_color"]))
+    if "latency_setup_problems" in identity:
+        # Of the recording and of any of its windows.
+        summary["latency_setup_problems"] = sorted({
+            *identity["latency_setup_problems"],
+            *(p for r in results for p in r["hardware_quality"]["latency_setup_problems"])})
     output.mkdir(parents=True)
     _json(output / "session_summary.json", summary)
     _csv(output / "timebase.csv", ("device_session_id", "channel", "chain_id", "n_anchors",
@@ -241,9 +245,11 @@ def run(recording_dir, cuff_log, config_path, output, session_index=0, raw_root=
         writer = csv.writer(handle, lineterminator="\n")
         writer.writerow(("event_id", "channel", "name", "chain_id", "sample_index",
                          "t_us", "value"))
-        for cuff in windows:
+        for cuff, result in zip(windows, results):
             start, end = cuff["stored_window_us"]
             for key, s in series.items():
+                if fe.SETUP_FLAG in result["hardware_flags"]:
+                    s = si.without_latency(s)   # the axis its features were computed on
                 for i in si.window_samples(s, start, end):
                     writer.writerow((cuff["event_id"], key, s.name, int(s.chain[i]),
                                      int(s.index[i]), f"{s.t_us[i]:.3f}", int(s.value[i])))

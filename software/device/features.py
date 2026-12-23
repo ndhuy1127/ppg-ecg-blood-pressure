@@ -25,6 +25,7 @@ from scipy.signal import find_peaks
 
 from software.data_io.live_monitor import adc_ceiling, led_codes
 from software.device import ecg_anchor_residual as a10
+from software.device import session_ingest as si
 from software.feature_extraction.week04 import VERSION_V2, SignalWindow, extract_window
 from software.signal_processing import fiducials as fd
 from software.signal_processing.fiducials import Channel, SignalConfig
@@ -53,11 +54,13 @@ from software.signal_processing.pat_validity import (
 # v6 (2026-12-23): the direction of the QRS is checked in every window
 # (ecg_orientation, the rule P4 of the paper 1 SAP): ecg:inverted and
 # ecg:orientation_unclear stop PAT, nothing is turned over by software; and a
-# latency L is used only on the setup it was measured on (latency_setup_problems):
-# pat:latency_setup_differs stops PAT too. The 50 % width needs min_beats beats that
-# have one, as the other PPG features need min_beats feet; before, the median of a
-# single beat passed (ppg:too_few_half_height_pulses). Two flags stop nothing: the
-# motion status of the window from the wrist IMU (motion.py, added by
+# latency L is used only on the setup it was measured on, judged for the recording
+# (latency_setup_problems) and for each window (window_setup_problems):
+# pat:latency_setup_differs stops PAT too, and such a window is cut on the axis
+# without L. PAT also needs the clock_id of the metadata. The 50 % width needs
+# min_beats beats that have one, as the other PPG features need min_beats feet; before,
+# the median of a single beat passed (ppg:too_few_half_height_pulses). Two flags stop
+# nothing: the motion status of the window from the wrist IMU (motion.py, added by
 # scripts/device_session.py) and time:outside_checked_span, for a window that is not
 # wholly inside the time since MCU start over which the ECG-PPG offset was checked
 # (SAP v1 endpoint 15).
@@ -279,16 +282,14 @@ def ecg_orientation(values, fs_hz, signal, rules):
 
 
 def latency_setup_problems(session, metadata, config):
-    """Where a DEVICE recording differs from the setup its latencies L were measured
-    on (config ``latency_setup``; Packet Schema V0.2 section 7, decided 2026-12-06 and
-    2026-12-23); empty when it is the same setup.
+    """Where a DEVICE recording as a whole differs from the setup its latencies L were
+    measured on (config ``latency_setup``; Packet Schema V0.2 section 7, decided
+    2026-12-06 and 2026-12-23); empty when it is the same setup.
 
     Compared: the board code (metadata ``device_id``), every firmware identity of the
-    session (0xD1 ELF SHA-256), the time-axis model, the registers of every configured
-    chip state of both AFEs (0xD2), and the L values themselves, so that two visits
-    never use two different L. The LED currents are left out (decided 2026-12-23):
-    they are set per person and change the light, not the moment of sampling, which
-    the chip takes from the pulse width and the order of the slots."""
+    session (0xD1 ELF SHA-256), the time-axis model, and the L values themselves, so
+    that two visits never use two different L. What can change during a recording is
+    judged for each window by ``window_setup_problems``."""
     setup = config.get("latency_setup")
     if setup is None:
         return ["latency_setup"]
@@ -301,19 +302,49 @@ def latency_setup_problems(session, metadata, config):
         problems.append("firmware")
     if config.get("timebase_model") != setup["timebase_model"]:
         problems.append("timebase_model")
-    for afe, expected in setup["registers"].items():
-        states = [s for s in (session.get("afe_config") or {}).get(afe) or []
-                  if s.get("source") == "chip" and s.get("configured")]
-        if not states:
-            problems.append(f"{afe}:no_state")
-        for address, value in expected.items():
-            if any(int(s["registers"].get(address) or "-1", 16) != int(value, 16)
-                   for s in states):
-                problems.append(f"{afe}:{address}")
     for key, value in setup["latency_l_us"].items():
         used = (metadata["channels"].get(key) or {}).get("latency_l_us")
         if used is not None and used != value:
             problems.append(f"latency_l_us:{key}")
+    return problems
+
+
+def window_setup_problems(series, rows_by_key, session, config, start_us, end_us):
+    """The rest of that comparison, for the samples ``rows_by_key`` of one window
+    [start_us, end_us) of a DEVICE recording (2026-12-23):
+
+    - both AFEs ran as configured chips with the registers of the setup, from the state
+      in effect at the start to the end (0xD2); a state that began after the window
+      confirms nothing. The LED currents are left out: they are set per person and
+      change the light, not the moment of sampling, which the chip takes from the pulse
+      width and the order of the slots;
+    - the chains of the window have the anchors L was measured with (``anchor_source``:
+      read with the FIFO, not the SAMP edge, which has an L of its own) and a valid fit
+      of the time-axis model: a chain whose segmented fit fails falls back to one line.
+
+    Empty without the ``latency_setup`` block, which ``latency_setup_problems`` reports.
+    """
+    setup = config.get("latency_setup")
+    if setup is None:
+        return []
+    problems = []
+    for afe, expected in setup["registers"].items():
+        states = si.states_in_effect(session, afe, start_us, end_us)
+        running = [s for s in states
+                   if s is not None and s["source"] == "chip" and s["configured"]]
+        if len(running) < len(states):
+            problems.append(f"{afe}:state_unverified")
+        for address, value in expected.items():
+            if any(int(s["registers"].get(address) or "-1", 16) != int(value, 16)
+                   for s in running):
+                problems.append(f"{afe}:{address}")
+    for key, rows in rows_by_key.items():
+        s = series[key]
+        fits = [s.fits.get(int(c), {}) for c in np.unique(s.chain[rows])]
+        if any(f.get("anchor_source") != setup["anchor_source"] for f in fits):
+            problems.append(f"{key}:anchor_source")
+        if any(f.get("segment_problem") for f in fits):
+            problems.append(f"{key}:time_axis")
     return problems
 
 
@@ -547,6 +578,10 @@ def window_features(cuff, series, packets, session, config, identity):
     function for this device session). Every PPG colour is processed;
     ``pat_ppg_color`` names the one reported as the cuff's PAT.
 
+    v6: a DEVICE window on another setup than the one L was measured on is cut, and
+    its features computed, on the axis without L (``session_ingest.without_latency``)
+    and gets no PAT.
+
     v5: each channel, on its own, is oriented and filtered over its gap-free
     samples of [t0 - L - FILTER_PAD_S, t0) and cut back to the window before any
     fiducial (``filter_pad_s`` gives the padding used, per channel); a channel that
@@ -562,6 +597,15 @@ def window_features(cuff, series, packets, session, config, identity):
     start = t0 - pre * 1e6
     colors = {key: s.name for key, s in series.items() if key in PPG_KEYS}
     rows = {key: _slice(s, start, t0) for key, s in series.items()}
+    problems = [] if identity["source_type"] == "SYNTHETIC" else [
+        *identity["latency_setup_problems"],
+        *window_setup_problems(series, rows, session, config, start, t0)]
+    # Without any L there is no PAT to stop (pat:upstream_delay_unknown says so).
+    differs = bool(problems) and any(fit["latency_l_us"] is not None
+                                     for s in series.values() for fit in s.fits.values())
+    if differs:
+        series = {key: si.without_latency(s) for key, s in series.items()}
+        rows = {key: _slice(s, start, t0) for key, s in series.items()}
     lock_status = led_lock_status(session, start, t0, bool(identity.get("subject_id")))
     hw_flags, hw_quality = hardware_flags(series, rows, packets, session, colors,
                                           config["sqi_hardware"], lock_status,
@@ -603,10 +647,8 @@ def window_features(cuff, series, packets, session, config, identity):
             if state in ORIENTATION_FLAGS:
                 hw_flags = sorted({*hw_flags, ORIENTATION_FLAGS[state]})
     if identity["source_type"] != "SYNTHETIC":
-        problems = identity["latency_setup_problems"]
         hw_quality["latency_setup_problems"] = problems
-        # Without any L there is no PAT to stop (pat:upstream_delay_unknown says so).
-        if problems and any(s.latency_applied for s in series.values()):
+        if differs:
             hw_flags = sorted({*hw_flags, SETUP_FLAG})
         # The nominal window decides, not the filter padding (SAP v1 endpoint 15).
         span = config["checked_time_span"]
@@ -644,8 +686,10 @@ def window_features(cuff, series, packets, session, config, identity):
             ppg, pads[s.name] = ppg_prepared[0], ppg_prepared[1]
         ecg_used = ecg if ecg_prepared is None else ecg_prepared[0]
         timing_ok = not set(PAT_BLOCKING_FLAGS) & set(out["hardware_flags"])
-        verified = has_ecg and timing_ok and all(series[k].latency_applied
-                                                  for k in ("0xE1", key))
+        # No clock_id in the metadata: extract_window sets pat:clock_unverified, and
+        # the PAT of the R-anchored feet below stops with it (2026-12-23).
+        verified = (has_ecg and timing_ok and bool(clock_id)
+                    and all(series[k].latency_applied for k in ("0xE1", key)))
         metadata = {"sample_id": f"{identity['recording']}:{cuff['event_id']}:{key}",
                     "subject_id": identity["subject_id"] or "SYN_NONE",
                     "source": f"device:{identity['recording']}",
@@ -660,8 +704,7 @@ def window_features(cuff, series, packets, session, config, identity):
                                                "fit, latency L from session metadata")
                               if verified else "")
         result = extract_window(window, plain, VERSION_V2, upstream_issues=upstream)
-        if (result["features"]["ppg_width50_median_ms"] is not None
-                and result["quality"]["ppg_width50_beat_count"] < signal.min_beats):
+        if 0 < result["quality"]["ppg_width50_beat_count"] < signal.min_beats:
             result["features"]["ppg_width50_median_ms"] = None
             result["flags"].append("ppg:too_few_half_height_pulses")
         validity = None

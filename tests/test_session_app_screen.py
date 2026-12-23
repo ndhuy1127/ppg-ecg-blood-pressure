@@ -348,9 +348,10 @@ def test_a_trial_can_be_dropped_but_only_under_runs_session_app(tmp_path):
 def test_finalizer_messages_reach_the_operator_in_vietnamese():
     for message, start in (
             ("a reason is needed", "Cần ghi lý do"),
-            ("E01 (meas1): recording has no decode.json (declare it interrupted if its logger "
-             "was killed); E02 (meas1): recording has no decode.json (declare it interrupted if "
-             "its logger was killed)", "E01 (meas1): bản ghi không có decode.json"),
+            ("E01 (meas1): recording has no readable decode.json (declare it interrupted if "
+             "its logger was killed); E02 (meas1): recording has no readable decode.json "
+             "(declare it interrupted if its logger was killed)",
+             "E01 (meas1): bản ghi không có decode.json đọc được"),
             ("cuff_log.csv was changed outside the app: record the change with its reason, or "
              "rebuild the file from the journal", "cuff_log.csv khác với bản"),
             ("E01: DBP must be below SBP", "E01: DBP phải nhỏ hơn SBP")):

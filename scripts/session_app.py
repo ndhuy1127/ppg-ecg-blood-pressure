@@ -177,8 +177,9 @@ FINALIZER_VIETNAMESE = (
      r"Không đọc được \1: gõ như 120/80 66, no_result hoặc device_error."),
     (r"cuff_log.csv is what the session journal says: nothing to rebuild",
      "cuff_log.csv đã đúng như nhật ký buổi: không cần dựng lại."),
-    (r"(\S+ \(\S+\)): recording has no decode.json .*",
-     r"\1: bản ghi không có decode.json. Nếu logger đã tắt đột ngột, bấm Khai bản ghi bị ngắt."),
+    (r"(\S+ \(\S+\)): recording has no readable decode.json .*",
+     r"\1: bản ghi không có decode.json đọc được. Nếu logger đã tắt đột ngột, bấm Khai bản "
+     "ghi bị ngắt."),
     (r"the code of the person who records this is needed", "Cần mã của người ghi."),
     (r"the app stopped before it wrote cuff_log.csv.*",
      "Ứng dụng tắt trước khi viết cuff_log.csv: bấm Dựng lại nhật ký cuff trước."),

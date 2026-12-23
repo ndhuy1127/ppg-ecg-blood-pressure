@@ -1,5 +1,6 @@
 """Ingest of SYNTHETIC device recordings with known answers (device-session-v1)."""
 
+import csv
 import json
 import shutil
 from pathlib import Path
@@ -65,8 +66,9 @@ def test_sample_times_follow_each_channel_clock(lossy):
 
 def test_device_recording_is_compared_with_the_setup_of_l(tmp_path, monkeypatch):
     # Packet Schema V0.2 section 7 (decided 2026-12-23), from the recording to the
-    # table: a DEVICE recording made on another board, build or register keeps its
-    # PPG features and labels and gets no PAT.
+    # table: a DEVICE recording made on another board, build or register, with the
+    # anchors of another source or a time axis that fell back to a line, keeps its PPG
+    # features and labels and gets no PAT.
     directory, _ = make_recording(tmp_path, SessionSpec(duration_s=80, events=EVENTS))
     log = write_cuff_log(tmp_path / "cuff_log.csv", [cuff_row("E01", "M0", 3, end=4)])
     study = json.loads((DEVICE_CONFIG.parent / "device_session_v2.json").read_text("utf-8"))
@@ -84,10 +86,13 @@ def test_device_recording_is_compared_with_the_setup_of_l(tmp_path, monkeypatch)
         led["registers"].update(setup["registers"]["MAX30101"])
         session["afe_config"]["MAX30001"] = [
             {**led, "registers": setup["registers"]["MAX30001"]}]
+        for change in changes:
+            change(recording)
         return recording
     monkeypatch.setattr(si, "load_recording", device)
     channels = json.loads((directory / "session_metadata.json").read_text("utf-8"))["channels"]
     setup["latency_l_us"] = {k: channels[k]["latency_l_us"] for k in setup["latency_l_us"]}
+    changes = []
 
     def ingest(name, boards):
         setup["boards"] = boards
@@ -102,9 +107,79 @@ def test_device_recording_is_compared_with_the_setup_of_l(tmp_path, monkeypatch)
     assert row["flags"] == "motion:not_evaluable;time:outside_checked_span"
     problems, other = ingest("other", ["B2"])
     assert problems == ["board"] and other["pat_ms"] is None
-    assert "pat:latency_setup_differs" in other["flags"].split(";")
-    for name in ("sbp_mmhg", "ppg_hr_bpm", "ppg_rise_time_ms", "ppg_amplitude"):
-        assert other[name] == row[name] is not None
+    kept = ("sbp_mmhg", "ppg_hr_bpm", "ppg_rise_time_ms", "ppg_amplitude")
+
+    def withheld(row, good):
+        assert row["pat_ms"] is None
+        assert "pat:latency_setup_differs" in row["flags"].split(";")
+        # Cut on the axis without L, 1.5 ms away: the same values to a few parts in 10^4.
+        for name in kept:
+            assert row[name] == pytest.approx(good[name], rel=1e-3) and good[name] is not None
+    withheld(other, row)
+
+    def ends(name):
+        # Sample index and time of the last sample of each channel before t0.
+        with open(tmp_path / name / "window_samples.csv", encoding="utf-8") as handle:
+            last = {r["channel"]: r for r in csv.DictReader(handle)}
+        return {k: (int(r["sample_index"]), float(r["t_us"])) for k, r in last.items()}
+    t0 = json.loads((tmp_path / "same" / "cuffs.json").read_text("utf-8"))[0]["t0_us"]
+    with_l, without = ends("same"), ends("other")
+    for key, period in (("0xE1", 1e6 / 512), ("0xF1", 5000.0)):
+        assert t0 - period <= without[key][1] < t0
+        steps = with_l[key][0] - without[key][0]   # L lets later samples in
+        assert with_l[key][1] - without[key][1] == pytest.approx(
+            steps * period - channels[key]["latency_l_us"], abs=5)
+
+    def samp_anchors(recording):
+        # Anchors of the SAMP edge, whose own L is in the metadata.
+        recording["metadata"]["channels"]["0xE1"]["latency_samp_l_us"] = 25_000
+        for p in recording["packets"]:
+            if p["channel_id"] == "0xE1":
+                p["status"] |= 1 << 8
+    changes[:] = [samp_anchors]
+    problems, samp = ingest("samp", ["B1"])
+    assert problems == ["0xE1:anchor_source"]
+    withheld(samp, row)
+
+    def lone_anchor(recording):
+        # One good PPG anchor between two gaps of over 10 s: no segment to join it to.
+        for p in recording["packets"]:
+            t = p["t_anchor_us"] / 1e6 - 1
+            if p["channel_id"] in si.PPG_KEYS and 20 < t < 60 and not 40 < t < 40.04:
+                p["disposition"] = "accepted_anchor_unreliable"
+    changes[:] = [lone_anchor]
+    problems, line = ingest("line", ["B1"])
+    assert problems == [f"{k}:time_axis" for k in ("0xF1", "0xF2", "0xF3")]
+    withheld(line, row)
+
+
+def test_a_new_pulse_width_keeps_the_colours_and_the_ppg_features(tmp_path, monkeypatch):
+    directory, _ = make_recording(tmp_path, SessionSpec(duration_s=80, events=EVENTS))
+    log = write_cuff_log(tmp_path / "cuff_log.csv", [cuff_row("E01", "M0", 0, end=1),
+                                                     cuff_row("E02", "M0", 3, end=4)])
+    load = si.load_recording
+    _, before = device_session.run(directory, log, DEVICE_CONFIG, tmp_path / "before")
+
+    def changed(registers):
+        def recording(directory):
+            out = load(directory)
+            states = out["decode"]["sessions"][0]["afe_config"]["MAX30101"]
+            states.append({**states[0], "t_anchor_us": 60_000_000, "first_seq": 99,
+                           "registers": {**states[0]["registers"], **registers}})
+            return out
+        return recording
+    # LED_PW 215 us from 59 s on: the slot spacing of red and IR is not known any more.
+    monkeypatch.setattr(si, "load_recording", changed({"0x0A": "0x6A"}))
+    summary, after = device_session.run(directory, log, DEVICE_CONFIG, tmp_path / "after")
+    assert after == before and all(r["ppg_hr_bpm"] is not None for r in after)
+    assert "max30101_state_changed" in summary["flags"]
+    assert {c["name"] for c in summary["channels"].values()} == {"ecg", "green", "red", "ir"}
+    assert [summary["channels"][k]["slot_offset_us"] for k in ("0xF2", "0xF3")] == [None] * 2
+    # Another order of the colours: no slot has a known colour.
+    monkeypatch.setattr(si, "load_recording", changed({"0x11": "0x31"}))
+    summary, rows = device_session.run(directory, log, DEVICE_CONFIG, tmp_path / "order")
+    assert summary["channels"]["0xF1"]["name"] == "0xF1"
+    assert not any(r["ppg_hr_bpm"] for r in rows)
 
 
 def test_altered_or_incomplete_recording_is_refused(lossy, tmp_path):

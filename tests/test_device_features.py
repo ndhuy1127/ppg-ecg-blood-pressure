@@ -35,7 +35,7 @@ CLEAN = dict(ppg_noise_sd=0.0, ecg_noise_sd=0.0)
 
 def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
          session_update=None, mutate_packets=None, mutate_series=None,
-         source_type="SYNTHETIC", setup_problems=()):
+         source_type="SYNTHETIC", setup_problems=(), clock_id="SYN_ESP_TIMER_US"):
     directory, truth = make_recording(tmp_path, spec)
     recording = si.load_recording(directory)
     series, _, flags = si.session_series(recording)
@@ -51,7 +51,7 @@ def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
     session = {**recording["decode"]["sessions"][0], **(session_update or {})}
     identity = {"subject_id": subject, "session_id": "S001" if subject else None,
                 "recording": "rec", "raw_sha256": recording["manifest"]["raw"]["sha256"],
-                "source_type": source_type, "clock_id": "SYN_ESP_TIMER_US",
+                "source_type": source_type, "clock_id": clock_id,
                 "latency_setup_problems": list(setup_problems)}
     if mutate_packets is not None:
         mutate_packets(recording["packets"])
@@ -648,7 +648,8 @@ def _study_setup(boards=("B1",), latency=(32_900, 2_800)):
     leds = {"0x0C": "0x24", "0x0D": "0x24", "0x0E": "0x12", "0x0F": "0x12"}
     session = {
         "device_info": {"identities": [{"elf_sha256": setup["elf_sha256"]["research"]}]},
-        "afe_config": {afe: [{"source": "chip", "configured": True,
+        "afe_config": {afe: [{"t_anchor_us": 0, "first_seq": 0, "source": "chip",
+                              "configured": True,
                               "registers": {**registers, **(leds if afe == "MAX30101"
                                                             else {})}}]
                        for afe, registers in setup["registers"].items()}}
@@ -658,15 +659,8 @@ def _study_setup(boards=("B1",), latency=(32_900, 2_800)):
     return session, metadata, config
 
 
-def _registers(session, afe, **changes):
-    session["afe_config"][afe].append(copy.deepcopy(session["afe_config"][afe][0]))
-    session["afe_config"][afe][-1]["registers"].update(changes)
-
-
 @pytest.mark.parametrize("change, problems", [
     (lambda s, m, c: None, []),
-    # LED currents are set per person (decided 2026-12-23): not part of the setup.
-    (lambda s, m, c: _registers(s, "MAX30101", **{"0x0C": "0x7F", "0x0E": "0x30"}), []),
     (lambda s, m, c: m.update(device_id="B2"), ["board"]),
     (lambda s, m, c: m.update(device_id=None), ["board"]),
     (lambda s, m, c: c["latency_setup"].update(boards=[]), ["board"]),
@@ -674,12 +668,6 @@ def _registers(session, afe, **changes):
      ["firmware"]),
     (lambda s, m, c: s.update(device_info=None), ["firmware"]),
     (lambda s, m, c: c.update(timebase_model="line"), ["timebase_model"]),
-    # Another pulse width in a later state of the session, another ADC range.
-    (lambda s, m, c: _registers(s, "MAX30101", **{"0x0A": "0x6A"}), ["MAX30101:0x0A"]),
-    (lambda s, m, c: _registers(s, "MAX30001", **{"0x03": "0x000201"}), ["MAX30001:0x03"]),
-    (lambda s, m, c: s["afe_config"].update(MAX30001=[]), ["MAX30001:no_state"]),
-    (lambda s, m, c: s["afe_config"]["MAX30001"][0]["registers"].pop("0x15"),
-     ["MAX30001:0x15"]),
     (lambda s, m, c: m["channels"]["0xE1"].update(latency_l_us=32_901),
      ["latency_l_us:0xE1"]),
     # No L in the recording: nothing to compare (pat:upstream_delay_unknown then).
@@ -692,11 +680,74 @@ def test_latency_holds_on_the_measured_setup_only(change, problems):
     assert fe.latency_setup_problems(session, metadata, config) == problems
 
 
-def test_a_state_that_is_not_running_is_not_compared():
-    session, metadata, config = _study_setup()
-    session["afe_config"]["MAX30101"].append(
-        {"source": "chip", "configured": False, "registers": {}})
-    assert fe.latency_setup_problems(session, metadata, config) == []
+def _later(session, afe, t_s, **changes):
+    """Another state of the chip from ``t_s`` on: the first one with ``changes``."""
+    states = session["afe_config"][afe]
+    states.append({**copy.deepcopy(states[0]), "t_anchor_us": t_s * 1e6,
+                   "first_seq": len(states)})
+    states[-1]["registers"].update(changes.pop("registers", {}))
+    states[-1].update(changes)
+
+
+@pytest.mark.parametrize("change, problems", [
+    (lambda s: None, []),
+    # LED currents are set per person (decided 2026-12-23): not part of the setup.
+    (lambda s: _later(s, "MAX30101", 20, registers={"0x0C": "0x7F", "0x0E": "0x30"}), []),
+    # Another pulse width and ADC range before, inside and after the window [10, 40) s.
+    (lambda s: _later(s, "MAX30101", 5, registers={"0x0A": "0x6A"}), ["MAX30101:0x0A"]),
+    (lambda s: (_later(s, "MAX30101", 5, registers={"0x0A": "0x6A"}),
+                _later(s, "MAX30101", 9)), []),
+    (lambda s: _later(s, "MAX30101", 39.9, registers={"0x0A": "0x6A"}), ["MAX30101:0x0A"]),
+    (lambda s: _later(s, "MAX30101", 40, registers={"0x0A": "0x6A"}), []),
+    (lambda s: _later(s, "MAX30001", 20, registers={"0x03": "0x000201"}),
+     ["MAX30001:0x03"]),
+    (lambda s: s["afe_config"]["MAX30001"][0]["registers"].pop("0x15"),
+     ["MAX30001:0x15"]),
+    # No chip state, or none yet: a state that begins later confirms nothing.
+    (lambda s: s["afe_config"].update(MAX30001=[]), ["MAX30001:state_unverified"]),
+    (lambda s: s["afe_config"]["MAX30001"][0].update(t_anchor_us=40.1e6),
+     ["MAX30001:state_unverified"]),
+    (lambda s: s["afe_config"]["MAX30001"][0].update(t_anchor_us=10.1e6),
+     ["MAX30001:state_unverified"]),
+    # A chip that is down, or the fake source, at any time of the window.
+    (lambda s: _later(s, "MAX30101", 20, configured=False), ["MAX30101:state_unverified"]),
+    (lambda s: _later(s, "MAX30001", 5, source="fake"), ["MAX30001:state_unverified"]),
+    (lambda s: _later(s, "MAX30101", 41, configured=False), []),
+])
+def test_each_window_is_judged_by_the_chip_states_in_effect_in_it(change, problems):
+    session, _, config = _study_setup()
+    change(session)
+    assert fe.window_setup_problems({}, {}, session, config, 10e6, 40e6) == problems
+    # Without the block, latency_setup_problems says so for the whole recording.
+    del config["latency_setup"]
+    assert fe.window_setup_problems({}, {}, session, config, 10e6, 40e6) == []
+
+
+@pytest.mark.parametrize("key, field, value, problems", [
+    # Anchors of the SAMP edge have an L of their own; a segmented fit that failed was
+    # replaced by one line.
+    ("0xE1", "anchor_source", "samp", ["0xE1:anchor_source"]),
+    ("0xE1", "segment_problem", "segment 1 sparse", ["0xE1:time_axis"]),
+    ("0xF1", "segment_problem", "too_few_anchors", ["0xF1:time_axis"]),
+    ("0xF1", "segment_problem", None, []),
+])
+def test_the_chains_of_a_window_need_the_time_axis_of_l(tmp_path, key, field, value,
+                                                        problems):
+    session, _, config = _study_setup()
+
+    def change(series):
+        for k, s in series.items():
+            series[k] = replace(s, fits={c: {**f, **({field: value} if k == key else {})}
+                                         for c, f in s.fits.items()})
+    result, chosen, _, _ = _run(
+        tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN), config=config,
+        source_type="DEVICE", mutate_series=change,
+        session_update={"afe_config": session["afe_config"]})
+    assert result["hardware_quality"]["latency_setup_problems"] == problems
+    if problems:
+        _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
+    else:
+        assert chosen["pat_validity"]["n_valid"] > 0
 
 
 def test_pat_is_withheld_on_another_setup(tmp_path):
@@ -713,12 +764,42 @@ def test_pat_is_withheld_on_another_setup(tmp_path):
 
     def no_latency(series):
         for key in series:
-            series[key] = replace(series[key], latency_applied=False)
+            series[key] = si.without_latency(series[key])
     # Without L there is no PAT to withhold: the flag of the missing L says it.
-    result, chosen, _, _ = _run(tmp_path / "null", spec, setup_problems=["board"],
-                                mutate_series=no_latency, **device)
-    assert "pat:latency_setup_differs" not in result["hardware_flags"]
+    plain, chosen, _, _ = _run(tmp_path / "null", spec, setup_problems=["board"],
+                               mutate_series=no_latency, **device)
+    assert "pat:latency_setup_differs" not in plain["hardware_flags"]
     assert "pat:upstream_delay_unknown" in chosen["flags"]
+    # The features of the withheld window are those of the axis without L.
+    assert result["by_color"]["green"]["features"] == chosen["features"]
+
+
+def test_a_wrong_l_lets_no_sample_after_t0_into_the_window(tmp_path):
+    # The metadata say 102.8 ms for the PPG where 1.5 ms is right: on that axis the
+    # window reaches 100 ms past t0 (71 s of the MCU clock), into the cuff inflation.
+    def wrong(series, after_t0=None):
+        s = series["0xF1"]
+        value = s.value.copy()
+        if after_t0 is not None:
+            value[si.without_latency(s).t_us >= 71e6] = after_t0
+        fits = {c: {**f, "latency_l_us": 102_800} for c, f in s.fits.items()}
+        series["0xF1"] = replace(s, value=value, fits=fits, t_us=s.t_us + 1500 - 102_800)
+    device = dict(source_type="DEVICE", setup_problems=["latency_l_us:0xF1"],
+                  session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path / "a", spec, mutate_series=wrong, **device)
+    other, _, _, _ = _run(tmp_path / "b", spec, **device,
+                          mutate_series=lambda series: wrong(series, after_t0=0))
+    _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
+    assert other == result
+
+
+def test_no_pat_without_the_clock_of_the_metadata(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, clock_id=None)
+    assert {"pat:clock_unverified", "pat:alignment_unverified"} <= set(chosen["flags"])
+    assert chosen["pat_validity"] is None and chosen["features"]["pat_median_ms"] is None
+    assert chosen["features"]["ppg_hr_bpm"] is not None
 
 
 @pytest.mark.parametrize("window_s, outside", [
@@ -752,6 +833,12 @@ def test_width_needs_three_beats_that_have_one(tmp_path, monkeypatch, whole):
     assert chosen["features"]["ppg_rise_time_median_ms"] is not None
     assert chosen["flags"] == {0: ["ppg:no_complete_half_height_pulse"],
                                2: ["ppg:too_few_half_height_pulses"], 3: []}[whole]
+    # Two feet in all, both with a width: too few of either.
+    monkeypatch.setattr(week04, "ppg_fiducials", lambda *args: found(*args)[:2])
+    _, chosen, _, _ = _run(tmp_path / "two", spec)
+    assert chosen["quality"]["ppg_width50_beat_count"] == chosen["quality"]["ppg_foot_count"]
+    assert chosen["features"]["ppg_width50_median_ms"] is None
+    assert {"ppg:too_few_feet", "ppg:too_few_half_height_pulses"} <= set(chosen["flags"])
 
 
 def test_config_without_the_checked_time_span_is_refused():

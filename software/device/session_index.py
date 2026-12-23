@@ -28,6 +28,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+from software.data_io.output_files import read_manifest
+
 VERSION = "session-index-v2"
 JOURNAL = "session_journal.jsonl"
 CUFF_LOG = "cuff_log.csv"
@@ -115,15 +117,7 @@ def recordings(visit):
 def without_manifest(visit):
     """Names of the recordings whose logger never finished: no manifest, or one that
     a power cut left unreadable."""
-    out = []
-    for rec in recordings(visit):
-        try:
-            whole = isinstance(json.loads((rec / "session_manifest.json").read_bytes()), dict)
-        except (OSError, ValueError):
-            whole = False
-        if not whole:
-            out.append(rec.name)
-    return out
+    return [rec.name for rec in recordings(visit) if read_manifest(rec) is None]
 
 
 def led_locks(visit):

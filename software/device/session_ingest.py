@@ -26,7 +26,7 @@ import csv
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -121,6 +121,8 @@ class ChannelSeries:
     fs_nominal_hz: float
     latency_applied: bool
     slot_offset_us: float | None
+    # Timebase row of each chain: its L, the source of its anchors, a fit that failed.
+    fits: dict = field(default_factory=dict)
 
 
 def sha256_file(path, chunk=1 << 20):
@@ -558,19 +560,32 @@ def timebase_index_at(fit, t_us):
     return knots[j] + slope * (t_us - values[j])
 
 
+def states_in_effect(session, afe, start_us, end_us):
+    """The ``0xD2`` states of one AFE behind the samples of [start_us, end_us): the last
+    one that began at or before the start (None when none had), then every one that began
+    inside. A later state says nothing about these samples."""
+    states = sorted((session.get("afe_config") or {}).get(afe) or [],
+                    key=lambda s: (s["t_anchor_us"], s["first_seq"]))
+    before = [s for s in states if s["t_anchor_us"] <= start_us]
+    return [before[-1] if before else None,
+            *(s for s in states if start_us < s["t_anchor_us"] < end_us)]
+
+
 def _led_state(session):
-    """(LED_PW code, slot colours) of the configured MAX30101 states, or (None, {})
-    when there is no state or the states disagree."""
+    """(LED_PW code, slot colours, problem) of the configured MAX30101 states of the
+    session. The two are judged apart (2026-12-23): None for a pulse width that changed,
+    {} for an order of the colours that changed, since a new pulse width leaves the
+    colour of every slot as it was."""
     states = [s for s in ((session.get("afe_config") or {}).get("MAX30101") or [])
               if s["source"] == "chip" and s["configured"]]
     if not states:
         return None, {}, "no_max30101_state"
     widths = {int(s["registers"]["0x0A"], 16) & 3 for s in states}
     colors = {tuple(sorted(slot_colors(s["registers"]).items())) for s in states}
-    if len(widths) != 1 or len(colors) != 1:
-        return None, {}, "max30101_state_changed"
-    channels = {f"0x{c:02X}": name for c, name in colors.pop()}
-    return widths.pop(), channels, None
+    changed = len(widths) != 1 or len(colors) != 1
+    width = widths.pop() if len(widths) == 1 else None
+    channels = {f"0x{c:02X}": n for c, n in colors.pop()} if len(colors) == 1 else {}
+    return width, channels, "max30101_state_changed" if changed else None
 
 
 def session_series(recording, session_index=0, timebase_model="line",
@@ -603,7 +618,7 @@ def session_series(recording, session_index=0, timebase_model="line",
         if fs_nominal is None:
             raise IngestError(f"No nominal rate for {key} in the session metadata")
         t_us = np.full(len(index), np.nan)
-        known = True
+        known, fits = True, {}
         for chain_id in np.unique(chain):
             model = chain_model(timebase_model, key)
             packets = by_chain.get((key, int(chain_id)), [])
@@ -622,6 +637,7 @@ def session_series(recording, session_index=0, timebase_model="line",
             known = known and latency is not None
             row["latency_l_us"] = latency
             timebase.append(row)
+            fits[int(chain_id)] = row
             if fit is None:
                 flags.append(f"{key}:chain{int(chain_id)}:no_reliable_anchor")
                 continue
@@ -653,8 +669,23 @@ def session_series(recording, session_index=0, timebase_model="line",
         order = np.argsort(t_us, kind="stable")
         name = colors.get(key, "ecg" if key == "0xE1" else key)
         series[key] = ChannelSeries(key, name, chain[order], index[order], value[order],
-                                    t_us[order], fs_nominal, known, offset)
+                                    t_us[order], fs_nominal, known, offset, fits)
     return series, timebase, sorted(set(flags))
+
+
+def without_latency(series):
+    """The channel with the L of each chain put back (``latency_applied`` False): the
+    axis of a window whose setup is not the one L was measured on, where the L of the
+    metadata, if too large, would let samples from after t0 in (2026-12-23)."""
+    back = np.zeros(len(series.t_us))
+    for chain, fit in series.fits.items():
+        back[series.chain == chain] = fit["latency_l_us"] or 0
+    t_us = series.t_us + back
+    order = np.argsort(t_us, kind="stable")
+    return replace(series, chain=series.chain[order], index=series.index[order],
+                   value=series.value[order], t_us=t_us[order], latency_applied=False,
+                   fits={c: {**fit, "latency_l_us": None}
+                         for c, fit in series.fits.items()})
 
 
 def session_events(recording, session_index=0):

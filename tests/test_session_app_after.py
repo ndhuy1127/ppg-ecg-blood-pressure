@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import device_session
 from software.session_app import after, breathing, prep, sessions
 from software.session_app.visit import Visit
 from software.device.session_index import check_visit_folder, read_journal
@@ -535,11 +536,19 @@ def test_a_change_made_outside_the_app_is_seen_and_recorded(small):
     assert log.read_bytes() == good and len(after.corrections(folder)) == 1
 
 
-def test_an_interrupted_recording_keeps_its_labels_without_its_signal(small, tmp_path):
+@pytest.mark.parametrize("left", [
+    # What the end of its logger left of the two files: nothing, or what a power cut
+    # leaves of a file that was being written.
+    None, b"", b"\x00" * 4096, b'{"logger_version": "packet-lo'],
+    ids=["none", "empty", "zeros", "half"])
+def test_an_interrupted_recording_keeps_its_labels_without_its_signal(small, tmp_path, left):
     base, folder, _ = small
     after.rebuild(folder, CONFIG)
     for name in ("session_manifest.json", "decode.json"):      # its logger was killed
-        (folder / "meas1" / name).unlink()
+        if left is None:
+            (folder / "meas1" / name).unlink()
+        else:
+            (folder / "meas1" / name).write_bytes(left)
     assert after.verify(folder) == {"meas1": after.INTERRUPTED, "meas2": None}
     with pytest.raises(after.FinalizeError, match="declare it interrupted"):
         after.lock_cuff_log(folder)
@@ -578,6 +587,22 @@ def test_an_interrupted_recording_keeps_its_labels_without_its_signal(small, tmp
     copy = after.backup(folder, base / "interim", usb)["destination"]
     dest = sessions.import_visit(copy, tmp_path / "o" / "raw", tmp_path / "o" / "interim")
     assert after.status(dest)["recordings"] == {"meas1": after.INTERRUPTED, "meas2": None}
+
+
+def test_a_readable_manifest_is_never_an_interrupted_recording(small):
+    # A file changed after the logger finished is refused, not declared interrupted.
+    base, folder, _ = small
+    after.rebuild(folder, CONFIG)
+    decode = folder / "meas1" / "decode.json"
+    decode.write_bytes(decode.read_bytes()[:-20])
+    with pytest.raises(after.FinalizeError, match="not a recording without a manifest"):
+        after.declare_interrupted(folder, "meas1", "mất điện", "NV1", idle_s=0)
+    with pytest.raises(after.FinalizeError, match="no readable decode.json"):
+        after.lock_cuff_log(folder)
+    assert "SHA-256 of decode.json differs" in after.verify(folder)["meas1"]
+    with pytest.raises(ValueError, match="has a manifest"):
+        device_session.run_interrupted(folder / "meas1", folder / "cuff_log.csv",
+                                       DEVICE_CONFIG, base / "x", "2026-11-29T01:06:40+00:00")
 
 
 def test_import_refuses_an_undeclared_interrupted_recording_or_a_stale_index(tmp_path):
