@@ -139,10 +139,15 @@ pilot, note`
   người vận hành điền sau buổi. Ingest từ chối khi ordinal không có hoặc sai mã. `t0` bắt buộc;
   thiếu `cuff_end` thì gắn cờ `cuff_end_missing`; M1/M2 thiếu mốc pha thì `phase_mark_missing`.
 - `recording` là tên thư mục bản ghi; một buổi nhiều bản ghi dùng chung một nhật ký.
-- **Sửa sau buổi (thêm 2026-12-23).** Chỉ sửa bằng lệnh sửa của ứng dụng: nhật ký buổi ghi giá trị cũ,
-  giá trị mới, lý do, mã người sửa và giờ, rồi ghi lại hash của file mới. File bị sửa ngoài đường này
-  thì ứng dụng và lần chạy RQ1 từ chối. Không thêm, xóa hay đổi thứ tự lượt đo. Mỗi lần sửa phải
-  ingest lại và sao lưu lại ([đặc tả ứng dụng](protocol/session_app_spec_v0.md) mục 10.3).
+- **Thứ tự sự kiện (thêm 2026-12-23).** Các dòng theo thứ tự đã đo, và ordinal phải theo đúng thứ tự
+  đó: `t0` của lượt sau đứng sau `cuff_end` của lượt trước, mốc pha đứng giữa hai `t0`, `cuff_end` đứng
+  sau `t0` của chính nó. Ứng dụng kiểm trước khi khóa, để hai lượt không bị ghép nhầm tín hiệu của nhau.
+- **Sửa sau buổi (thêm 2026-12-23).** Chỉ sửa bằng lệnh sửa của ứng dụng, theo phiếu giấy, với mã của
+  hai người khác nhau: người sửa và người đối chiếu phiếu. Nhật ký buổi ghi giá trị cũ, giá trị mới, lý
+  do, hai mã và giờ, rồi ghi lại hash của file mới. Nó ghi thêm lúc sửa đã có chỉ mục buổi nào chưa, và
+  vị trí nào đổi lượt được chọn làm nhãn. File bị sửa ngoài đường này thì ứng dụng và lần chạy RQ1 từ
+  chối. Không thêm, xóa hay đổi thứ tự lượt đo. Mỗi lần sửa phải ingest lại và sao lưu lại
+  ([đặc tả ứng dụng](protocol/session_app_spec_v0.md) mục 10.3).
 
 **`cuff-log-v2` (chốt 2026-11-27, [SAP v1](protocol/sap_v1.md) mục 2; cài cùng ngày trong
 `session_ingest.read_cuff_log`, `device_session.py` từ chối v1 với dữ liệu người).** Giữ nguyên mọi
@@ -228,7 +233,16 @@ nhất được dùng. Chỉ mục ghi: người, buổi, SHA-256 của nhật k
 ingest với SHA-256 của bảng, các bộ mã LED đã khóa (`led_locks`, thứ tự xanh, đỏ, hồng ngoại), pilot,
 thông tin người tham gia, kết quả đo hai tay, số vị trí đã bấm cuff theo pha (`slots_pressed`, đếm từ
 nhật ký buổi), các chỗ đã sửa và các bản ghi bị ngắt. Buổi dừng trước bản ghi đầu tiên, ví dụ ở lần đo
-sàng lọc, cũng có chỉ mục. Lần chạy RQ1 từ chối khi:
+sàng lọc, cũng có chỉ mục.
+
+- `corrections`: mỗi giá trị đã sửa một mục, gồm `event_id` (`*` là cả buổi), `column`, `old`, `new`,
+  `reason`, `by`, `checked_by`, `t_utc` và `index_revision` (số của chỉ mục mới nhất lúc sửa; trống khi
+  buổi chưa ingest lần nào).
+- `label_changes`: mỗi vị trí đổi lượt được chọn làm nhãn vì một lần sửa một mục, gồm `slot` (lượt gốc
+  của vị trí), `old`, `new` (trống là không có lượt hợp lệ), `index_revision`, `t_utc`.
+
+`report.json` của RQ1 đếm hai mục này theo buổi (`session_indexes.corrections`), không chép giá trị. Lần
+chạy RQ1 từ chối khi:
 
 - thiếu bảng, thừa bảng, bảng của buổi khác, hay chỉ mục cũ;
 - `pilot` khác nhau giữa hai buổi, hay giữa bảng đặc trưng và chỉ mục;

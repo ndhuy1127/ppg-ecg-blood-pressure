@@ -453,8 +453,10 @@ Bản ghi có người nằm ở `data/raw/SUB###/S###/<recording>`; thay đư�
   hộp thư dài quá 1 024 byte bị bỏ tới hết ký tự xuống dòng. `SESSION_ID` đổi (MCU khởi
   động lại) thì lệnh đang chờ bị hủy.
 - Mọi bước ghi vào `commands_sent.jsonl` (`queued`, `rejected`, `sent`, `acked`,
-  `unknown`, `late_ack`, `session_changed`, `inbox_truncated`, `not_sent`, và từ
-  2026-11-07 `expired`, `inbox_unreadable`), kèm thời điểm PC `pc_monotonic_s`. Từ
+  `unknown`, `late_ack`, `session_changed`, `inbox_truncated`, `not_sent`, từ
+  2026-11-07 `expired`, `inbox_unreadable`, và từ 2026-12-23 `closed`), kèm thời điểm PC
+  `pc_monotonic_s`. `closed` là dòng cuối của mọi bản ghi kết thúc bình thường: logger thôi
+  nhận lệnh rồi lấy hash của hộp thư, nên từ đó không được ghi thêm vào hộp thư. Từ
   2026-11-07:
   - các bước `sent`, `acked`, `late_ack`, `session_changed`, `unknown`, `not_sent`,
     `expired` có thêm trường `cmd` (tên lệnh);

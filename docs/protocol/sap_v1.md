@@ -52,11 +52,12 @@
 >   mục 7 tách thành bảy nhóm đọc theo δ; mục 8 thêm cách làm khi pilot không ước lượng được δ;
 >   mục 9 ghi rõ các tỷ lệ "tương đương" của lần chạy cũ là tỷ lệ CI nằm trong ±δ; mục 11 tách ME
 >   theo người khỏi ME và SD gộp cuff; mục 13 cập nhật.
-> - **Sửa 2026-12-23 (chốt):** mục 2 ghi rõ cách xét ngưỡng bỏ M1, M2, nhãn của bản ghi bị ngắt, một
->   bộ mã LED cho cả hai buổi và phần mô tả người tham gia; mục 3 thêm endpoint 16 (chênh huyết áp
->   hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15, cả endpoint 8 đã có trong
->   code; mục 10 thêm sổ lịch đo dự kiến; mục 11 ghi rõ cách tính CI của hai LoA, công thức Zou và đổi
->   cách vẽ hình Bland–Altman; mục 12 thêm lần chạy thử có che nhãn; mục 13 cập nhật.
+> - **Sửa 2026-12-23 (chốt):** mục 2 ghi rõ cách xét ngưỡng bỏ M1, M2, nhãn của bản ghi bị ngắt, cách
+>   sửa nhãn sau buổi, một bộ mã LED cho cả hai buổi và phần mô tả người tham gia; mục 3 thêm endpoint
+>   16 (chênh huyết áp hai tay), thêm lần chạy thứ hai của endpoint 5 và ghi cờ của endpoint 15, cả
+>   endpoint 8 đã có trong code; mục 10 thêm sổ lịch đo dự kiến; mục 11 ghi rõ cách tính CI của hai LoA,
+>   công thức Zou và đổi cách vẽ hình Bland–Altman; mục 12 thêm lần chạy thử có che nhãn; mục 13 cập
+>   nhật.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -94,14 +95,21 @@
   - *An toàn:* mọi số đo, kể cả lượt đo lại và lượt sàng lọc, đều được xét theo ngưỡng an toàn
     ngay khi có; một số đo sau không gỡ được lệnh dừng hay lệnh bỏ nghiệm pháp. Cách xét ngưỡng bỏ
     M1, M2 (chốt 2026-12-23): sau **mỗi** số đo M0, lấy trung bình các số đo M0 đã có của buổi; đạt
-    SBP ≥ 140 hoặc DBP ≥ 90 mmHg một lần là bỏ M1 và M2 của cả buổi (protocol 6.4). Vị trí bị bỏ thì
-    thiếu nhãn. Nếu pilot cho thấy nhiều người mất M1, M2 vì quy tắc này thì sửa SAP trước khi thu
+    SBP ≥ 140 hoặc DBP ≥ 90 mmHg một lần là bỏ M1 và M2 của cả buổi (protocol 6.4). M1 và M2 chỉ bắt
+    đầu sau đủ hai lượt M0 và khi đã có ít nhất một số đo M0 để xét ngưỡng này. Vị trí bị bỏ thì thiếu
+    nhãn. Nếu pilot cho thấy nhiều người mất M1, M2 vì quy tắc này thì sửa SAP trước khi thu
     chính, theo mục 12.
   - *Bản ghi bị ngắt (chốt 2026-12-23):* chương trình ghi bị tắt đột ngột hay máy tính mất điện thì
     bản ghi không có manifest, và tín hiệu của nó không được dùng. Các nhãn cuff của bản ghi đó **vẫn
     giữ vị trí trong lịch**, vì nhãn được chọn trước khi xét tín hiệu. Dòng của chúng mang cờ
     `recording:interrupted` và `ppg:led_not_locked`, không có đặc trưng và không có PAT, nên không vào
     hiệu chuẩn, tập học hay tập đánh giá. Mất tín hiệu không cho phép chọn lượt khác thay nhãn.
+  - *Sửa nhãn sau buổi (chốt 2026-12-23):* chỉ sửa lỗi ghi chép, theo phiếu giấy của buổi đo, với hai
+    người: một người sửa, một người khác đối chiếu với phiếu. Nhật ký buổi giữ giá trị cũ, giá trị mới,
+    lý do và mã hai người. Nhãn của vị trí được chọn lại theo đúng quy tắc trên, và vị trí nào đổi lượt
+    được chọn thì ghi rõ. Báo cáo RQ1 nêu số giá trị đã sửa, bao nhiêu giá trị sửa khi buổi đã được
+    ingest, và các vị trí đổi nhãn. Lý do: sửa trạng thái của một lượt sau khi đã xem tín hiệu có thể
+    làm đổi lượt được chọn.
   - Phân tích độ nhạy: endpoint phụ 12, 13 (mục 3).
 - **Người đạt chuẩn** (định nghĩa của [kịch bản bài báo](../paper_scenarios_v0.1.md), chép lại
   để khóa):
@@ -982,6 +990,9 @@ tương ứng):
     bỏ cả nhãn (bỏ, vì làm đổi vị trí trong lịch theo việc có tín hiệu hay không).
 22. **Endpoint 16** và phần mô tả người tham gia.
 23. **Sổ lịch đo dự kiến là đầu vào bắt buộc** khi chạy trên dữ liệu thật.
+24. **Sửa nhãn sau buổi cần hai người** và được đếm trong báo cáo (mục 2). Phương án đã cân nhắc: chỉ đòi
+    người thứ hai khi lần sửa làm đổi lượt được chọn (bỏ, vì sửa một số huyết áp cũng làm đổi ΔBP, và
+    một quy tắc cho mọi cột thì khó làm sai hơn).
 
 Còn lại trước khi khóa (cập nhật 2026-12-23):
 

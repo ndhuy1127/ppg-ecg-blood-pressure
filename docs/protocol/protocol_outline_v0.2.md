@@ -420,7 +420,9 @@ qua sửa đổi đạo đức (mục "Dự phòng").
 Thứ tự trong một buổi (đề xuất của nhóm 2026-10-29, chưa có nguồn): M0 → M1 → nghỉ ít nhất
 5 phút → M2 → nghỉ. Thứ tự này cố định: thở chậm làm trước, để căng thẳng do tính nhẩm không
 kéo sang lúc thở chậm. Năm phút nghỉ tính từ mốc muộn nhất trong hai mốc: cuff M1 xả xong; hết 15
-phút thở chậm (hoặc lúc dừng thở chậm). Ứng dụng khóa M2 cho tới khi đủ (chốt 2026-12-23).
+phút thở chậm (hoặc lúc dừng thở chậm). Ứng dụng khóa M2 cho tới khi đủ (chốt 2026-12-23). M1 và M2
+chỉ bắt đầu khi đã đủ hai lượt M0 và có ít nhất một số đo M0, kể cả khi M1 bị dừng từ trước: chưa có số
+đo thì chưa xét được ngưỡng 140/90 dưới đây (chốt 2026-12-23).
 
 **Hai ngưỡng an toàn** ([an toàn buổi đo](../ethics/session_safety_stopping_v0.1.md) mục 6, chốt
 2026-12-10):

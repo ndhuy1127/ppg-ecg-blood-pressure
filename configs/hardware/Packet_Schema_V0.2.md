@@ -918,10 +918,10 @@ lần khởi động (không ghi NVM).
   `SESSION_ID` đích lấy từ packet gần nhất; chưa có packet nào thì lệnh chờ.
 - Mọi bước ghi vào `commands_sent.jsonl` (thời điểm PC, dòng hộp thư, `CMD_SEQ`, phiên
   đích, lần thử, byte gửi, ghi xong hay không, kết quả khớp được, "không biết" hay
-  `late_ack`). Thời điểm PC (`pc_monotonic_s`) chỉ để tham khảo, không bao giờ là mốc
-  sự kiện: mốc của `MARK_EVENT` là `T_ANCHOR_US` của packet `0xC1`. File này và
-  `command_inbox.jsonl` có hash trong manifest. `CMD_SEQ` bắt đầu từ một giá trị ngẫu
-  nhiên mỗi lần ghi.
+  `late_ack`; dòng cuối `closed` khi logger thôi nhận lệnh, thêm 2026-12-23). Thời điểm PC
+  (`pc_monotonic_s`) chỉ để tham khảo, không bao giờ là mốc sự kiện: mốc của `MARK_EVENT`
+  là `T_ANCHOR_US` của packet `0xC1`. File này và `command_inbox.jsonl` có hash trong
+  manifest. `CMD_SEQ` bắt đầu từ một giá trị ngẫu nhiên mỗi lần ghi.
 - `0xD3`: kiểm `SAMPLE_COUNT = 5`, layout 1, `FS_NOMINAL_MHZ = 0`,
   `T_FIRST_US = T_ANCHOR_US`, bit `STATUS` ngoài bit 1, miền của từng trường, `PING` và
   `MARK_EVENT` xong thì thế hệ 0, `SET_PPG_LED` xong thì thế hệ ≥ 1 và có `0xD2` của
