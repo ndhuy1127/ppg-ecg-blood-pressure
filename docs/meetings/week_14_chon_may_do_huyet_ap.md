@@ -1,0 +1,55 @@
+# Bảng so sánh và đề xuất chọn máy đo huyết áp (Tuần 14)
+
+> Ngày lập: 2026-12-23 · Người lập: Đức Anh · Người duyệt/chốt: Huy (Linh review chéo nếu cần)
+>
+> Theo kế hoạch Tuần 14 (`docs/plans/WEEK_14.md` trên `origin/develop`) và [SAP v1](../protocol/sap_v1.md) mục 13 điểm 14, 18. **Không chuyển tuần nữa**; chốt model để mua/mượn và kiểm vận hành cùng ứng dụng buổi đo ở Tuần 15.
+
+## 1. Mục tiêu và tiêu chí chọn
+
+Theo [SAP v1](../protocol/sap_v1.md) mục 13 điểm 14 và 18:
+
+1. **Thẩm định lâm sàng đã công bố:** ưu tiên các model đạt chuẩn quốc tế **ISO 81060-2:2018 / 2019** (hoặc **AAMI/ESH/ISO Universal Standard**) và có mặt trên danh sách độc lập như **STRIDE BP**.
+2. **Độ lệch chuẩn sai số / độ lặp lại nhỏ:** nhiễu cuff làm giảm khả năng đạt kết luận chính nhiều hơn hầu hết các lựa chọn thiết kế khác ngoài M6.
+3. **Đủ cỡ vòng bít cho người trưởng thành:** ưu tiên vòng bít dải rộng **22–42 cm**, và có khả năng mua thêm vòng bít cỡ nhỏ **S (17–22 cm)** nếu có người tham gia bắp tay nhỏ.
+4. **Hỗ trợ chế độ đo đơn chuẩn:** tắt các chế độ tự động đo lặp 3 lần liên tiếp (ví dụ *SmartMAM*) để khớp đúng lịch bơm cuff `M0 × 2, M1 × 1, M2 × 1` trong `session_app.py`.
+
+## 2. Bảng so sánh 3 model đạt ISO 81060-2
+
+| Tiêu chí | **Omron HEM-7156** | **Omron HEM-7361T** | **Microlife BP B3 AFIB (`BP3KT1-3N`)** |
+| --- | --- | --- | --- |
+| **Tiêu chuẩn & nghiên cứu validation** | **ISO 81060-2:2018** — Balmores et al., 2025 | **ISO 81060-2:2018 + Amd.1:2020** — Zhou et al., *Blood Pressure Monitoring* 2025 | **ANSI/AAMI/ISO 81060-2:2019** — Beime et al., *Blood Pressure Monitoring* 2021 |
+| **Tiêu chí 1 (Mean ± SD so với chuẩn nghe tim, mmHg)** | SBP: `3,4 ± 7,4`<br>DBP: `2,0 ± 8,0` | SBP: `−2,56 ± 6,35`<br>DBP: `−3,18 ± 5,67` | SBP: `0,70 ± 7,05`<br>DBP: `−0,85 ± 4,70` |
+| **Tiêu chí 2 (SD trung bình theo người, mmHg)** | SBP: `3,3 ± 5,3`<br>DBP: `1,9 ± 6,6` | SBP: SD `5,33`<br>DBP: SD `5,32` | SBP: SD `5,87` (`0,70 ± 5,87`)<br>DBP: SD `4,19` (`−0,85 ± 4,19`) |
+| **Cỡ vòng bít** | IntelliWrap 360° **22–42 cm**; kiểm tra thêm phụ kiện S (`17–22 cm`) nếu cần | IntelliWrap 360° **22–42 cm** (bản thương mại VN); lưu ý bài validation 2025 thử nghiệm trên vòng bít `17–36 cm` | M–L **22–42 cm**; có bán rời cỡ S (`17–22 cm`) |
+| **Lưu ý vận hành với buổi đo** | Đo đơn chuẩn, có đèn báo quấn đúng vòng bít và báo lỗi cử động | Đo đơn chuẩn; có Bluetooth (*OMRON connect*) + cảnh báo AFib (không bắt buộc dùng app khi thu) | Có chế độ *SmartMAM* (tự đo 2–3 lần); **phải tắt SmartMAM**, dùng chế độ đo đơn chuẩn để khớp lịch `M0×2, M1×1, M2×1` |
+| **Giá tham khảo (VN)** | **1,25 – 1,50 triệu VND** | **2,50 – 2,95 triệu VND** | **1,78 – 2,40 triệu VND** |
+| **Nơi mua / mượn** | Nhà thuốc Long Châu, Phương Chính, Minh Châu, đại lý Omron VN (hoặc mượn phòng thí nghiệm / bộ môn / người quen) | Nhà thuốc Long Châu, Phương Chính, Minh Châu, Aeon (hoặc mượn phòng thí nghiệm / bộ môn) | Nhà thuốc Long Châu, An Khang, Pharmart, đại lý Microlife VN (hoặc mượn phòng thí nghiệm / bộ môn) |
+
+> **Nguồn số liệu:**
+> - **Omron HEM-7156:** Balmores, B. A., Oliva, R. V., Ona, D. D., et al. (2025), đánh giá theo ISO 81060-2:2018 (tổng hợp qua ResearchGate; nguồn gốc nghiên cứu có tài trợ không ràng buộc từ Omron Philippines).
+> - **Omron HEM-7361T:** Zhou, Y., Wang, X.-Y., Li, Y., & Wang, J.-G. (2025), *Blood Pressure Monitoring* (Epub 05/2025, Print 10/2025), ISO 81060-2:2018 + Amd.1:2020 (PubMed/NIH).
+> - **Microlife BP B3 AFIB (`BP3KT1-3N`):** Beime, B., et al. (2021), *Blood Pressure Monitoring*, ANSI/AAMI/ISO 81060-2:2019 (PubMed/NIH).
+> - Giá thị trường Việt Nam tham khảo ngày 2026-12-23 tại các chuỗi nhà thuốc và đại lý chính hãng; có thể thay đổi theo chương trình khuyến mãi.
+
+## 3. Lưu ý khoa học về độ lặp lại (`σ_rep` vs `SD` validation)
+
+- `SD` công bố trong các nghiên cứu **ISO 81060-2** là độ lệch chuẩn của hiệu số **máy − chuẩn nghe tim** (`σ_err`), **không phải** trực tiếp độ lặp lại nội người (`σ_rep`).
+- `σ_rep` thực tế dùng để tính `δ` sẽ được nhóm ước lượng từ các **cặp M0 trong pilot** theo [SAP v1](../protocol/sap_v1.md) mục 13 điểm 18 (`σ_rep = SD(M0₂ − M0₁) / √2`, tính riêng SBP và DBP).
+
+## 4. Đề xuất và phương án mua/mượn
+
+- **Nếu ưu tiên SD thấp nhất theo SAP v1 mục 13 điểm 14:**
+  - Chọn **Omron HEM-7361T** (SBP SD Tiêu chí 1 thấp nhất `6,35 mmHg`; Tiêu chí 2 cân bằng `5,33 / 5,32 mmHg`) — lưu ý kiểm tra kỹ mã vòng bít đi kèm bản VN (`22–42 cm`) khác với cỡ thử nghiệm `17–36 cm` trong bài validation 2025.
+  - Hoặc chọn **Microlife BP B3 AFIB (`BP3KT1-3N`)** (DBP SD Tiêu chí 1 thấp nhất `4,70 mmHg`, Tiêu chí 2 `4,19 mmHg`, giá mềm hơn; **nhớ tắt SmartMAM** trước khi đo).
+- **Nếu ưu tiên tiết kiệm ngân sách:** chọn **Omron HEM-7156** (`1,25–1,50 triệu VND`), vẫn có vòng bít 360° rộng `22–42 cm`, đạt ISO 81060-2:2018 và có báo quấn đúng vòng bít.
+- **Phương án mượn trước khi mua:** kiểm tra phòng thí nghiệm / bộ môn / người quen có sẵn một trong 3 model trên (đúng mã, vòng bít còn nguyên vẹn và còn hạn kiểm tra cơ khí) trước khi đặt mua mới.
+
+## 5. Quyết định chốt (điền ngày 23/12/2026)
+
+| Hạng mục | Giá trị chốt |
+| --- | --- |
+| Model máy đo huyết áp chốt | *(chưa điền — Huy chốt 23/12)* |
+| Cỡ vòng bít kèm theo (và cỡ mua thêm nếu có) | *(chưa điền)* |
+| Hình thức (Mua mới / Mượn) & nguồn | *(chưa điền)* |
+| Ngày chốt & người duyệt | *(chưa điền)* |
+| Ghi chú kiểm vận hành Tuần 15 | Tắt mọi chế độ đo lặp tự động (nếu có); thử 1 buổi cùng `session_app.py` |
