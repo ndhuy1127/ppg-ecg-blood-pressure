@@ -9,6 +9,8 @@ kiểm tra code. Ngày tính theo giờ Việt Nam (UTC+7).
 
 ## Tuần 14 (PR #30, #32, #33 và commit trực tiếp, 2026-12-19 → 2026-12-24)
 
+Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
+
 - PR #33 `6096c03` (2026-12-24): bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu sửa ngày 21/12 và 24/12;
   công cụ chỉnh hai người đánh dấu; nguồn số liệu của bảng máy đo huyết áp.
 - PR #30 `f292557` (2026-12-24): bring-up mục 12.21, 12.22 (ghi trên cổ tay với dây velcro) và script tính
@@ -23,7 +25,7 @@ kiểm tra code. Ngày tính theo giờ Việt Nam (UTC+7).
     CAS-BP, bản nháp đăng ký OSF;
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
-    RQ1.
+    RQ1; chọn máy đo huyết áp Microlife BP B3 AFIB.
 
 ## Tuần 13 (PR #31, vào `develop` 2026-12-20)
 
