@@ -9,6 +9,7 @@ import sys
 
 import pytest
 
+from software.data_io.aurora_bp import locked_signal_config
 from software.data_io.paper1_guard import sha256_bytes_file
 from software.evaluation.paper1_tuning import (
     ANNOTATION_MANIFEST_SCHEMA,
@@ -249,9 +250,10 @@ def test_tuning_selection_c0_pass_and_single_holdout_stop_rule(tmp_path):
     assert res.holdout_evaluation.n_subjects_both_visits_ge_n_min == 4
     assert res.selected_config_sha256 == sha256_bytes_file(cfg_path)
     assert res.tuning_log_sha256 == sha256_bytes_file(log_path)
-    assert json.loads(cfg_path.read_text(encoding="utf-8"))["schema_version"] == (
-        SIGNAL_CONFIG_SCHEMA
-    )
+    cfg_payload = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert cfg_payload["schema_version"] == SIGNAL_CONFIG_SCHEMA
+    # The unblinded stages read this very file through the Gate C manifest.
+    assert locked_signal_config(cfg_payload) == (PAPER1_CONFIGS[0], 1)
     assert json.loads(log_path.read_text(encoding="utf-8"))["schema_version"] == (
         TUNING_LOG_SCHEMA
     )

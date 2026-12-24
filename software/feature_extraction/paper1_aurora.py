@@ -59,6 +59,7 @@ from software.signal_processing.fiducials import (
 from software.signal_processing.pat_validity import PatRules, classify_pat
 
 VERSION = "paper1-aurora-features-v2"
+SIGNAL_CONFIG_SCHEMA = "paper1-signal-config-v1"
 P8_JUMP_TOL_MS = 1e-6
 
 

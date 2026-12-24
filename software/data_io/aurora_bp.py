@@ -22,18 +22,20 @@ Implements the data-access, blinding, and unblinding rules of
   values so no signal value can leak through free-form strings.
 - **Unblinding (``UNBLINDED_COUNT`` -> ``UNBLINDED_ANALYSIS``):** both require
   verified Gate C manifest AND verified ``paper1-release-v1`` (CAS-BP waiting
-  rule). Phase 1 runs the full locked pipeline for both protocols using
-  ``paper1_models.outer_folds`` and outputs ONLY the combined
-  ``paper1-unmask-counts-v1`` file plus the unblinding audit log file (zero
-  cuff-failure or out-of-range summaries).
+  rule), the list of the WHOLE development group, and an unblinding log whose
+  entry is on disk before any label is read (2026-12-24). Phase 1 runs the full
+  locked pipeline for both protocols, with the signal config named by the Gate C
+  manifest and ``paper1_models.outer_folds``, and outputs ONLY the combined
+  ``paper1-unmask-counts-v1`` file plus the unblinding log (zero cuff-failure or
+  out-of-range summaries).
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 import io
 import math
 import os
@@ -45,6 +47,7 @@ import numpy as np
 
 from software._provenance import strict_json
 from software.data_io.paper1_guard import (
+    UNBLIND_LOG_SCHEMA,
     UNMASK_COUNTS_SCHEMA,
     AccessStage,
     BlindingViolationError,
@@ -53,6 +56,7 @@ from software.data_io.paper1_guard import (
     VerifiedGateB,
     VerifiedGateC,
     VerifiedReleaseRecord,
+    append_unblind_log,
     build_unblind_audit_record,
     claim_dataset_source,
     hash_bytes_file,
@@ -63,11 +67,11 @@ from software.data_io.paper1_guard import (
     verify_gate_c_manifest,
     verify_release_record,
     write_canonical_json,
-    write_unblind_audit_log,
 )
 from software.evaluation.paper1_models import outer_folds as compute_outer_folds
 from software.feature_extraction.paper1_aurora import (
     PAPER1_CONFIGS,
+    SIGNAL_CONFIG_SCHEMA,
     Paper1SignalConfig,
     compute_delta_features,
     extract_aurora_window_features,
@@ -80,28 +84,22 @@ PROTOCOL_PID_PREFIX = {"auscultatory": "a", "oscillometric": "o"}
 # SAP paper 1 section 6: locked outer-fold seed.
 SEED_OUTER = 20261209
 
-# Registered dev/tune/holdout PID list SHA-256 digests (SAP sections 3.1 & 5).
-REGISTERED_DEV_LIST_SHA256: dict[str, frozenset[str]] = {
-    "oscillometric": frozenset(
-        {
-            # Full dev set (28 subjects, SAP section 3.1)
-            "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
-            # Tuning half (14 subjects, SAP section 5, 2026-12-17)
-            "50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3",
-            # Holdout half (14 subjects, SAP section 5, 2026-12-17)
-            "3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8",
-        }
-    ),
-    "auscultatory": frozenset(
-        {
-            # Full dev set (34 subjects, SAP section 3.1)
-            "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
-            # Tuning half (17 subjects, SAP section 5, 2026-12-17)
-            "b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c",
-            # Holdout half (17 subjects, SAP section 5, 2026-12-17)
-            "fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc",
-        }
-    ),
+# SHA-256 of the registered PID lists of the development group: all of it (28
+# oscillometric and 34 auscultatory people, SAP section 3.1), and its tuning and
+# holdout halves (14 and 17 people each, SAP section 5, 2026-12-17). From Gate B on
+# the reader takes "full" only: with half a list the other half would count as
+# scored people (2026-12-24).
+REGISTERED_DEV_LIST_SHA256: dict[str, dict[str, str]] = {
+    "oscillometric": {
+        "full": "f46651ae90b2d9b69a042b3b51d4fa2bec4222bebe2dff144efff475393357c1",
+        "tuning": "50617f53d3a965467e938cc1a0911645401588287ff40cfc21e97f91893574b3",
+        "holdout": "3cfc461d0b141c9e31b630a031a0095d0ce33cb0cae4426aa65e174c4259d5a8",
+    },
+    "auscultatory": {
+        "full": "189136dc0c04a6adc248ebf4bdc0ca323166b155b573d9c64db490589b02e6f8",
+        "tuning": "b7199d73ef7074e725775e5fa978b24c4f4d707cc0efb9403614a8c8cc740c8c",
+        "holdout": "fa052388e43c3338db167d40c7e81282c9d2872a9389cdfd77f8ace591fd9ebc",
+    },
 }
 
 # Primary RQ-A baseline & scored measurement labels (SAP paper 1 section 3.2).
@@ -262,7 +260,7 @@ def load_dev_pid_list(
     if require_registered:
         if protocol not in REGISTERED_DEV_LIST_SHA256:
             raise ValueError(f"Unknown protocol for registered dev list: {protocol!r}")
-        if actual_sha not in REGISTERED_DEV_LIST_SHA256[protocol]:
+        if actual_sha not in REGISTERED_DEV_LIST_SHA256[protocol].values():
             raise BlindingViolationError(
                 f"Dev PID list SHA-256 {actual_sha} is not a registered list for "
                 f"protocol {protocol!r} (SAP paper 1 sections 2, 3.1 and 5)"
@@ -1044,6 +1042,49 @@ def _select_primary_candidates(
     return baseline_candidates, return_candidates
 
 
+def locked_signal_config(
+    payload: Mapping[str, object] | None,
+) -> tuple[Paper1SignalConfig, int | None]:
+    """Signal config and dataset PPG sign of the file named by the Gate C manifest
+    (SAP sections 2 and 5).
+
+    ``payload`` is ``paper1-signal-config-v1`` as the tuning step writes it, its hash
+    already checked with the manifest. Every parameter it lists must equal the value
+    the code has for that ``config_id``.
+    """
+    if payload is None:
+        raise LockManifestError(
+            "The Gate C manifest names no chosen signal config (SAP paper 1 sections "
+            "2 and 5)"
+        )
+    if payload.get("schema_version") != SIGNAL_CONFIG_SCHEMA:
+        raise LockManifestError(
+            f"Signal config schema_version must be {SIGNAL_CONFIG_SCHEMA!r}"
+        )
+    config = next(
+        (c for c in PAPER1_CONFIGS if c.config_id == payload.get("config_id")), None
+    )
+    if config is None:
+        raise LockManifestError(
+            f"Signal config_id {payload.get('config_id')!r} is not one of "
+            f"{[c.config_id for c in PAPER1_CONFIGS]}"
+        )
+    for name, in_code in asdict(config).items():
+        if isinstance(in_code, tuple):
+            in_code = list(in_code)
+        if name in payload and payload[name] != in_code:
+            raise LockManifestError(
+                f"Signal config {config.config_id} has {name} = {payload[name]!r}, the "
+                f"code has {in_code!r}"
+            )
+    if "locked_ppg_polarity" not in payload:
+        raise LockManifestError("Signal config lacks 'locked_ppg_polarity'")
+    polarity = payload["locked_ppg_polarity"]
+    if polarity is not None and (isinstance(polarity, bool) or polarity not in (-1, 1)):
+        raise LockManifestError("'locked_ppg_polarity' must be -1, 1 or null")
+    return config, polarity
+
+
 # ---------------------------------------------------------------------------
 # Main Aurora-BP Blinded Reader (immutable governance fields after __init__)
 # ---------------------------------------------------------------------------
@@ -1055,7 +1096,10 @@ class AuroraBPReader:
     - Defaults to ``AccessStage.PRE_GATE_B``.
     - ``stage`` and governance attributes are immutable once constructed.
     - Dev-set list is accepted ONLY from a file whose raw-byte SHA-256 matches
-      ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5).
+      ``REGISTERED_DEV_LIST_SHA256[protocol]`` (SAP sections 2, 3.1, 5); from Gate B
+      on it must be the list of the whole group.
+    - The unblinded stages need ``audit_log_path``: their entry is on disk before
+      any label can be read. They run the signal config of the Gate C manifest.
     - Every instance claims ``aurora_bp`` on the process-level single-source guard.
     """
 
@@ -1076,7 +1120,7 @@ class AuroraBPReader:
         counts_file_path: str | os.PathLike[str] | None = None,
         decision_level_path: str | os.PathLike[str] | None = None,
         expected_decision_level_sha256: str | None = None,
-        check_git: bool = True,
+        audit_log_path: str | os.PathLike[str] | None = None,
         enforce_pid_prefix: bool = True,
     ) -> None:
         object.__setattr__(self, "_frozen", False)
@@ -1101,12 +1145,23 @@ class AuroraBPReader:
             expected_sha256=expected_dev_list_sha256,
             require_registered=True,
         )
+        if (
+            stage != AccessStage.PRE_GATE_B
+            and dev_list_sha != REGISTERED_DEV_LIST_SHA256[protocol]["full"]
+        ):
+            raise BlindingViolationError(
+                f"{stage.value} needs the list of the whole development group; with a "
+                "part of it the others would count as scored people (SAP paper 1 "
+                "section 2)"
+            )
 
         # Verify stage lock manifests upfront before any data access.
         gate_b: VerifiedGateB | None = None
         gate_c: VerifiedGateC | None = None
         release_rec: VerifiedReleaseRecord | None = None
         decision_level: VerifiedDecisionLevel | None = None
+        signal_config: Paper1SignalConfig | None = None
+        fixed_ppg_polarity: int | None = None
 
         if stage == AccessStage.GATE_B_TO_GATE_C:
             if gate_b_manifest_path is None or expected_gate_b_manifest_sha256 is None:
@@ -1117,7 +1172,6 @@ class AuroraBPReader:
             gate_b = verify_gate_b_manifest(
                 gate_b_manifest_path,
                 expected_manifest_sha256=expected_gate_b_manifest_sha256,
-                check_git=check_git,
             )
         elif stage in (AccessStage.UNBLINDED_COUNT, AccessStage.UNBLINDED_ANALYSIS):
             if gate_c_manifest_path is None or expected_gate_c_manifest_sha256 is None:
@@ -1125,11 +1179,18 @@ class AuroraBPReader:
                     f"{stage.value} requires gate_c_manifest_path and "
                     "expected_gate_c_manifest_sha256"
                 )
+            if audit_log_path is None:
+                raise LockManifestError(
+                    f"{stage.value} requires audit_log_path (SAP paper 1 section 2)"
+                )
             gate_c = verify_gate_c_manifest(
                 gate_c_manifest_path,
                 expected_manifest_sha256=expected_gate_c_manifest_sha256,
             )
             gate_b = gate_c.gate_b
+            signal_config, fixed_ppg_polarity = locked_signal_config(
+                gate_c.signal_config
+            )
 
             # SAP section 2 (2026-12-20): paper1-release-v1 is required before
             # BOTH Phase 1 (count) and Phase 2 (analysis) on Aurora-BP.
@@ -1165,6 +1226,26 @@ class AuroraBPReader:
                     counts_file_path=counts_file_path,
                 )
 
+        if gate_c is not None:
+            if not zip_path.is_file():
+                raise InventoryError(f"Waveform zip archive not found: {zip_path}")
+            append_unblind_log(
+                audit_log_path,
+                build_unblind_audit_record(
+                    source=DATASET_SOURCE,
+                    protocol=protocol,
+                    unblind_phase=stage.value,
+                    gate_c=gate_c,
+                    input_sha256={
+                        meas_path.name: sha256_bytes_file(meas_path),
+                        zip_path.name: sha256_bytes_file(zip_path),
+                        f"dev_list_{protocol}": dev_list_sha,
+                    },
+                    release_record=release_rec,
+                    decision_level=decision_level,
+                ),
+            )
+
         object.__setattr__(self, "dataset_dir", root_dir)
         object.__setattr__(self, "protocol", protocol)
         object.__setattr__(self, "_stage", stage)
@@ -1175,6 +1256,8 @@ class AuroraBPReader:
         object.__setattr__(self, "dev_list_sha256", dev_list_sha)
         object.__setattr__(self, "gate_b", gate_b)
         object.__setattr__(self, "gate_c", gate_c)
+        object.__setattr__(self, "signal_config", signal_config)
+        object.__setattr__(self, "fixed_ppg_polarity", fixed_ppg_polarity)
         object.__setattr__(self, "release_record", release_rec)
         object.__setattr__(self, "decision_level", decision_level)
         object.__setattr__(self, "_frozen", True)
@@ -1831,35 +1914,10 @@ class AuroraBPReader:
             elapsed_seconds=elapsed,
         )
 
-    def build_audit_record(self, *, unblind_phase: str | None = None) -> dict:
-        """Build an audit log entry for unblinded runs (SAP paper 1 section 2)."""
-        if self.gate_c is None:
-            raise LockManifestError("Audit record requires a verified Gate C manifest")
-        inputs = {
-            self.measurements_path.name: sha256_bytes_file(self.measurements_path),
-            f"dev_list_{self.protocol}": self.dev_list_sha256,
-        }
-        if self.zip_path.is_file():
-            inputs[self.zip_path.name] = sha256_bytes_file(self.zip_path)
-        return build_unblind_audit_record(
-            source=DATASET_SOURCE,
-            protocol=self.protocol,
-            unblind_phase=unblind_phase or self.stage.value,
-            gate_c=self.gate_c,
-            input_sha256=inputs,
-            release_record=self.release_record,
-            decision_level=self.decision_level,
-        )
-
-    def _compute_protocol_unmask_counts(
-        self,
-        *,
-        signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
-        fixed_ppg_polarity: int | None = None,
-        seed_outer: int = SEED_OUTER,
-    ) -> tuple[SubjectCountEntry, ...]:
+    def _compute_protocol_unmask_counts(self) -> tuple[SubjectCountEntry, ...]:
         """Run the full locked Phase-1 pipeline for this protocol and return ONLY
         ``SubjectCountEntry`` records (no cuff counts, no labels, no loss table).
+        The signal config and PPG sign are those of the Gate C manifest.
 
         Shared logic for both Phase 1 (count) and Phase 2 verification.
         """
@@ -1880,7 +1938,7 @@ class AuroraBPReader:
         non_dev_pids = sorted(
             pid for pid, p in catalog.participants.items() if not p.is_dev
         )
-        folds = compute_outer_folds(non_dev_pids, seed_outer=seed_outer)
+        folds = compute_outer_folds(non_dev_pids, seed_outer=SEED_OUTER)
 
         entries: list[SubjectCountEntry] = []
         with zipfile.ZipFile(self.zip_path, "r") as zf:
@@ -1910,8 +1968,8 @@ class AuroraBPReader:
                         wf.accel_x,
                         wf.accel_y,
                         wf.accel_z,
-                        config=signal_config,
-                        fixed_ppg_polarity=fixed_ppg_polarity,
+                        config=self.signal_config,
+                        fixed_ppg_polarity=self.fixed_ppg_polarity,
                     )
                     if (
                         feat.window_status == "ok"
@@ -1961,8 +2019,8 @@ class AuroraBPReader:
                         wf.accel_x,
                         wf.accel_y,
                         wf.accel_z,
-                        config=signal_config,
-                        fixed_ppg_polarity=fixed_ppg_polarity,
+                        config=self.signal_config,
+                        fixed_ppg_polarity=self.fixed_ppg_polarity,
                     )
                     if feat.window_status != "ok":
                         continue
@@ -1992,29 +2050,29 @@ def run_aurora_unblinded_count(
     expected_release_sha256: str,
     counts_output_path: str | os.PathLike[str],
     audit_log_output_path: str | os.PathLike[str],
-    signal_config: Paper1SignalConfig = PAPER1_CONFIGS[0],
-    fixed_ppg_polarity: int | None = None,
-    seed_outer: int = SEED_OUTER,
 ) -> UnblindedCountOutput:
     """Phase-1 unblinding for Aurora-BP across BOTH protocols (SAP section 2, 2026-12-20).
 
-    - Runs the full locked pipeline for both ``auscultatory`` and ``oscillometric``.
+    - Runs the full locked pipeline for both ``auscultatory`` and ``oscillometric``
+      with the signal config and PPG sign of the Gate C manifest.
     - Uses ``paper1_models.outer_folds`` (mandatory ``outer_fold``).
     - Writes ONE combined ``paper1-unmask-counts-v1`` JSON file (UTF-8, LF,
-      sorted keys, outside Git/OSF) plus ONE unblinding audit log file.
+      sorted keys, outside Git/OSF) and appends to the unblinding log.
     - Outputs NO invalid-cuff count, NO out-of-range cuff count, and NO cuff summary.
+
+    Both readers are built, and both log entries written, before the first label is
+    read; an existing counts file stops the run before that too.
     """
+    if Path(counts_output_path).exists():
+        raise FileExistsError(
+            f"Refusing to overwrite existing file: {counts_output_path}"
+        )
     dev_lists = {
         "auscultatory": dev_list_auscultatory,
         "oscillometric": dev_list_oscillometric,
     }
-    protocols_counts: dict[str, tuple[SubjectCountEntry, ...]] = {}
-    inputs_sha: dict[str, str] = {}
-    gate_c_verified: VerifiedGateC | None = None
-    release_verified: VerifiedReleaseRecord | None = None
-
-    for proto in PROTOCOLS:
-        reader = AuroraBPReader(
+    readers = {
+        proto: AuroraBPReader(
             dataset_dir,
             proto,
             dev_list_path=dev_lists[proto],
@@ -2023,43 +2081,37 @@ def run_aurora_unblinded_count(
             expected_gate_c_manifest_sha256=expected_gate_c_manifest_sha256,
             release_record_path=release_record_path,
             expected_release_sha256=expected_release_sha256,
+            audit_log_path=audit_log_output_path,
         )
-        gate_c_verified = reader.gate_c
-        release_verified = reader.release_record
-        inputs_sha[reader.measurements_path.name] = sha256_bytes_file(
-            reader.measurements_path
-        )
-        inputs_sha[reader.zip_path.name] = sha256_bytes_file(reader.zip_path)
-        inputs_sha[f"dev_list_{proto}"] = reader.dev_list_sha256
-        protocols_counts[proto] = reader._compute_protocol_unmask_counts(
-            signal_config=signal_config,
-            fixed_ppg_polarity=fixed_ppg_polarity,
-            seed_outer=seed_outer,
-        )
-
-    assert gate_c_verified is not None and release_verified is not None
+        for proto in PROTOCOLS
+    }
+    protocols_counts = {
+        proto: reader._compute_protocol_unmask_counts()
+        for proto, reader in readers.items()
+    }
+    gate_c = readers["oscillometric"].gate_c
     counts_payload: dict[str, object] = {
         "dataset": DATASET_SOURCE,
-        "gate_c_manifest_sha256": gate_c_verified.manifest_sha256,
-        "git_commit": gate_c_verified.code_commit,
+        "gate_c_manifest_sha256": gate_c.manifest_sha256,
+        "git_commit": gate_c.code_commit,
         "protocols": {
-            proto: [entry.to_dict() for entry in protocols_counts[proto]]
-            for proto in PROTOCOLS
+            proto: [entry.to_dict() for entry in entries]
+            for proto, entries in protocols_counts.items()
         },
         "schema_version": UNMASK_COUNTS_SCHEMA,
     }
     counts_sha = write_canonical_json(counts_output_path, counts_payload)
-
-    audit_record = build_unblind_audit_record(
-        source=DATASET_SOURCE,
-        protocol="both",
-        unblind_phase=AccessStage.UNBLINDED_COUNT.value,
-        gate_c=gate_c_verified,
-        input_sha256=inputs_sha,
-        release_record=release_verified,
+    audit_sha = append_unblind_log(
+        audit_log_output_path,
+        {
+            "schema_version": UNBLIND_LOG_SCHEMA,
+            "event": "counts_written",
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "source": DATASET_SOURCE,
+            "gate_c_manifest_sha256": gate_c.manifest_sha256,
+            "counts_file_sha256": counts_sha,
+        },
     )
-    audit_record["counts_file_sha256"] = counts_sha
-    audit_sha = write_unblind_audit_log(audit_log_output_path, audit_record)
 
     return UnblindedCountOutput(
         counts_file_path=str(counts_output_path),
