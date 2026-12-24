@@ -44,12 +44,41 @@ Theo [SAP v1](../protocol/sap_v1.md) mục 13 điểm 14 và 18:
 - **Nếu ưu tiên tiết kiệm ngân sách:** chọn **Omron HEM-7156** (`1,25–1,50 triệu VND`), vẫn có vòng bít 360° rộng `22–42 cm`, đạt ISO 81060-2:2018 và có báo quấn đúng vòng bít.
 - **Phương án mượn trước khi mua:** kiểm tra phòng thí nghiệm / bộ môn / người quen có sẵn một trong 3 model trên (đúng mã, vòng bít còn nguyên vẹn và còn hạn kiểm tra cơ khí) trước khi đặt mua mới.
 
-## 5. Quyết định chốt (điền ngày 23/12/2026)
+## 5. Quyết định chốt (điền ngày 24/12/2026)
 
 | Hạng mục | Giá trị chốt |
 | --- | --- |
-| Model máy đo huyết áp chốt | *(chưa điền — Huy chốt 23/12)* |
-| Cỡ vòng bít kèm theo (và cỡ mua thêm nếu có) | *(chưa điền)* |
-| Hình thức (Mua mới / Mượn) & nguồn | *(chưa điền)* |
-| Ngày chốt & người duyệt | *(chưa điền)* |
-| Ghi chú kiểm vận hành Tuần 15 | Tắt mọi chế độ đo lặp tự động (nếu có); thử 1 buổi cùng `session_app.py` |
+| Model máy đo huyết áp chốt | **Microlife BP B3 AFIB (`BP3KT1-3N`)** |
+| Cỡ vòng bít kèm theo (và cỡ mua thêm nếu có) | M–L 22–42 cm kèm máy; không mua cỡ S (17–22 cm) vì không nằm trong cỡ đã thẩm định của máy |
+| Hình thức (Mua mới / Mượn) & nguồn | Mượn nếu có đúng mã, vòng bít còn tốt và còn hạn kiểm tra; không có thì mua mới (1,78–2,40 triệu VND). Nguồn ghi khi nhận máy |
+| Ngày chốt & người duyệt | 2026-12-24; Huy xác nhận trước khi mua |
+| Kiểm khi nhận máy | Mã `BP3KT1-3N` trên nhãn máy và cỡ vòng bít 22–42 cm in trên vòng bít; khác thì quay lại mục 2 |
+| Ghi chú kiểm vận hành Tuần 15 | Tắt SmartMAM; thử 1 buổi cùng `session_app.py`, kiểm mỗi lần bấm chỉ bơm một lần |
+
+**Lý do chọn.** SAP v1 mục 13 điểm 14 ưu tiên SD lặp lại nhỏ. Các bài không công bố số này, nhưng tách được
+gần đúng từ hai tiêu chí: tiêu chí 1 lấy SD của từng hiệu (3 hiệu mỗi người), tiêu chí 2 lấy SD của trung bình
+3 hiệu. Nếu hiệu gồm phần lệch cố định của mỗi người và phần dao động từng lần đo thì
+`σ_lần đo = √(1,5 × (SD₁² − SD₂²))`. Phần lệch cố định triệt tiêu khi tính ΔBP so với `BP₀` của chính người đó;
+phần dao động thì không.
+
+| Model | Dao động từng lần đo (SBP; DBP), mmHg | Lệch cố định giữa người (SBP; DBP), mmHg | Vòng bít đã thẩm định |
+| --- | --- | --- | --- |
+| Omron HEM-7156 | 6,3; 5,5 | 3,8; 5,8 | 22–42 cm (bài gốc) |
+| Omron HEM-7361T | 4,2; 2,4 | 4,7; 5,1 | **17–36 cm** (bài gốc và STRIDE BP); bản bán ở VN kèm loại 22–42 cm |
+| Microlife BP B3 AFIB | 4,8; 2,6 | 5,2; 3,9 | **22–42 cm** (STRIDE BP), đúng loại kèm máy |
+
+1. HEM-7156 dao động nhiều hơn rõ nên loại, dù rẻ nhất.
+2. HEM-7361T thấp hơn Microlife 0,6 (SBP) và 0,2 mmHg (DBP), nhỏ hơn độ bất định của phép tách với 85 người ×
+   3 lần (±0,7 và ±0,4 mmHg, mức 95 %). Số liệu này không phân biệt được hai máy.
+3. Vòng bít quyết định giữa hai máy này. HEM-7361T được thẩm định với vòng bít 17–36 cm, không phải loại
+   22–42 cm sẽ mua, nên kết quả đã công bố không áp dụng trực tiếp. Microlife được thẩm định đúng loại sẽ
+   dùng ([danh sách STRIDE BP](https://www.stridebp.org/bp-monitors/), xem ngày 2026-12-24).
+4. Microlife lệch trung bình ít nhất (0,70 / −0,85 mmHg, so với −2,56 / −3,18 của HEM-7361T). Lệch này triệt
+   tiêu trong ΔBP nhưng ảnh hưởng ngưỡng an toàn 140/90. Giá cũng thấp hơn HEM-7361T.
+
+Việc kèm theo khi xác nhận máy: protocol mục 5.1 để dải vòng bít quyết định tiêu chí loại theo chu vi bắp tay,
+nên phải ghi khoảng 22–42 cm vào tiêu chí chọn mẫu (người gầy dưới 22 cm không đo được bằng máy này) và điền
+`cuff_device_model` trong config của ứng dụng buổi đo.
+
+Giới hạn: phép tách coi dao động như nhau ở mọi người và gồm cả sai số của ống nghe; ba nghiên cứu khác người đo
+và khác mẫu. Số này chỉ để chọn máy; `σ_rep` của máy đã chọn vẫn đo ở pilot (mục 3).
