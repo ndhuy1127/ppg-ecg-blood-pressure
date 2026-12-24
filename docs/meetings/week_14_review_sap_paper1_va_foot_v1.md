@@ -64,7 +64,47 @@ Dưới đây là **7 điểm kỹ thuật** đề xuất làm rõ trước khi 
 
 ---
 
-## 3. Kết luận rà soát của Linh
+## 3. Đối chiếu phản hồi 20/12 (commit `f218c2f`), bảng kiểm Cổng B và xác nhận duyệt (2026-12-21)
 
-- **Bộ đọc Aurora-BP có che nhãn (điều kiện Cổng B):** đã cài xong, kiểm thử 13 test (gồm giá trị cấm tổng hợp, dòng hỏng, ngoại lệ sạch, chặn mã ngoài nhóm phát triển ở cả 3 giai đoạn, đọc thẳng ZIP, kiểm kê SHA-256, bản kê Cổng B/C) và đẩy lên `develop` (commit `76f6039`).
-- **Duyệt `foot v1` và SAP bài 1 cho Cổng B:** đồng ý nguyên tắc với bản cập nhật ngày 17/12; sau khi Huy xử lý/phản hồi 7 điểm kỹ thuật ở mục 2, Linh xác nhận duyệt trước hạn **25/12/2026**.
+### 3.1. Đối chiếu 7 điểm rà soát trên `origin/develop` (`f218c2f`, cập nhật 2026-12-20)
+
+| Điểm | Nội dung rà soát 19/12 | Kết quả kiểm tra trên bản 20/12 (`f218c2f`) | Trạng thái |
+| --- | --- | --- | --- |
+| 2.1 | P11 bước dự phòng căn theo R làm PPG-only phụ thuộc ECG | Đã chốt trong [SAP bài 1](../protocol/sap_paper1_v0.md) mục 5: quyết theo bộ một lần với C0 (cần ≥ 10 bản ghi rõ hướng, ≥ 90 % đồng thuận); bước dự phòng chỉ dùng PPG (phân vị 99 và 1 của đạo hàm sai phân trung tâm PPG, không dùng R). Đã cài trong `paper1_aurora.py` | **Đạt** |
+| 2.2 | P8 (`2k = 20`) lấn át P9 (`N_min = 10`) và phạm vi CAS-BP | Đã ghi rõ ngưỡng tối thiểu thực tế của PAT là `max(N_min; 2k) = 20`, báo tách hai nhóm `< N_min` và `N_min..19`, và chốt P8 áp cho cả CAS-BP với cùng `k = 10, s = 20 ms` | **Đạt** |
+| 2.3 | Đoạn đệm lọc P1/P2 và `edge_s` | Đã khóa P1/P2 lọc zero-phase trên `[45; 110) s` (từ đầu file nếu thiếu 5 s) rồi cắt về `[50; 110) s`, không dùng mẫu từ `110 s`; bổ sung P13 `edge_s = 0,1 s` | **Đạt** |
+| 2.4 | Đơn vị cột `t` và dung sai `float64` của P12 | Đã ghi rõ `t` tính bằng giây, dung sai tuyệt đối `10⁻⁹ s` ở hai đầu `[1,98; 2,02] ms`, kiểm trên cả file; lỗi trục `t` loại cả PAT và đặc trưng PPG | **Đạt** |
+| 2.5 | Miền rút `t_start` và trường hợp bị cắt `m < 10` | Đã sửa miền rút sang `[50; 95) s`; quy tắc ghép một–một trong `15 ms`; khi `1 ≤ m < 10` cần `≥ ⌈0,8 m⌉` nhịp khớp; `m = 0` tính không đúng hướng và báo riêng | **Đạt** |
+| 2.6 | Bộ tên khóa JSON của hai file mở nhãn | Đã khóa bộ tên khóa đầy đủ cho `paper1-unmask-counts-v1` (một file gộp hai giao thức Aurora-BP, `outer_fold` bắt buộc) và `paper1-decision-level-v1` (chuỗi thập phân, 192 `size_runs`, tính lại `cp_upper` và trạng thái) trong SAP mục 2 | **Đạt** |
+| 2.7 | Tách trạng thái duyệt `foot v1` giữa Bài 1 và Bài 2 | Đã thêm ghi chú tách độc lập ở đầu [device_ppg_foot_definition_v1.md](../protocol/device_ppg_foot_definition_v1.md) và SAP mục 5: Bài 1 duyệt riêng mục 3 + lưới P5 trước Cổng B; Bài 2 giữ bản nháp | **Đạt** |
+
+### 3.2. Bảng kiểm Cổng B của người thứ hai (Linh, ngày 2026-12-21)
+
+- **Tiêu chí chấp nhận kỹ thuật (SAP mục 5):** đã khóa đủ 3 tiêu chí định lượng (≥ 95 % bản ghi đúng hướng R, trung vị sai số tuyệt đối ≤ 4 ms; ≥ 95 % nhịp đồng thuận `ok` có điểm dốc nhất trong khoảng sườn đồng thuận; độ phủ ≥ 80 % nhịp đồng thuận nhận `ok`) và mục 4 báo cáo mô tả (cận xấu nhất, tỷ lệ đồng thuận, số người đủ hai lần khám ≥ `N_min`, bootstrap cụm 10 000 lần với `seed_tune = 20261213`).
+- **Cách rút mẫu nhịp & hai người đánh dấu (SAP mục 5):** `t_start ∈ [50; 95) s` khóa trước khi chạy bộ tìm, không lọc theo chất lượng; hai người độc lập (Huy, Linh) mù trước đầu ra thuật toán/PAT/BP; đồng thuận khi chồng lấp ≥ 50 % khoảng ngắn hơn (khoảng đồng thuận là phần giao). Đã cài công cụ và bộ test dữ liệu tổng hợp tại `software/evaluation/paper1_tuning.py`, `scripts/paper1_tuning_tool.py`, `tests/test_paper1_tuning.py`.
+- **Mẫu số độ phủ & lưới thống kê (SAP mục 4.3, 6, 7):** mẫu số endpoint 9 độc lập ECG; lưới Ridge, 5-fold ngoài (`seed_outer = 20261209`), 3 bộ seed kiểm sai lầm loại I (`20261214`, `20261215`, `20261216`), và lưới 6 mức `α′` (`0.0225` tới `0.01`) đã ghi tường minh.
+- **Kiểm `verify_gate_b_manifest` trên bản kê thử:** đã kiểm tự động qua `tests/test_aurora_bp_reader.py` (kiểm băm byte không chuẩn hóa LF cho bản kê ngoài Git, kiểm `sap_commit`, chặn sửa file hay lệch hash; từ 2026-12-24 bước kiểm commit không tắt được).
+- **Đối chiếu `configs/analysis/paper1_analysis_v1.json` với SAP:** **chờ commit của Huy** (hạn T5 24/12); Linh sẽ bổ sung dòng xác nhận đối chiếu từng khóa của file config ngay khi có trên `develop`, trước hạn 25/12.
+
+### 3.3. Kết luận rà soát và xác nhận duyệt của Linh
+
+- **Duyệt `foot v1` cho Bài 1 (mục 3 và lưới P5):** **Linh xác nhận đồng ý duyệt** cho Cổng B Bài 1 (ngày 2026-12-21), phạm vi độc lập với trạng thái nháp của Bài 2.
+- **Duyệt SAP bài 1 (bản chốt 2026-12-20, commit `f218c2f`):** **Linh xác nhận đồng ý** toàn bộ 7 điểm đã xử lý và các mục 2, 3, 5, 7 của SAP; chỉ còn bước đối chiếu cuối với `configs/analysis/paper1_analysis_v1.json` ngay khi Huy đẩy file trước 24/12.
+- **Bộ đọc Aurora-BP, xử lý tín hiệu và công cụ chỉnh Tuần 15–16:** đã sửa xong toàn bộ nhận xét review ngày 20/12 (cả phần Trước Cổng B và Trước Cổng C) cùng công cụ đánh dấu 2 người + nhật ký cấu hình C0–C5 trên dữ liệu tổng hợp, kiểm xanh `ruff`, `pytest -q`, `check_environment.py`, `pip check` trên nhánh `dev/ngoclinh` (đưa vào `develop` qua PR).
+
+---
+
+## 4. Danh sách việc của bộ đọc Aurora-BP trước Cổng C (29/01/2027)
+
+Tổng hợp các hạng mục theo review ngày 20/12 và SAP mục 2 (chốt 2026-12-20) để đưa vào báo cáo Tuần 14:
+
+| Hạng mục (SAP mục 2 & review 20/12) | Trạng thái hiện tại (21/12) | Tuần hoàn thiện / kiểm tích hợp |
+| --- | --- | --- |
+| `is_valid_cuff` bỏ điều kiện `DBP > 0`, chỉ giữ hữu hạn & `SBP > DBP` | Đã cài và có test (`aurora_bp.py`) | Đóng ở Tuần 14 (PR `dev/ngoclinh`) |
+| Băm bản kê Cổng B/C trên byte (không chuẩn hóa LF), `expected_manifest_sha256` bắt buộc, `repo_root`/Python/thư viện tự lấy nội bộ | Đã cài và có test (`paper1_guard.py`) | Đóng ở Tuần 14 (PR `dev/ngoclinh`) |
+| Kiểm `paper1-release-v1` (điều kiện chờ CAS-BP `≥ 2027-02-21` giờ VN hoặc `gate_c_passed`) trước cả pha đếm lẫn pha phân tích | Đã cài và có test (`paper1_guard.py`, `aurora_bp.py`) | Đóng ở Tuần 14 (PR `dev/ngoclinh`) |
+| `run_aurora_unblinded_count`: chạy trọn đường xử lý (cuff + tín hiệu + đặc trưng), xuất 1 file đếm gộp 2 giao thức (`outer_fold` từ `paper1_models.outer_folds`) + file nhật ký mở nhãn, không xuất số cuff hỏng | Đã cài và có test (`aurora_bp.py`). Sửa 2026-12-24: từ sau Cổng B chỉ nhận danh sách cả nhóm phát triển, không nhận nửa chỉnh hay nửa giữ lại; file đếm đã có thì dừng trước khi mở nhãn | Đóng code Tuần 14; kiểm tích hợp toàn đường ống với file khóa thật ở **Tuần 17–18** |
+| `verify_decision_level`: kiểm `git_commit`, `counts_file_sha256` bắt buộc, lưới `α′` dạng chuỗi thập phân, tự tính lại `cp_upper`, `criteria`, `alpha_prime_search`, `status`/`reason_code` và mức từ 192 `size_runs` | Đã cài và có test (`paper1_guard.py`). Sửa 2026-12-24: so cả `criteria` và `alpha_prime_search` ghi trong file; dừng trước bước kiểm cỡ thì các phần chưa chạy phải là `null` | Đóng code Tuần 14; kiểm tích hợp với script mô phỏng sai lầm loại I của Huy ở **Tuần 17–18** |
+| Ghi nhật ký mở nhãn (`append_unblind_log`: mỗi lần một dòng JSON, chỉ ghi thêm) | Đã cài và có test (`paper1_guard.py`, `aurora_bp.py`). Sửa 2026-12-24: bắt buộc ở cả pha đếm lẫn pha phân tích, ghi xong trước khi đọc nhãn | Đóng code Tuần 14; xác minh đầu ra thật ở **Tuần 18–19** |
+| Khóa hash file cấu hình tín hiệu đã chọn (`signal_config_sha256`) trong bản kê Cổng C | Đã hỗ trợ kiểm hash trong `verify_gate_c_manifest` và xuất file ở `paper1_tuning.py`. Sửa 2026-12-24: pha mở nhãn chạy đúng cấu hình và hướng PPG của file này, người gọi không truyền được giá trị khác; bản kê không có file cấu hình thì từ chối | Chạy chỉnh 2 người trên phần chỉnh + kiểm 1 lần trên phần giữ lại ở **Tuần 15–16**; đăng OSF **trước lần chạy thử Tuần 17** |
+| Kiểm đối khớp bảng hàng chấm pha phân tích với `paper1-unmask-counts-v1` (dừng & ghi bảng sai lệch nếu khác) + chạy thử toàn bộ Cổng C trên nhãn tổng hợp | Lối chạy thử cố định từ vựng (`run_gate_c_dry_run`) đã có; cần nối với script phân tích chính của Bài 1 | **Tuần 17–18** (trước khóa Cổng C **29/01/2027**) |

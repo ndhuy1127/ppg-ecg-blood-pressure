@@ -82,7 +82,9 @@ def main(argv: list[str] | None = None) -> int:
 
     expected_map = None
     if args.expected_sha256 is not None:
-        expected_map = json.loads(Path(args.expected_sha256).read_text(encoding="utf-8"))
+        expected_map = json.loads(
+            Path(args.expected_sha256).read_text(encoding="utf-8")
+        )
         if not isinstance(expected_map, dict):
             raise SystemExit("--expected-sha256 must point to a JSON object")
 
@@ -114,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = json.dumps(strict_json(report), indent=2, allow_nan=False) + "\n"
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(payload, encoding="utf-8")
+        output_path.write_text(payload, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(payload)
     return 0
