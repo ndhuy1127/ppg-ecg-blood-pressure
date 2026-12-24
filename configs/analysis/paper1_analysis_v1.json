@@ -84,7 +84,7 @@
       },
       "P6": {"pat_min_ms": 80.0, "pat_max_ms": 400.0, "pat_sensitivity_bounds_ms": [100.0, 450.0]},
       "P7": {"mad_k": 3.0, "mad_floor_ms": 10.0, "m_mad": 5},
-      "P8": {"jump_block_beats": 10, "jump_threshold_ms": 20.0, "jump_tolerance_ms": 1e-6},
+      "P8": {"jump_block_beats": 10, "jump_threshold_ms": 20.0, "jump_steady_beats": 7, "jump_tolerance_ms": 1e-6},
       "P9": {"n_min": 10},
       "P10": {
         "window_start_s": 50.0,

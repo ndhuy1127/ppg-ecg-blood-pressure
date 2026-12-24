@@ -17,8 +17,8 @@ Pure signal/array code: NEVER reads BP labels or files. Uses ``fiducials`` and
 - P6: PAT range ``[80, 400] ms`` plus descriptive sensitivity re-evaluating
   beat statuses under ``[100, 450] ms`` across ALL beats (not only ``ok`` beats).
 - P7/P8/P9: MAD outlier filter (``m_MAD = 5``, ``k = 3``, floor ``10 ms``),
-  two-block PAT jump check (``k = 10``, ``s = 20 ms``, jump when
-  ``> 20 + 1e-6 ms``), explicit split of ``< 20`` losses into ``below_n_min``
+  two-block PAT jump check after MAD and before it (``k = 10``, ``s = 20 ms``, jump
+  when ``> 20 + 1e-6 ms``), explicit split of ``< 20`` losses into ``below_n_min``
   (``< 10``) and ``between_n_min_and_2k`` (``10..19``), Theil-Sen drift, and
   per-quantity ``N_min = 10``.
 - P10: ``[50, 110) s`` window from file start + 1-s accelerometer posture-change
@@ -120,6 +120,7 @@ class Paper1SignalConfig:
     # P8: PAT step-jump check.
     jump_block_beats: int = 10
     jump_threshold_ms: float = 20.0
+    jump_steady_beats: int = 7
     # P9: per-quantity minimum valid beats.
     n_min: int = 10
     # P10: Aurora-BP window and accelerometer posture check.
@@ -296,6 +297,7 @@ def signal_config_parameters(config: Paper1SignalConfig) -> dict[str, dict]:
         "P8": {
             "jump_block_beats": config.jump_block_beats,
             "jump_threshold_ms": config.jump_threshold_ms,
+            "jump_steady_beats": config.jump_steady_beats,
             "jump_tolerance_ms": P8_JUMP_TOL_MS,
         },
         "P9": {"n_min": config.n_min},
@@ -996,6 +998,29 @@ class PatDiagnosticsResult:
         return self.jump_status in ("below_n_min", "between_n_min_and_2k")
 
 
+def largest_pat_jump(
+    pats_ms: np.ndarray, config: Paper1SignalConfig, *, steady_beats: int = 0
+) -> float:
+    """P8: the largest difference between the medians of two blocks of k beats next to
+    each other, sliding by one beat.
+
+    With ``steady_beats``, only where PAT takes another level and keeps it: so many
+    beats of each block are within the threshold of their own median, and the medians
+    of all beats before and of all beats after the split differ by more than the
+    threshold too. 0.0 without such a split."""
+    k, near = config.jump_block_beats, config.jump_threshold_ms + P8_JUMP_TOL_MS
+    blocks = np.lib.stride_tricks.sliding_window_view(pats_ms, k)
+    medians = np.median(blocks, axis=1)
+    jumps = np.abs(medians[k:] - medians[:-k])
+    if steady_beats:
+        beats_near = (np.abs(blocks - medians[:, None]) <= near).sum(axis=1)
+        steady = beats_near >= steady_beats
+        splits = range(k, pats_ms.size - k + 1)
+        moved = [np.median(pats_ms[s:]) - np.median(pats_ms[:s]) for s in splits]
+        jumps = jumps[steady[k:] & steady[:-k] & (np.abs(moved) > near)]
+    return float(jumps.max(initial=0.0))
+
+
 def analyze_pat_diagnostics_p6_p8(
     r_times: np.ndarray,
     foot_per_r: list[float | None],
@@ -1109,14 +1134,16 @@ def analyze_pat_diagnostics_p6_p8(
             drift_ms_per_min=drift,
         )
 
-    max_jump = 0.0
-    for split in range(k, n_valid - k + 1):
-        left_med = float(np.median(valid_pats[split - k : split]))
-        right_med = float(np.median(valid_pats[split : split + k]))
-        jump = abs(right_med - left_med)
-        if jump > max_jump:
-            max_jump = jump
-
+    # MAD takes away the side of a jump that has fewer beats, so the beats before it are
+    # looked at too, there only for a level that stays: a few wrong feet are for MAD. The
+    # look after MAD also stops a recording whose feet are wrong all over.
+    in_range = np.asarray([s != "out_of_range" for s in classified["status"]])
+    max_jump = max(
+        largest_pat_jump(valid_pats, config),
+        largest_pat_jump(
+            pat_vec[in_range], config, steady_beats=config.jump_steady_beats
+        ),
+    )
     if max_jump > config.jump_threshold_ms + P8_JUMP_TOL_MS:
         return PatDiagnosticsResult(
             pat_median_ms=None,

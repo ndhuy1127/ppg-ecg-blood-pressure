@@ -51,8 +51,9 @@
 >   dòng bắt buộc trong file bản sửa).
 > - **Sửa 2026-12-24 (chốt):** mục 2 (thứ tự việc trong pha phân tích; khi nào đọc `participants.tsv`;
 >   lần chạy thử chạy cả phần phân tích), 4.3 (báo thêm ở endpoint 3, 7, 8), 4.4 mới (các chỗ còn đọc
->   được hai cách khi viết code phân tích Aurora-BP), 7 (dung sai của hòa ở p_bt; mẫu hai người), 8 (mức
->   CI khi hai p_IU bằng nhau), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra).
+>   được hai cách khi viết code phân tích Aurora-BP), 5 (P8 xét thêm bước nhảy PAT trước MAD), 7 (dung
+>   sai của hòa ở p_bt; mẫu hai người), 8 (mức CI khi hai p_IU bằng nhau), 10 (cách đếm mất mẫu), 11
+>   (bảng mô tả, hình, bảng sai lệch, đầu ra).
 >   Quy tắc tuyên bố của phân tích chính không đổi.
 
 ## 1. Câu hỏi và nguyên tắc
@@ -834,7 +835,7 @@ phát, không phải giá trị khóa.
   | P5 | Chân sóng: ngưỡng sườn lên, ngưỡng mơ hồ | 30 %, 15 % thang | (25 %, 12,5 %); (35 %, 17,5 %) | nối 10 ms / 2 %, khoảng tìm 0,9 s cố định |
   | P6 | Khoảng PAT hợp lệ | [80; 400] ms | cố định | báo số nhịp đổi trạng thái nếu dùng [100; 450] ms, chỉ mô tả |
   | P7 | MAD | k = 3, sàn 10 ms, m_MAD = 5 | cố định | |
-  | P8 | Bước nhảy PAT | k = 10 nhịp mỗi khối, s = 20 ms; bước nhảy khi hiệu > s + 10⁻⁶ ms (dung sai số học, không đổi s; sửa 2026-12-20) | cố định | báo riêng bản ghi mất vì < 2k nhịp và vì bước nhảy. Với PAT, số nhịp tối thiểu thực tế là max(N_min; 2k) = 20. Áp cho cả CAS-BP với cùng k, s; phụ lục CAS-BP không đổi (chốt 2026-12-20) |
+  | P8 | Bước nhảy PAT | k = 10 nhịp mỗi khối, s = 20 ms; bước nhảy khi hiệu > s + 10⁻⁶ ms (dung sai số học, không đổi s; sửa 2026-12-20). Xét sau MAD; xét thêm trước MAD, chỉ tính khi mỗi khối có ≥ 7 nhịp trong ±s quanh trung vị của khối, và trung vị của mọi nhịp trước và của mọi nhịp sau điểm chia cũng lệch nhau quá s (thêm 2026-12-24) | cố định | báo riêng bản ghi mất vì < 2k nhịp và vì bước nhảy. Với PAT, số nhịp tối thiểu thực tế là max(N_min; 2k) = 20. Áp cho cả CAS-BP với cùng k, s; phụ lục CAS-BP không đổi (chốt 2026-12-20) |
   | P9 | N_min | 10 | cố định | cho từng đặc trưng PPG và số R của P11; PAT cần thêm 2k nhịp theo P8 |
   | P10 | Cửa sổ Aurora-BP | [50; 110) s tính từ đầu file | cố định | xem dưới |
   | P11 | Hướng PPG | quy tắc dưới | cố định | |
@@ -1014,6 +1015,14 @@ phát, không phải giá trị khóa.
   trên các nhịp còn hợp lệ sau khoảng và MAD (mục này, dưới đây), bước nhảy là trị tuyệt đối của
   hiệu trung vị hai khối liền nhau, mỗi khối k nhịp, vượt s ms ở một điểm chia nào đó (trượt từng
   nhịp; PAT tăng hay giảm đều tính, sửa 2026-12-10), nên một nhịp lệch rồi trở về không thành bước.
+  Xét thêm một lần trên các nhịp trong khoảng P6, trước khi MAD bỏ nhịp lệch (thêm 2026-12-24): MAD bỏ
+  trước phía ít nhịp hơn của bước nhảy, nên sau MAD thường không còn thấy bước nằm lệch về một đầu cửa
+  sổ (đo trên tín hiệu tổng hợp). Ở lần này chỉ tính khi PAT đổi mức và giữ mức mới: mỗi khối có ≥ 7 nhịp
+  trong ±s ms quanh trung vị của chính nó, và trung vị của mọi nhịp trước và của mọi nhịp sau điểm chia
+  cũng lệch nhau quá s ms. Đoạn ngắn lệch rồi trở về thì để MAD lo; đoạn từ 7 nhịp gần một đầu cửa sổ, hay
+  đoạn dài, vẫn có thể làm mất PAT. Lần xét sau MAD giữ nguyên, vì nó còn loại bản ghi có chân sóng sai
+  khắp nơi. Thấy bước ở một trong hai lần thì không tính PAT. Bước nằm trong 6 nhịp đầu hay 6 nhịp cuối
+  thì thường không thấy.
   Bản ghi có ít hơn 2k nhịp hợp lệ thì không xét được bước nhảy và không tính PAT, như bản ghi có
   bước nhảy; báo số bản ghi theo từng lý do (thêm 2026-12-10). Vì vậy với PAT, số nhịp tối thiểu
   thực tế là max(N_min; 2k) = 20; N_min = 10 vẫn áp cho từng đặc trưng PPG và cho số R của P11. Báo

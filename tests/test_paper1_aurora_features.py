@@ -333,6 +333,57 @@ def test_p8_tolerance_and_split_below_20_groups():
     assert d_mid.jump_status == "between_n_min_and_2k" and d_mid.lost_below_2k
 
 
+def _p8_of(pats):
+    r = 50.5 + 0.8 * np.arange(len(pats))
+    feet = [float(t + p / 1000.0) for t, p in zip(r, pats)]
+    return analyze_pat_diagnostics_p6_p8(r, feet, ["ok"] * len(pats), PAPER1_CONFIGS[0])
+
+
+STILL = 240 + 3 * np.sin(np.arange(75))
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("beats_before", [10, 14, 25, 37, 60, 65])
+def test_p8_sees_a_jump_wherever_it_is_in_the_window(beats_before, side):
+    """MAD takes away the side with fewer beats: after it no jump is left to see."""
+    pats = STILL + side * 60 * (np.arange(75) >= beats_before)
+    found = _p8_of(pats)
+    assert found.jump_status == "pat_jump" and found.pat_median_ms is None
+    assert found.max_block_jump_ms == pytest.approx(60, abs=6)
+
+
+def test_p8_leaves_a_few_wrong_feet_to_mad():
+    """Scattered over the window, or a run after which PAT is back at its level; not a
+    run so long that most beats on one side of its end are of another level."""
+    rng = np.random.default_rng(8)
+    scattered = STILL.copy()
+    scattered[rng.permutation(75)[:15]] = rng.uniform(80, 400, 15)
+    found = _p8_of(scattered)
+    assert found.jump_status == "ok"
+    assert found.pat_median_ms == pytest.approx(240, abs=2)
+
+    for start, length, status in ((30, 6, "ok"), (30, 12, "ok"), (10, 25, "pat_jump")):
+        run = STILL.copy()
+        run[start : start + length] += 60
+        assert _p8_of(run).jump_status == status
+
+
+def test_p8_still_stops_a_recording_whose_feet_are_all_wrong():
+    """No block of it is steady, so only the look after MAD can."""
+    for seed in range(20):
+        pats = np.random.default_rng(seed).uniform(80, 400, 75)
+        assert _p8_of(pats).jump_status == "pat_jump"
+
+
+def test_p8_counts_the_beats_of_a_steady_block():
+    """Seven of ten beats within 20 ms of the median of their block."""
+    for spread_out, status in ((3, "pat_jump"), (4, "ok")):
+        block = np.full(10, 180.0)
+        block[:spread_out] += np.array([-70.0, 120.0, -80.0, 130.0])[:spread_out]
+        assert np.median(block) == 180.0
+        assert _p8_of(np.r_[block, STILL[:50]]).jump_status == status
+
+
 def test_p6_sensitivity_counts_status_changes_on_all_beats_including_out_of_range():
     # Beat at PAT = 420 ms is out_of_range under [80, 400] ms, but ok under [100, 450] ms!
     rec = _make_synthetic_recording(hr_bpm=60.0, pat_ms=420.0)

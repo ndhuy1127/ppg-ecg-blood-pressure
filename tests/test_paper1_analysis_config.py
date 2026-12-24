@@ -146,8 +146,15 @@ SAP = {
         "| P7 | MAD | k = 3, sàn 10 ms, m_MAD = 5 |",
     ),
     "signal.C0.P8": (
-        {"jump_block_beats": 10, "jump_threshold_ms": 20.0, "jump_tolerance_ms": 1e-6},
-        "k = 10 nhịp mỗi khối, s = 20 ms; bước nhảy khi hiệu > s + 10⁻⁶ ms",
+        {
+            "jump_block_beats": 10,
+            "jump_threshold_ms": 20.0,
+            "jump_steady_beats": 7,
+            "jump_tolerance_ms": 1e-6,
+        },
+        "k = 10 nhịp mỗi khối, s = 20 ms; bước nhảy khi hiệu > s + 10⁻⁶ ms (dung sai số "
+        "học, không đổi s; sửa 2026-12-20). Xét sau MAD; xét thêm trước MAD, chỉ tính khi "
+        "mỗi khối có ≥ 7 nhịp trong ±s",
     ),
     "signal.C0.P9": ({"n_min": 10}, "| P9 | N_min | 10 |"),
     "signal.C0.P10": (
