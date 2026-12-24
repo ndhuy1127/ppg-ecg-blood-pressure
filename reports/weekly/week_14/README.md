@@ -28,7 +28,7 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 - **Ghi độ lặp lại khi tháo và đeo lại ở cùng vạch dây** (ghi 2026-12-24; 94388c6,
   [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34) chưa merge; bring-up mục 12.23): làm đủ
   các bước đã định (chỉnh LED sáu vòng rồi khóa, log pin mỗi 30 giây, qua mốc 10 phút, tám mốc), không có
-  khoảng hở. ECG phẳng suốt lượt nên **không có số PAT**; phải ghi lại (mục 5.3).
+  khoảng hở. ECG phẳng suốt lượt nên **không có số PAT**; phải ghi lại (mục 5.4).
 - Bring-up mục 12.21, 12.22 và script tính lại vào `develop` ngày 2026-12-24 (PR #30, `f292557`).
 
 ### Linh
@@ -40,7 +40,7 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 - **Kiểm của người thứ hai trước Cổng B** (2026-12-21,
   [biên bản](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md) mục 3): bảy điểm đã nêu đều được xử
   lý; đồng ý duyệt foot v1 cho bài 1 và SAP bản 20/12.
-- **Danh sách việc của bộ đọc trước Cổng C** (biên bản mục 4; tóm tắt ở mục 5.4).
+- **Danh sách việc của bộ đọc trước Cổng C** (biên bản mục 4; tóm tắt ở mục 5.5).
 
 ### Huy
 
@@ -49,6 +49,8 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 - **SAP bài 1** (1e9fd21, 5f16437, b46d7cf, 7e715c8, 0480fdc, 56a2e75; 2026-12-23 → 2026-12-24): điều kiện và
   thứ tự mở nhãn, tiêu chí kỹ thuật của quy trình chỉnh, mô phỏng sai lầm loại I, cách cài cho Aurora-BP, cách
   báo các endpoint phụ, trường hợp CAS-BP cấp quyền trước ngày khóa.
+- **Duyệt foot v1 cho bài 1** (ba3d33d, 2026-12-24), ghi ở SAP mục 5.
+- **Phép kiểm bước nhảy PAT (P8)** (c6787b5, 2026-12-24): xét thêm một lần trước bước lọc nhịp lệch (mục 5.2).
 - **Config phân tích bài 1** (ec198ac, 2026-12-23): từng giá trị có test so với code và SAP.
 - **Quy trình chỉnh và trang đánh dấu** (0934449, 22126ac, 2026-12-23): hai người đánh dấu độc lập, xem lại
   chung, khóa đỉnh R chuẩn; phần giữ lại chỉ mở một lần.
@@ -59,7 +61,8 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 - **Bản nháp đăng ký OSF** (9aa000c, 2026-12-24): nội dung mọi ô, file phải có trước khi nộp, trình tự ngày khóa.
 - **CAS-BP** (1defd61, 9aa000c; 2026-12-24): khung bộ đọc che nhãn viết theo mô tả công khai, có test; thư nhắc
   đã soạn, chưa gửi.
-- **Chọn máy đo huyết áp** (e1643d4, 2026-12-24): Microlife BP B3 AFIB (mục 5.2).
+- **Máy đo huyết áp** (e1643d4, 83ffa9b; 2026-12-24): so ba model theo dao động giữa các lần đo và vòng bít đã
+  thẩm định; đề xuất Microlife BP B3 AFIB, **chưa chốt** (mục 5.3).
 - **Bài 2** (f5fd017, fdcdeb9, 5a8be7c, 79bb725, 45cce8a, 5ebffae, fb4ba87; 2026-12-23 → 2026-12-24): ứng dụng
   buổi đo bản 2 (lệnh an toàn một chiều, đo hai tay, sửa nhật ký có dấu vết); kiểm hướng ECG và cờ cử động khi
   nhập dữ liệu; các endpoint còn thiếu, hình và lần chạy thử che nhãn của RQ1.
@@ -68,7 +71,7 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 
 | STT | Sản phẩm | Người làm | Đường dẫn |
 | --- | --- | --- | --- |
-| 1 | Bảng so sánh và lựa chọn máy đo huyết áp | Đức Anh, Huy | [week_14_chon_may_do_huyet_ap.md](../../../docs/meetings/week_14_chon_may_do_huyet_ap.md) |
+| 1 | Bảng so sánh và đề xuất máy đo huyết áp | Đức Anh, Huy | [week_14_chon_may_do_huyet_ap.md](../../../docs/meetings/week_14_chon_may_do_huyet_ap.md) |
 | 2 | Ghi độ lặp lại ở cùng vạch dây | Đức Anh | Bring-up mục 12.23, [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34) (chưa merge) |
 | 3 | Bộ đọc Aurora-BP, cổng khóa, xử lý tín hiệu và test | Linh, Huy | [aurora_bp.py](../../../software/data_io/aurora_bp.py), [paper1_guard.py](../../../software/data_io/paper1_guard.py), [paper1_aurora.py](../../../software/feature_extraction/paper1_aurora.py) |
 | 4 | Công cụ chỉnh cho hai người đánh dấu | Linh, Huy | [paper1_tuning_tool.py](../../../scripts/paper1_tuning_tool.py), [paper1_tuning.py](../../../software/evaluation/paper1_tuning.py) |
@@ -86,17 +89,34 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 
 ### 5.1. Cổng B: còn gì trước khi khóa
 
-Lệnh kiểm của Cổng B báo còn đúng hai điểm: dòng trạng thái của SAP chưa ghi "khóa", và chưa có ngày duyệt foot
-v1 cho bài 1. Trình tự còn lại:
+Foot v1 cho bài 1 đã duyệt ngày 24/12. Lệnh kiểm của Cổng B chỉ còn báo một điểm: dòng trạng thái của SAP chưa
+ghi "khóa". Trình tự còn lại:
 
-1. 25/12: đối chiếu config với SAP và đọc các mục SAP sửa ngày 22–24/12 (người thứ hai); ghi ngày duyệt.
+1. 25/12: người thứ hai đối chiếu config với SAP và đọc các mục SAP sửa ngày 22–24/12.
 2. 26/12: đổi dòng trạng thái, đưa SAP và config vào `develop` qua PR, lập bản kê từ commit trên `develop`, nộp
    đăng ký OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
 3. 27/12: kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
 
-### 5.2. Chọn máy đo huyết áp
+### 5.2. Bước nhảy PAT (P8)
 
-Chọn **Microlife BP B3 AFIB (`BP3KT1-3N`)**. Nhiễu quan trọng nhất với ΔBP là dao động giữa các lần đo trên
+P8 loại bản ghi mà PAT nhảy sang mức khác giữa chừng, ví dụ khi hai chip ADC của thiết bị lệch nhau. Trước đây P8
+chỉ xét sau bước lọc nhịp lệch (MAD). Bước lọc này bỏ mất phía ít nhịp hơn của bước nhảy, nên bước nhảy không còn
+thấy được và PAT lấy theo phía nhiều nhịp. Từ 24/12 xét thêm một lần trước MAD, chỉ tính khi PAT đổi mức và giữ
+mức mới. Tỷ lệ bị loại trên tín hiệu tổng hợp:
+
+| Trường hợp | Trước | Nay |
+| --- | --- | --- |
+| Tín hiệu sạch, bước 60 ms ở 60, 70 hay 95 s | 0 % | 100 % |
+| Nhiễu vừa, bước 60 ms ở 60 / 70 / 95 s | 66,5 / 100 / 69 % | 99,5 / 100 / 100 % |
+| Không có bước, nhiễu từ không tới nặng | 0 / 0 / 11,5 / 40 % | 0 / 0 / 11,5 / 41 % |
+| Đoạn 8, 12, 20 nhịp lệch 60 ms rồi trở về | 0 % | 26, 41, 75 % |
+
+Ba dòng đầu: 200 bản ghi mỗi ô, qua cả đường xử lý. Dòng cuối: 1.000 dãy PAT mỗi dạng, và là cái giá của lần xét
+thêm. Chưa biết dạng này có nhiều trong tín hiệu thật không, nên số bản ghi mất vì P8 được báo riêng.
+
+### 5.3. Máy đo huyết áp: đề xuất, chưa chốt
+
+Đề xuất **Microlife BP B3 AFIB (`BP3KT1-3N`)**. Nhiễu quan trọng nhất với ΔBP là dao động giữa các lần đo trên
 cùng một người. Các bài thẩm định không công bố số này, nên tách gần đúng từ hai tiêu chí SD của ISO 81060-2:
 
 | Model | Dao động từng lần đo (SBP; DBP), mmHg | Vòng bít đã thẩm định |
@@ -108,14 +128,14 @@ cùng một người. Các bài thẩm định không công bố số này, nên
 HEM-7361T và Microlife chênh nhau ít hơn độ bất định của phép tách, nên vòng bít quyết định. Phải tắt chế độ tự
 đo lặp (SmartMAM). Người có bắp tay dưới 22 cm không đo được bằng máy này.
 
-### 5.3. Vì sao lượt ghi 24/12 không có PAT
+### 5.4. Vì sao lượt ghi 24/12 không có PAT
 
 ECG phẳng suốt 14 phút: sau lọc, độ lệch chuẩn chỉ 0,012–0,017 mV, so với 0,257 mV ở lượt 17/12. Tín hiệu vẫn
 dưới ngưỡng báo tuột điện cực (35 mV) nên thiết bị không báo, còn bộ tìm đỉnh R bắt nhầm nhiễu. Nguyên nhân nghi
 ngờ là điện cực LA, RA tiếp xúc kém hoặc đầu cáp lỏng. Từ lượt sau phải nhìn thấy đỉnh QRS trên ECG đã lọc rồi
 mới bấm mốc đầu.
 
-### 5.4. Việc của bộ đọc Aurora-BP trước Cổng C (29/01/2027)
+### 5.5. Việc của bộ đọc Aurora-BP trước Cổng C (29/01/2027)
 
 | Việc | Tuần |
 | --- | --- |
@@ -128,14 +148,14 @@ Phần đã cài và có test ghi ở biên bản mục 4.
 
 ## 6. Kết quả kiểm tra kỹ thuật
 
-Chạy ngày 2026-12-24 trên `9aa000c`, có trình biên dịch C cho test firmware:
+Chạy ngày 2026-12-24 trên `83ffa9b`, có trình biên dịch C cho test firmware:
 
 - `ruff check .`: sạch.
-- `pytest -q`: 2.891 đạt, 1 bỏ qua, 0 hỏng. Một nhóm 323 test chạy lại trên `e1643d4` (chỉ khác hai file tài
-  liệu), vì ở lần đầu có file bị sửa giữa lúc chạy làm hỏng một test đọc trạng thái Git.
+- `pytest -q`: 2.908 đạt, 1 bỏ qua, 0 hỏng.
 - `scripts/check_environment.py` và `pip check` đạt.
 
-Các commit mới trên `dev/huy` chưa đẩy lên GitHub nên CI chưa chạy trên chúng.
+Nhánh `dev/huy` đẩy lên GitHub và mở PR vào `develop` tối 24/12. Đây là lần đầu các commit này chạy trên Linux; chỉ
+merge khi CI đạt.
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15
 
@@ -145,11 +165,11 @@ nhật lại ngày 27/12.
 | Mốc | Trạng thái | Người xử lý | Việc tiếp theo |
 | --- | --- | --- | --- |
 | Bộ đọc Aurora-BP có che nhãn trên `develop` | **Đạt** (PR #33, 2026-12-24) | Linh, Huy | — |
-| Config phân tích bài 1 có commit | **Đạt một phần**: có trên `dev/huy`, chưa vào `develop` | Huy | Vào `develop` cùng SAP, trước khi khóa |
-| Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: Linh đồng ý với bản 20/12; còn phần sửa 22–24/12 và config | Linh, Huy | Hạn 25/12 |
+| Config phân tích bài 1 có commit | **Đạt**; PR vào `develop` mở ngày 24/12 | Huy | Merge trước khi khóa |
+| Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: foot v1 đã duyệt (24/12); Linh đồng ý với SAP bản 20/12, còn phần sửa 22–24/12 và config | Linh | Hạn 25/12 |
 | Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa tới ngày**; công cụ và bản nháp đã sẵn | Huy | 26–27/12 |
 | Công cụ đánh dấu chạy trên dữ liệu tổng hợp | **Đạt** | Linh, Huy | Dùng ở Tuần 15–16 |
-| Tên model máy đo huyết áp | **Đạt**: Microlife BP B3 AFIB | Huy, Đức Anh | Tuần 15: mua hoặc mượn, kiểm vận hành |
+| Tên model máy đo huyết áp | **Chưa chốt**; đề xuất Microlife BP B3 AFIB | Huy, Đức Anh | Chốt, rồi mua hoặc mượn và kiểm vận hành ở Tuần 15 |
 | Độ lặp lại PAT khi tháo và đeo lại | **Chưa đạt**: ECG phẳng | Đức Anh | Tuần 15: ghi lại |
 | Kiểm số liệu mục 12.22 từ dữ liệu thô | **Chưa làm**: bản ghi thô chỉ có trên máy đã ghi; phần 12.22 đã vào `develop` khi chưa có bước kiểm này | Huy, Đức Anh | Tuần 15: chép gói bản ghi, tính lại |
 | Thư nhắc CAS-BP | **Chưa gửi**, đã soạn | Huy | Gửi từ email cơ quan của thầy |
