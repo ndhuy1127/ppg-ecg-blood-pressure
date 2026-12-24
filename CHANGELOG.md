@@ -2,20 +2,25 @@
 
 Ghi các thay đổi đã vào `develop`, nhóm theo tuần của lộ trình; commit chỉ mới có trên
 nhánh cá nhân được ghi rõ. Nguồn: lịch sử Git (PR #1–#25, ba commit đẩy thẳng ngày 2026-10-28,
-Tuần 7 và 8 là commit trực tiếp, rồi PR #26 tới #32) và báo cáo tuần trong `reports/weekly/`. Ngày là ngày merge
+Tuần 7 và 8 là commit trực tiếp, rồi PR #26 tới #33) và báo cáo tuần trong `reports/weekly/`. Ngày là ngày merge
 PR, hoặc ngày commit với commit không qua PR.
 Changelog không ghi kết quả hiệu năng; test và demo trên dữ liệu SYNTHETIC chỉ
 kiểm tra code. Ngày tính theo giờ Việt Nam (UTC+7).
 
-## Tuần 14 (PR #32 và commit trực tiếp, 2026-12-19 → 2026-12-20)
+## Tuần 14 (PR #30, #32, #33 và commit trực tiếp, 2026-12-19 → 2026-12-24)
 
+- PR #33 `6096c03` (2026-12-24): bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu sửa ngày 21/12 và 24/12;
+  công cụ chỉnh hai người đánh dấu; nguồn số liệu của bảng máy đo huyết áp.
+- PR #30 `f292557` (2026-12-24): bring-up mục 12.21, 12.22 (ghi trên cổ tay với dây velcro) và script tính
+  lại; bảng so sánh ba model máy đo huyết áp.
 - PR #32 `f218c2f` (2026-12-20): SAP bài 1 chốt các mục mở trước Cổng B và Cổng C; kế hoạch Tuần 14.
 - `76f6039`, `57f1350` (2026-12-19): bộ đọc Aurora-BP che nhãn, kiểm kê SHA-256, cổng khóa; xử lý
   tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
 - `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
-- Chưa vào `develop` (2026-12-21 → 2026-12-23), chi tiết ở lịch sử Git:
-  - bài 1: SAP sửa theo rà soát 22/12, công cụ chỉnh hai người đánh dấu, config phân tích v1, bộ kiểm
-    sai lầm loại I và file mức quyết định;
+- Chưa vào `develop` (2026-12-21 → 2026-12-24), chi tiết ở lịch sử Git:
+  - bài 1: SAP sửa ngày 22–24/12, quy trình chỉnh bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm
+    sai lầm loại I và file mức quyết định, code phân tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
+    CAS-BP, bản nháp đăng ký OSF;
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
     RQ1.

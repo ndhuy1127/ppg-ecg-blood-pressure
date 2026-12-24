@@ -108,3 +108,40 @@ Tổng hợp các hạng mục theo review ngày 20/12 và SAP mục 2 (chốt 2
 | Ghi nhật ký mở nhãn (`append_unblind_log`: mỗi lần một dòng JSON, chỉ ghi thêm) | Đã cài và có test (`paper1_guard.py`, `aurora_bp.py`). Sửa 2026-12-24: bắt buộc ở cả pha đếm lẫn pha phân tích, ghi xong trước khi đọc nhãn | Đóng code Tuần 14; xác minh đầu ra thật ở **Tuần 18–19** |
 | Khóa hash file cấu hình tín hiệu đã chọn (`signal_config_sha256`) trong bản kê Cổng C | Đã hỗ trợ kiểm hash trong `verify_gate_c_manifest` và xuất file ở `paper1_tuning.py`. Sửa 2026-12-24: pha mở nhãn chạy đúng cấu hình và hướng PPG của file này, người gọi không truyền được giá trị khác; bản kê không có file cấu hình thì từ chối | Chạy chỉnh 2 người trên phần chỉnh + kiểm 1 lần trên phần giữ lại ở **Tuần 15–16**; đăng OSF **trước lần chạy thử Tuần 17** |
 | Kiểm đối khớp bảng hàng chấm pha phân tích với `paper1-unmask-counts-v1` (dừng & ghi bảng sai lệch nếu khác) + chạy thử toàn bộ Cổng C trên nhãn tổng hợp | Lối chạy thử cố định từ vựng (`run_gate_c_dry_run`) đã có; cần nối với script phân tích chính của Bài 1 | **Tuần 17–18** (trước khóa Cổng C **29/01/2027**) |
+
+---
+
+## 5. Đối chiếu nhận xét ngày 20/12 với code và test (2026-12-24)
+
+Hai việc "Review lại bộ đọc Aurora-BP" và "Review lại xử lý tín hiệu" của
+[kế hoạch Tuần 14](../plans/WEEK_14.md). Code đối chiếu là bản trên `develop` (`6096c03`, sau PR #30 và
+#33); trên GitHub hai PR này không có nhận xét nào, nên kết quả ghi ở đây. Nội dung từng test dưới đây đã
+được đọc để kiểm nó thử đúng hành vi, và các test đạt khi chạy lại trên `dev/huy` ngày 2026-12-24.
+**Huy xác nhận:** [ngày].
+
+### 5.1. Bộ đọc (`tests/test_aurora_bp_reader.py`, `tests/test_paper1_guard.py`)
+
+| Điểm phải đóng trước Cổng B | Test | Kết quả |
+| --- | --- | --- |
+| Giai đoạn đặt một lần lúc tạo, không đổi được; danh sách nhóm phát triển chỉ nhận theo SHA-256 đăng ký, kể cả khi người gọi đưa danh sách khác kèm hash khớp chính nó | `test_registered_dev_list_only_and_immutable_stage` | Đạt |
+| Không tách cột cấm thành giá trị trong bộ nhớ | `test_split_checked_row_only_extracts_allowlisted_columns`, `test_pre_gate_b_never_reads_or_leaks_forbidden_values` | Đạt |
+| Đầu ra chạy thử, cờ và thông báo lỗi không mang giá trị | `test_dry_run_reports_counts_by_fixed_words_only`, `test_dry_run_keeps_only_the_type_of_an_error_in_the_analysis`, `test_malformed_rows_never_leak_forbidden_values_in_exceptions`, `test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values` | Đạt |
+| `features.tsv` thiếu dòng tiêu đề thì từ chối, không hiện dòng đó | `test_features_tsv_missing_header_is_rejected` | Đạt |
+| Kiểm toàn vẹn người ngoài nhóm phát triển chỉ kiểm cấu trúc, không đổi tín hiệu ra số | `test_non_dev_integrity_check_is_structural_only_and_never_parses_signals` | Đạt |
+| Bản kê ngoài Git băm trên đúng các byte | `test_gate_b_manifest_is_hashed_on_its_bytes` | Đạt |
+| Có test ở cả ba giai đoạn với mã ngoài nhóm phát triển và giá trị cấm tự đặt | Trước Cổng B: `test_stage1_pre_gate_b_blocks_non_dev_waveforms_and_duration`, `test_half_of_the_development_group_opens_nothing_but_its_own_signals`. Pha đếm: `test_count_phase_writes_only_people_folds_and_row_numbers`. Pha phân tích: `test_analysis_phase_opens_labels_of_the_scored_people_only` | Đạt |
+
+### 5.2. Xử lý tín hiệu (`tests/test_paper1_aurora_features.py`)
+
+| Điểm | Test | Kết quả |
+| --- | --- | --- |
+| P11 quyết theo bộ một lần với C0, ít nhất 10 bản ghi rõ hướng, bước dự phòng chỉ dùng PPG | `test_p11_dataset_decision_with_c0_min_10_and_ppg_only_fallback` | Đạt |
+| Mốc R: khoảng trơ 400 ms còn giữ sau khi tinh chỉnh; cắt mép `edge_s` | `test_ecg_r_peaks_enforces_post_refinement_refractory_and_edge_trim`, `test_the_refractory_time_holds_again_after_the_r_are_refined`, `test_beats_exactly_the_refractory_time_apart_are_all_kept` | Đạt |
+| P8: dung sai số học, ít nhất 20 nhịp | `test_p8_tolerance_and_split_below_20_groups` | Đạt |
+| P6: xét lại trạng thái ở cả hai khoảng, trên mọi nhịp | `test_p6_sensitivity_counts_status_changes_on_all_beats_including_out_of_range` | Đạt |
+| Nhịp tim PPG từ trung vị khoảng chân sóng, không lọc khoảng | `test_ppg_hr_has_no_interval_filter_and_width_starts_at_foot` | Đạt |
+
+### 5.3. Kết luận
+
+Không còn điểm nào của nhận xét ngày 20/12 mở trước Cổng B. Mọi test chạy trên dữ liệu tổng hợp; hành vi trên
+tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.

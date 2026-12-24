@@ -1,10 +1,11 @@
 # Hồ sơ xin truy cập CAS-BP Dataset-1
 
-> **Trạng thái:** **đã gửi 2026-12-07**, chờ phía CAS-BP trả lời. Bản nháp 2026-12-01; nội dung
-> khớp quyết định chốt 2026-12-02 ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7).
-> Hạn gửi là 11/12/2026. Thầy duyệt, ký và gửi từ email cơ quan, kèm ba file PDF: mẫu đơn đã ký,
-> đề cương, CV của PI. Địa chỉ `fen.miao@siat.ac.cn` trả thư về ("User suspended"), nên đơn được
-> gửi lại cùng ngày tới `fenmiao@uestc.edu.cn` làm người nhận chính. Bản đã gửi lưu ngoài Git.
+> **Trạng thái:** **đã gửi 2026-12-07**, chờ phía CAS-BP trả lời; thư nhắc soạn 2026-12-24, chưa gửi
+> (mục 8). Bản nháp 2026-12-01; nội dung khớp quyết định chốt 2026-12-02
+> ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 7). Hạn gửi là 11/12/2026. Thầy duyệt, ký
+> và gửi từ email cơ quan, kèm ba file PDF: mẫu đơn đã ký, đề cương, CV của PI. Địa chỉ
+> `fen.miao@siat.ac.cn` trả thư về ("User suspended"), nên đơn được gửi lại cùng ngày tới
+> `fenmiao@uestc.edu.cn` làm người nhận chính. Bản đã gửi lưu ngoài Git.
 > Nguồn yêu cầu: README của kho `zdzdliu/CAS-BP` và mẫu `CAS_BP_Study_Data_Access_Request.pdf`
 > (3 trang, đọc 2026-12-01). Trong file này chỉ có chỗ trống; tên, email, chữ ký điền vào bản
 > nộp, không ghi vào Git.
@@ -216,7 +217,9 @@ hoạch bài 1, Tuần 14–16); mọi điểm phải kiểm lại trên dữ li
    chưa rõ mới ra (sửa 2026-12-22 theo SAP mục 2, 3.3). Xác định bằng thư xác nhận của
    Ban truy cập (cần hỏi khi có trả lời đơn) và bằng cấu trúc file (đường dẫn, tên cột, số dòng, mã
    lần đo nếu có). Không so giá trị hay hash của `desc.csv` giữa các lượt: hash trùng cũng tiết lộ
-   quan hệ giữa các nhãn (sửa 2026-12-13).
+   quan hệ giữa các nhãn (sửa 2026-12-13). Vì vậy kiểm kê ghi một SHA-256 chung cho mọi `desc.csv`,
+   tính trên đường dẫn và nội dung của tất cả, không ghi hash hay kích thước từng file; các file khác
+   ghi SHA-256 riêng như thường (chốt 2026-12-24, `software/data_io/cas_bp.py`).
 2. *Lần cuff dùng chung giữa hai lượt.* Tài liệu không nói cuff sau lượt 1 có phải cuff trước lượt 2.
    Không có giờ tuyệt đối thì chỉ nhận ra được qua tài liệu hay thư hỏi Ban truy cập; không nhận ra
    được thì ghi là giới hạn, và kiểm sai lầm loại I giả định hai lượt kề nhau trong ngày dùng chung
@@ -228,3 +231,78 @@ hoạch bài 1, Tuần 14–16); mọi điểm phải kiểm lại trên dữ li
 5. *Điện cực ECG bấm bằng ngón cái.* ECG chỉ có khi người tham gia giữ ngón cái; đoạn mất tiếp xúc làm
    mất R. Báo tỷ lệ thời gian ECG đọc được, không chỉ tỷ lệ trên các R đã dò thấy, và tỷ lệ người còn
    cặp mốc–ngày sau theo từng ngày (SAP bài 1 mục 3.3).
+
+## 8. Thư nhắc (soạn 2026-12-24, thầy gửi từ email cơ quan)
+
+> **Trạng thái:** chưa gửi. Ngày gửi: [điền]. Người nhận: `fenmiao@uestc.edu.cn`.
+>
+> - Trước khi gửi, thầy xác nhận hộp thư cơ quan chưa có trả lời của phía CAS-BP.
+> - Trả lời ngay trong thư đã gửi 07/12/2026 để giữ cả ba file đính kèm. Gửi thư mới thì đính kèm lại
+>   mẫu đơn đã ký, đề cương và CV.
+> - Nhóm 2 của thư là năm điểm ở [SAP bài 1](../protocol/sap_paper1_v0.md) mục 1. Chưa có trả lời cho
+>   điểm nào thì điểm đó không chạy trên CAS-BP, làm theo nhánh ghi trong SAP.
+> - Nhóm 3 quyết định CAS-BP có ở trong bài 1 không (đơn vị gắn nhãn, SAP mục 3.3) và cách khai lần cuff
+>   dùng chung.
+> - Có trả lời thì ghi ngày và ý chính vào bảng cuối mục này, không chép nguyên văn thư và tên người.
+
+> Subject: Re: CAS-BP Dataset-1 data access request – [institution]
+>
+> Dear Dr. Miao,
+>
+> I am writing to follow up on our request for access to CAS-BP Dataset-1, which I sent on 7 December 2026
+> with the signed form, the research protocol and my curriculum vitae. Could you let me know whether the
+> documents reached you, and whether you need anything else for the review?
+>
+> A few points would also help us prepare the analysis. None of them asks for blood pressure values. If it is
+> easier, they can be answered together with the decision.
+>
+> 1. Reporting. As described in section 4.6 of the protocol, we would analyse CAS-BP and Aurora-BP separately,
+> never merge or link the data, and report the summary results of the two analyses side by side in one
+> article. Is this acceptable to the Data Access Committee?
+>
+> 2. Details that go beyond the wording of the protocol. Could you tell us, for each one, whether it is
+> allowed? We will not run any of them on CAS-BP without your confirmation.
+>
+> (a) If the first session of day D has no valid cuff reading or no usable signal, the next valid session of
+> that day is used for calibration.
+>
+> (b) One sensitivity analysis leaves out cuff readings outside 60–260 mmHg (systolic) or 30–160 mmHg
+> (diastolic).
+>
+> (c) A statement on replication uses only the two final p-values, one from each dataset. No data are combined.
+>
+> (d) One sensitivity analysis uses eight PPG features instead of four.
+>
+> (e) For the same-day comparison, the models are trained again on the same-day sessions.
+>
+> 3. Structure of the files.
+>
+> (a) Does every session have its own pair of cuff readings (SBPpre, DBPpre, SBPpost and DBPpost in desc.csv), or
+> is there one pair per participant or per day?
+>
+> (b) When two sessions follow each other on the same day, is the cuff reading after the first session also the
+> reading before the second one?
+>
+> (c) What is the unit of the column DIFFERENTIAL_TIME?
+>
+> We are registering our statistical analysis plan publicly (OSF) at the end of December 2026, before any
+> blood pressure value is opened. The schedule of this study lets us include CAS-BP if the data arrive by
+> 20 February 2027.
+>
+> Thank you again for making the dataset available, and for your time.
+>
+> Kind regards,
+> [PI name, title, institution, contact]
+
+| Câu hỏi | Ngày trả lời | Ý chính | Việc phải làm theo SAP |
+| --- | --- | --- | --- |
+| Tình trạng đơn | [điền] | [điền] | Được cấp quyền: phụ lục CAS-BP (mục 2) |
+| 1. Báo hai bộ cạnh nhau | [điền] | [điền] | Từ chối: CAS-BP ra khỏi bài 1, mã `side_by_side_refused` |
+| 2a. Thay mốc | [điền] | [điền] | Không được: loại người có lượt 1 không hợp lệ |
+| 2b. Bỏ cuff ngoài khoảng | [điền] | [điền] | Không được: không chạy trên CAS-BP |
+| 2c. Phép lặp lại p_lặp | [điền] | [điền] | Không được: không có tuyên bố lặp lại |
+| 2d. Tám đặc trưng PPG | [điền] | [điền] | Không được: không chạy endpoint 14 trên CAS-BP |
+| 2e. Học lại trên hàng cùng ngày | [điền] | [điền] | Không được: dùng mô hình của phân tích chính, ghi là ngoại suy |
+| 3a. Đơn vị gắn nhãn | [điền] | [điền] | Một cặp cho cả người hay cả ngày: CAS-BP ra khỏi bài 1, mã `label_unit` |
+| 3b. Cuff dùng chung | [điền] | [điền] | Không rõ: giả định hai lượt kề nhau dùng chung khi kiểm sai lầm loại I |
+| 3c. Đơn vị thời gian | [điền] | [điền] | Kiểm lại bằng bước thời gian trên dữ liệu |
