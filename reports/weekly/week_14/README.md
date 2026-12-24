@@ -154,8 +154,8 @@ Chạy ngày 2026-12-24 trên `83ffa9b`, có trình biên dịch C cho test firm
 - `pytest -q`: 2.908 đạt, 1 bỏ qua, 0 hỏng.
 - `scripts/check_environment.py` và `pip check` đạt.
 
-Nhánh `dev/huy` đẩy lên GitHub và mở PR vào `develop` tối 24/12. Đây là lần đầu các commit này chạy trên Linux; chỉ
-merge khi CI đạt.
+Các commit này chưa đẩy lên GitHub nên CI chưa chạy (tới tối 24/12), và chưa từng chạy trên Linux. Chỉ merge vào
+`develop` khi CI đạt.
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15
 
@@ -165,7 +165,7 @@ nhật lại ngày 27/12.
 | Mốc | Trạng thái | Người xử lý | Việc tiếp theo |
 | --- | --- | --- | --- |
 | Bộ đọc Aurora-BP có che nhãn trên `develop` | **Đạt** (PR #33, 2026-12-24) | Linh, Huy | — |
-| Config phân tích bài 1 có commit | **Đạt**; PR vào `develop` mở ngày 24/12 | Huy | Merge trước khi khóa |
+| Config phân tích bài 1 có commit | **Đạt** trên `dev/huy`; chưa vào `develop` | Huy | Đẩy, mở PR, merge trước khi khóa |
 | Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: foot v1 đã duyệt (24/12); Linh đồng ý với SAP bản 20/12, còn phần sửa 22–24/12 và config | Linh | Hạn 25/12 |
 | Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa tới ngày**; công cụ và bản nháp đã sẵn | Huy | 26–27/12 |
 | Công cụ đánh dấu chạy trên dữ liệu tổng hợp | **Đạt** | Linh, Huy | Dùng ở Tuần 15–16 |
