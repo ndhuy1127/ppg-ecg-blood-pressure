@@ -18,10 +18,12 @@ single-source isolation, release-order, and lock-manifest rules:
   OSF-anchored expected SHA-256 digests.
 - ``verify_release_record`` enforces ``paper1-release-v1`` (CAS-BP waiting rule)
   before both Phase 1 (count) and Phase 2 (analysis) on Aurora-BP.
-- ``verify_decision_level`` enforces ``paper1-decision-level-v1`` including
-  recomputing one-sided 95% Clopper-Pearson upper bounds, criteria (a)/(b),
-  alpha-prime selection on the locked grid, and final ``status``/``reason_code``
-  from ``size_runs``.
+- ``verify_decision_level`` enforces ``paper1-decision-level-v1``: the one-sided
+  95% Clopper-Pearson bounds, ``criteria``, ``alpha_prime_search``, ``status``,
+  ``reason_code`` and the levels are recomputed from ``size_runs`` and compared
+  with the file (2026-12-24).
+- ``append_unblind_log`` only adds lines to the unblinding log. The reader writes
+  its entry before any label can be read, in both phases (2026-12-24).
 """
 
 from __future__ import annotations
@@ -54,6 +56,7 @@ RELEASE_RECORD_SCHEMA = "paper1-release-v1"
 UNMASK_COUNTS_SCHEMA = "paper1-unmask-counts-v1"
 DECISION_LEVEL_SCHEMA = "paper1-decision-level-v1"
 ENV_LOCK_SCHEMA = "paper1-env-lock-v1"
+UNBLIND_LOG_SCHEMA = "paper1-unblind-log-v1"
 
 CAS_BP_RELEASE_STATES = ("not_received_by_cutoff", "gate_c_passed")
 DECISION_STATUSES = ("nominal", "alpha_prime", "descriptive_only")
@@ -470,6 +473,7 @@ class VerifiedGateC:
     env_lock_sha256: str
     signal_config_path: str | None
     signal_config_sha256: str | None
+    signal_config: Mapping[str, object] | None
     cas_bp_addendum_path: str | None
     cas_bp_addendum_sha256: str | None
 
@@ -484,6 +488,18 @@ class VerifiedReleaseRecord:
     aurora_gate_c_manifest_sha256: str
     cas_bp_state: str
     cas_bp_gate_c_manifest_sha256: str | None
+
+
+@dataclass(frozen=True)
+class SizeDecision:
+    """All fields the decision rule of SAP section 7 derives from ``size_runs``."""
+
+    status: str
+    reason_code: str | None
+    alpha_one_sided: str | None
+    holm_levels: tuple[str, str] | None
+    criteria: tuple[dict, ...]
+    alpha_prime_search: dict | None
 
 
 @dataclass(frozen=True)
@@ -516,13 +532,13 @@ def verify_gate_b_manifest(
     manifest_path: str | os.PathLike[str],
     *,
     expected_manifest_sha256: str,
-    check_git: bool = True,
 ) -> VerifiedGateB:
     """Verify a Gate B lock manifest (SAP paper 1 section 2, 2026-12-20).
 
     The manifest file itself lives outside Git and is hashed on exact raw bytes
     (no LF normalisation) against the required ``expected_manifest_sha256``.
-    Tracked SAP and analysis config files are hashed with LF normalisation.
+    Tracked SAP and analysis config files are hashed with LF normalisation and
+    must be the ones of ``sap_commit``; that check cannot be switched off.
     """
     if not is_hex_sha256(expected_manifest_sha256):
         raise LockManifestError(
@@ -568,14 +584,13 @@ def verify_gate_b_manifest(
         raise LockManifestError(
             f"Config file SHA-256 differs from Gate B manifest: {config_rel.as_posix()!r}"
         )
-    if check_git:
-        for rel, expected in ((sap_rel, sap_sha), (config_rel, config_sha)):
-            blob = _git_blob(root, sap_commit, rel.as_posix())
-            if blob is None or text_sha256(blob) != expected:
-                raise LockManifestError(
-                    f"Gate B sap_commit {sap_commit!r} does not contain exact blob for "
-                    f"{rel.as_posix()!r}"
-                )
+    for rel, expected in ((sap_rel, sap_sha), (config_rel, config_sha)):
+        blob = _git_blob(root, sap_commit, rel.as_posix())
+        if blob is None or text_sha256(blob) != expected:
+            raise LockManifestError(
+                f"Gate B sap_commit {sap_commit!r} does not contain exact blob for "
+                f"{rel.as_posix()!r}"
+            )
     osf = data.get("osf_registration")
     if osf is not None and not isinstance(osf, str):
         raise LockManifestError("osf_registration must be a string or null")
@@ -643,7 +658,6 @@ def verify_gate_c_manifest(
     gate_b = verify_gate_b_manifest(
         gate_b_path,
         expected_manifest_sha256=gate_b_sha,
-        check_git=True,
     )
     verify_git_file_unchanged(root, gate_b.sap_path)
     verify_git_file_unchanged(root, gate_b.config_path)
@@ -653,29 +667,28 @@ def verify_gate_c_manifest(
     sig_cfg_sha = data.get("signal_config_sha256")
     verified_sig_path: str | None = None
     verified_sig_sha: str | None = None
+    signal_config: dict | None = None
     if sig_cfg_path_raw is not None or sig_cfg_sha is not None:
         if not isinstance(sig_cfg_path_raw, str) or not is_hex_sha256(sig_cfg_sha):
             raise LockManifestError(
                 "Invalid signal_config_path/signal_config_sha256 in Gate C manifest"
             )
         sig_p = Path(sig_cfg_path_raw)
+        if not sig_p.is_absolute() and (m_path.parent / sig_p).is_file():
+            sig_p = m_path.parent / sig_p
         if sig_p.is_absolute():
-            if not sig_p.is_file():
-                raise LockManifestError(f"Signal config file not found: {sig_p}")
-            if sha256_bytes_file(sig_p) != sig_cfg_sha:
-                raise LockManifestError("Signal config SHA-256 mismatch")
+            signal_config, actual_sig_sha = _load_external_json_file(
+                sig_p, "signal config"
+            )
             verified_sig_path = str(sig_p)
         else:
-            candidate_beside = m_path.parent / sig_p
-            if candidate_beside.is_file():
-                if sha256_bytes_file(candidate_beside) != sig_cfg_sha:
-                    raise LockManifestError("Signal config SHA-256 mismatch")
-                verified_sig_path = str(candidate_beside)
-            else:
-                sig_rel = verify_git_file_unchanged(root, sig_cfg_path_raw)
-                if text_file_sha256(root / sig_rel) != sig_cfg_sha:
-                    raise LockManifestError("Signal config SHA-256 mismatch")
-                verified_sig_path = sig_rel.as_posix()
+            sig_rel = verify_git_file_unchanged(root, sig_cfg_path_raw)
+            signal_config, actual_sig_sha = _load_tracked_json_file(
+                root / sig_rel, "signal config"
+            )
+            verified_sig_path = sig_rel.as_posix()
+        if actual_sig_sha != sig_cfg_sha:
+            raise LockManifestError("Signal config SHA-256 mismatch")
         verified_sig_sha = sig_cfg_sha
 
     addendum_path = data.get("cas_bp_addendum_path")
@@ -728,6 +741,7 @@ def verify_gate_c_manifest(
         env_lock_sha256=env_sha,
         signal_config_path=verified_sig_path,
         signal_config_sha256=verified_sig_sha,
+        signal_config=signal_config,
         cas_bp_addendum_path=verified_addendum_path,
         cas_bp_addendum_sha256=verified_addendum_sha,
     )
@@ -820,18 +834,15 @@ def clopper_pearson_upper_95(n_reject: int, n_runs: int) -> float:
     return float(beta_dist.ppf(0.95, n_reject + 1, n_runs - n_reject))
 
 
-def _recompute_decision_from_size_runs(
-    size_runs: list,
-) -> tuple[str, str | None, str | None, tuple[str, str] | None]:
-    """Recompute ``(status, reason_code, alpha_one_sided, holm_levels)`` from
-    the 192 ``size_runs`` entries per SAP paper 1 sections 2 and 7."""
+def _read_size_runs(size_runs: object) -> dict[tuple[str, float, str, int, str], int]:
+    """Rejection counts of the complete 192-entry table, each entry checked."""
     if not isinstance(size_runs, list) or len(size_runs) != EXPECTED_SIZE_RUNS_COUNT:
         raise LockManifestError(
             f"Decision-level size_runs must have exactly {EXPECTED_SIZE_RUNS_COUNT} "
             f"entries, got {len(size_runs) if isinstance(size_runs, list) else type(size_runs).__name__}"
         )
 
-    table: dict[tuple[str, float, str, int, str], tuple[int, int, float]] = {}
+    table: dict[tuple[str, float, str, int, str], int] = {}
     for entry in size_runs:
         if not isinstance(entry, dict):
             raise LockManifestError("Each size_runs entry must be a JSON object")
@@ -871,7 +882,7 @@ def _recompute_decision_from_size_runs(
             raise LockManifestError("size_runs missing numeric cp_upper")
 
         cp_calc = clopper_pearson_upper_95(n_reject, n_runs)
-        if not math.isclose(float(cp_recorded), cp_calc, rel_tol=1e-7, abs_tol=1e-9):
+        if not _same_number(cp_recorded, cp_calc):
             raise LockManifestError(
                 f"size_runs cp_upper mismatch for {(seed_set, rho_f, outcome, scenario, a_str)}: "
                 f"recorded {cp_recorded}, recomputed {cp_calc}"
@@ -879,70 +890,161 @@ def _recompute_decision_from_size_runs(
         key = (seed_set, rho_f, outcome, int(scenario), a_str)
         if key in table:
             raise LockManifestError(f"Duplicate size_runs key: {key}")
-        table[key] = (n_reject, n_runs, cp_calc)
+        table[key] = n_reject
 
-    if len(table) != EXPECTED_SIZE_RUNS_COUNT:
-        raise LockManifestError("Incomplete size_runs grid")
+    # 192 distinct valid keys are the whole grid.
+    return table
 
-    def _s_upper(seed_set: str, rho_f: float, outcome: str, a_str: str) -> float:
+
+def decision_from_size_runs(size_runs: object) -> SizeDecision:
+    """The decision rule of SAP paper 1 section 7 on the 192 rejection counts.
+
+    Gives every field of ``paper1-decision-level-v1`` that follows from the counts:
+    ``criteria``, ``alpha_prime_search``, ``status``, ``reason_code`` and the levels.
+    """
+    table = _read_size_runs(size_runs)
+
+    def larger_count(seed_set: str, rho: float, outcome: str, a_str: str) -> int:
+        """s_j(a): the larger of the two components, as a count."""
         return max(
-            table[(seed_set, rho_f, outcome, 1, a_str)][2],
-            table[(seed_set, rho_f, outcome, 2, a_str)][2],
+            table[(seed_set, rho, outcome, scenario, a_str)]
+            for scenario in EXPECTED_SCENARIOS
         )
 
-    def _s_point(seed_set: str, rho_f: float, outcome: str, a_str: str) -> float:
-        r1, n1, _ = table[(seed_set, rho_f, outcome, 1, a_str)]
-        r2, n2, _ = table[(seed_set, rho_f, outcome, 2, a_str)]
-        return max(r1 / n1, r2 / n2)
+    def upper_criteria(seed_set: str, alpha_str: str) -> list[dict]:
+        """Criteria (a) and (b) on the one-sided 95% bounds, one entry per rho."""
+        half_str = ALPHA_PRIME_HALF_MAP[alpha_str]
+        entries = []
+        for rho in EXPECTED_RHOS:
+            s_upper, half_upper = (
+                {
+                    outcome: clopper_pearson_upper_95(
+                        larger_count(seed_set, rho, outcome, level), SIZE_N_RUNS
+                    )
+                    for outcome in EXPECTED_OUTCOMES
+                }
+                for level in (alpha_str, half_str)
+            )
+            b_sum = sum(half_upper.values())
+            a_pass = max(s_upper.values()) <= SIZE_CEILING
+            b_pass = b_sum <= SIZE_CEILING
+            entries.append(
+                {
+                    "seed_set": seed_set,
+                    "alpha": alpha_str,
+                    "rho": rho,
+                    "s_upper": s_upper,
+                    "a_pass": a_pass,
+                    "half_upper": half_upper,
+                    "b_sum_upper": b_sum,
+                    "b_pass": b_pass,
+                    "pass": a_pass and b_pass,
+                }
+            )
+        return entries
 
-    def _passes_ab_upper(seed_set: str, alpha_str: str, half_str: str) -> bool:
-        for rho_f in EXPECTED_RHOS:
-            s_sbp = _s_upper(seed_set, rho_f, "sbp", alpha_str)
-            s_dbp = _s_upper(seed_set, rho_f, "dbp", alpha_str)
-            if max(s_sbp, s_dbp) > SIZE_CEILING:
-                return False
-            h_sbp = _s_upper(seed_set, rho_f, "sbp", half_str)
-            h_dbp = _s_upper(seed_set, rho_f, "dbp", half_str)
-            if h_sbp + h_dbp > SIZE_CEILING:
-                return False
-        return True
-
-    def _passes_point_search(alpha_str: str, half_str: str) -> bool:
-        for rho_f in EXPECTED_RHOS:
-            s_sbp = _s_point("check", rho_f, "sbp", alpha_str)
-            s_dbp = _s_point("check", rho_f, "dbp", alpha_str)
-            if max(s_sbp, s_dbp) > POINT_CEILING:
-                return False
-            h_sbp = _s_point("check", rho_f, "sbp", half_str)
-            h_dbp = _s_point("check", rho_f, "dbp", half_str)
-            if h_sbp + h_dbp > POINT_CEILING:
-                return False
-        return True
-
-    # Step 1: Check nominal alpha = 0.025 on the "check" seed set.
-    if _passes_ab_upper("check", NOMINAL_ALPHA_STR, NOMINAL_HALF_ALPHA_STR):
-        return (
-            "nominal",
-            None,
-            NOMINAL_ALPHA_STR,
-            (NOMINAL_HALF_ALPHA_STR, NOMINAL_ALPHA_STR),
+    # Step 1: the nominal level on the check seeds.
+    criteria = upper_criteria("check", NOMINAL_ALPHA_STR)
+    if all(entry["pass"] for entry in criteria):
+        return SizeDecision(
+            status="nominal",
+            reason_code=None,
+            alpha_one_sided=NOMINAL_ALPHA_STR,
+            holm_levels=(NOMINAL_HALF_ALPHA_STR, NOMINAL_ALPHA_STR),
+            criteria=tuple(criteria),
+            alpha_prime_search=None,
         )
 
-    # Step 2: Pick the largest alpha' on the locked grid passing point criteria on "check".
-    selected: tuple[str, str] | None = None
+    # Step 2: the largest alpha' whose point estimates pass at every rho.
+    candidates = []
+    selected: str | None = None
     for alpha_str, half_str in ALPHA_PRIME_GRID:
-        if _passes_point_search(alpha_str, half_str):
-            selected = (alpha_str, half_str)
-            break
+        entries = []
+        for rho in EXPECTED_RHOS:
+            s_point = {
+                outcome: larger_count("check", rho, outcome, alpha_str) / SIZE_N_RUNS
+                for outcome in EXPECTED_OUTCOMES
+            }
+            half_sum = (
+                sum(
+                    larger_count("check", rho, outcome, half_str)
+                    for outcome in EXPECTED_OUTCOMES
+                )
+                / SIZE_N_RUNS
+            )
+            entries.append(
+                {
+                    "alpha": alpha_str,
+                    "rho": rho,
+                    "s_point": s_point,
+                    "s_half_sum": half_sum,
+                    "pass": max(s_point.values()) <= POINT_CEILING
+                    and half_sum <= POINT_CEILING,
+                }
+            )
+        candidates.extend(entries)
+        if selected is None and all(entry["pass"] for entry in entries):
+            selected = alpha_str
 
-    if selected is None:
-        return ("descriptive_only", "no_alpha_prime_candidate", None, None)
+    # Step 3: one confirmation of that alpha' on the independent seeds.
+    confirmation = None if selected is None else upper_criteria("confirm", selected)
+    search = {
+        "candidates": candidates,
+        "selected": selected,
+        "confirmation": confirmation,
+    }
+    if confirmation is not None:
+        criteria = criteria + confirmation
+    confirmed = confirmation is not None and all(e["pass"] for e in confirmation)
+    if not confirmed:
+        return SizeDecision(
+            status="descriptive_only",
+            reason_code=(
+                "no_alpha_prime_candidate"
+                if selected is None
+                else "alpha_prime_confirmation_failed"
+            ),
+            alpha_one_sided=None,
+            holm_levels=None,
+            criteria=tuple(criteria),
+            alpha_prime_search=search,
+        )
+    return SizeDecision(
+        status="alpha_prime",
+        reason_code="nominal_failed",
+        alpha_one_sided=selected,
+        holm_levels=(ALPHA_PRIME_HALF_MAP[selected], selected),
+        criteria=tuple(criteria),
+        alpha_prime_search=search,
+    )
 
-    # Step 3: Confirm selected alpha' ONCE on the independent "confirm" seed set.
-    alpha_str, half_str = selected
-    if _passes_ab_upper("confirm", alpha_str, half_str):
-        return ("alpha_prime", "nominal_failed", alpha_str, (half_str, alpha_str))
-    return ("descriptive_only", "alpha_prime_confirmation_failed", None, None)
+
+def _same_number(recorded: object, computed: float) -> bool:
+    return (
+        isinstance(recorded, (int, float))
+        and not isinstance(recorded, bool)
+        and math.isclose(float(recorded), computed, rel_tol=1e-7, abs_tol=1e-9)
+    )
+
+
+def _same_value(recorded: object, computed: object) -> bool:
+    """JSON value equal to the recomputed one: same keys and lengths, booleans and
+    strings exact, numbers up to float printing."""
+    if isinstance(computed, Mapping):
+        return (
+            isinstance(recorded, Mapping)
+            and set(recorded) == set(computed)
+            and all(_same_value(recorded[key], computed[key]) for key in computed)
+        )
+    if isinstance(computed, (list, tuple)):
+        return (
+            isinstance(recorded, list)
+            and len(recorded) == len(computed)
+            and all(_same_value(r, c) for r, c in zip(recorded, computed))
+        )
+    if computed is None or isinstance(computed, (bool, str)):
+        return type(recorded) is type(computed) and recorded == computed
+    return _same_number(recorded, computed)
 
 
 def verify_decision_level(
@@ -962,9 +1064,10 @@ def verify_decision_level(
       (required, never optional).
     - Checks ``dataset``, ``protocol``, ``gate_c_manifest_sha256``,
       ``git_commit``, ``seeds``, and decimal-string ``alpha_one_sided``/``holm_levels``.
-    - Recomputes Clopper-Pearson upper bounds, criteria (a)/(b), alpha' grid
-      selection, and final ``status``/``reason_code`` directly from ``size_runs``
-      (unless ``reason_code`` is an early-stop code before size simulation).
+    - Recomputes ``cp_upper``, ``criteria``, ``alpha_prime_search``, ``status``,
+      ``reason_code`` and the levels from ``size_runs`` and compares each with the
+      file. When ``reason_code`` is an early-stop code, before the size simulation,
+      ``size_runs``, ``criteria`` and ``alpha_prime_search`` must be null.
     """
     if not is_hex_sha256(expected_sha256):
         raise LockManifestError(
@@ -1048,11 +1151,23 @@ def verify_decision_level(
     if reason_code not in ALL_REASON_CODES:
         raise LockManifestError(f"Decision-level reason_code invalid: {reason_code!r}")
 
+    missing = {"size_runs", "criteria", "alpha_prime_search"} - set(data)
+    if missing:
+        raise LockManifestError(
+            f"Decision-level file lacks {sorted(missing)} (SAP paper 1 section 2)"
+        )
     if reason_code in EARLY_STOP_REASON_CODES:
-        if status != "descriptive_only" or alpha is not None or holm is not None:
+        not_run = ("size_runs", "criteria", "alpha_prime_search")
+        if (
+            status != "descriptive_only"
+            or alpha is not None
+            or holm is not None
+            or any(data[field] is not None for field in not_run)
+        ):
             raise LockManifestError(
                 f"Early-stop reason_code {reason_code!r} requires "
-                "status='descriptive_only', alpha_one_sided=null, holm_levels=null"
+                "status='descriptive_only' and null for alpha_one_sided, holm_levels, "
+                f"{', '.join(not_run)}"
             )
         return VerifiedDecisionLevel(
             path=str(target),
@@ -1069,25 +1184,25 @@ def verify_decision_level(
         )
 
     # Full recomputation from size_runs (192 entries) per SAP section 2 & 7.
-    calc_status, calc_reason, calc_alpha, calc_holm = (
-        _recompute_decision_from_size_runs(data.get("size_runs"))
-    )
-    if status != calc_status or reason_code != calc_reason:
-        raise LockManifestError(
-            f"Decision-level status/reason mismatch: file says ({status!r}, {reason_code!r}), "
-            f"recomputed ({calc_status!r}, {calc_reason!r}) from size_runs"
-        )
-    if alpha != calc_alpha:
-        raise LockManifestError(
-            f"Decision-level alpha_one_sided mismatch: file says {alpha!r}, "
-            f"recomputed {calc_alpha!r}"
-        )
-    expected_holm_list = list(calc_holm) if calc_holm is not None else None
-    if holm != expected_holm_list:
-        raise LockManifestError(
-            f"Decision-level holm_levels mismatch: file says {holm!r}, "
-            f"recomputed {expected_holm_list!r}"
-        )
+    decision = decision_from_size_runs(data["size_runs"])
+    for field, recorded, computed in (
+        ("status", status, decision.status),
+        ("reason_code", reason_code, decision.reason_code),
+        ("alpha_one_sided", alpha, decision.alpha_one_sided),
+        ("holm_levels", holm, decision.holm_levels),
+        ("criteria", data["criteria"], decision.criteria),
+        (
+            "alpha_prime_search",
+            data["alpha_prime_search"],
+            decision.alpha_prime_search,
+        ),
+    ):
+        if not _same_value(recorded, computed):
+            raise LockManifestError(
+                f"Decision-level {field} differs from the value recomputed from "
+                f"size_runs (SAP paper 1 section 7): file {recorded!r}, "
+                f"recomputed {computed!r}"
+            )
 
     return VerifiedDecisionLevel(
         path=str(target),
@@ -1099,8 +1214,8 @@ def verify_decision_level(
         git_commit=git_commit,
         status=status,
         reason_code=reason_code,
-        alpha_one_sided=calc_alpha,
-        holm_levels=calc_holm,
+        alpha_one_sided=decision.alpha_one_sided,
+        holm_levels=decision.holm_levels,
     )
 
 
@@ -1136,8 +1251,10 @@ def build_unblind_audit_record(
     release_record: VerifiedReleaseRecord | None = None,
     decision_level: VerifiedDecisionLevel | None = None,
 ) -> dict:
-    """Build a JSON-serializable audit record for every unblinded run (SAP section 2)."""
+    """The log entry of one reader that is about to see labels (SAP section 2)."""
     record = {
+        "schema_version": UNBLIND_LOG_SCHEMA,
+        "event": "labels_opened",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "source": source,
         "protocol": protocol,
@@ -1166,9 +1283,20 @@ def build_unblind_audit_record(
     return strict_json(record)
 
 
-def write_unblind_audit_log(
-    path: str | os.PathLike[str], audit_record: Mapping[str, object]
+def append_unblind_log(
+    path: str | os.PathLike[str], entry: Mapping[str, object]
 ) -> str:
-    """Write an unblinding audit log entry to a new canonical UTF-8/LF JSON file
-    and return its raw-byte SHA-256 (refuses to overwrite existing logs)."""
-    return write_canonical_json(path, audit_record)
+    """Append one entry (one JSON line, sorted keys, LF) to the unblinding log and
+    return the SHA-256 of the whole file.
+
+    The log only grows. An entry is on disk before the caller goes on, so a run that
+    breaks after reading labels still leaves its trace.
+    """
+    target = Path(path)
+    line = json.dumps(strict_json(dict(entry)), sort_keys=True, allow_nan=False) + "\n"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("ab") as handle:
+        handle.write(line.encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    return sha256_bytes_file(target)

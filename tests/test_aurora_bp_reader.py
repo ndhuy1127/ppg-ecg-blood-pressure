@@ -15,10 +15,13 @@ Covers SAP paper 1 sections 2, 3.1, 3.2, 5, 6 and 7 (updated 2026-12-20):
   expected hashes, internal repo/Python/package resolution;
 - ``paper1-release-v1`` (CAS-BP waiting rule) before both Phase 1 & Phase 2;
 - Phase-1 full-pipeline ``run_aurora_unblinded_count`` across both protocols
-  using ``paper1_models.outer_folds`` (seed 20261209) writing ONLY the combined
-  ``paper1-unmask-counts-v1`` file and audit log (zero cuff-failure summaries);
-- ``verify_decision_level`` recomputing Clopper-Pearson upper bounds, criteria
-  (a)/(b), alpha' grid search, confirmation, and ``status`` from 192 size_runs;
+  using ``paper1_models.outer_folds`` (seed 20261209) and the signal config of the
+  Gate C manifest, writing ONLY the combined ``paper1-unmask-counts-v1`` file and
+  the unblinding log (zero cuff-failure summaries);
+- the unblinding log, on disk before the first label in both phases, and the list
+  of the whole development group from Gate B on (2026-12-24);
+- ``verify_decision_level`` recomputing Clopper-Pearson upper bounds, ``criteria``,
+  ``alpha_prime_search``, ``status`` and the levels from 192 size_runs;
 - process-level single-source guard blocking a second dataset in one process.
 """
 
@@ -52,6 +55,7 @@ from software.data_io.aurora_bp import (
     is_extreme_cuff,
     is_valid_cuff,
     load_dev_pid_list,
+    locked_signal_config,
     run_aurora_unblinded_count,
 )
 import software.data_io.paper1_guard as guard_mod
@@ -68,14 +72,17 @@ from software.data_io.paper1_guard import (
     GATE_C_SCHEMA,
     RELEASE_RECORD_SCHEMA,
     SIZE_N_RUNS,
+    UNBLIND_LOG_SCHEMA,
     UNMASK_COUNTS_SCHEMA,
     AccessStage,
     BlindingViolationError,
     DatasetSourceConflictError,
     LockManifestError,
     active_dataset_source,
+    append_unblind_log,
     claim_dataset_source,
     clopper_pearson_upper_95,
+    decision_from_size_runs,
     reset_dataset_source,
     sha256_bytes_file,
     verify_decision_level,
@@ -84,6 +91,10 @@ from software.data_io.paper1_guard import (
     write_canonical_json,
 )
 from software.evaluation.paper1_models import outer_folds as model_outer_folds
+from software.feature_extraction.paper1_aurora import (
+    PAPER1_CONFIGS,
+    SIGNAL_CONFIG_SCHEMA,
+)
 
 
 FORBIDDEN_SENTINELS = (
@@ -164,10 +175,7 @@ def _register_dev_lists(monkeypatch, osc_sha: str, ausc_sha: str) -> None:
     monkeypatch.setattr(
         aurora_mod,
         "REGISTERED_DEV_LIST_SHA256",
-        {
-            "oscillometric": frozenset({osc_sha}),
-            "auscultatory": frozenset({ausc_sha}),
-        },
+        {"oscillometric": {"full": osc_sha}, "auscultatory": {"full": ausc_sha}},
     )
 
 
@@ -323,8 +331,12 @@ def _make_size_runs(
     *,
     check_reject_by_a: Mapping[str, int] | None = None,
     confirm_reject_by_a: Mapping[str, int] | None = None,
+    single: Mapping[tuple[str, float, str, int, str], int] | None = None,
 ) -> list[dict]:
-    """Build a complete 192-entry ``size_runs`` list with exact Clopper-Pearson bounds."""
+    """Build a complete 192-entry ``size_runs`` list with exact Clopper-Pearson bounds.
+
+    ``single`` sets the count of one (seed_set, rho, outcome, scenario, a).
+    """
     default_check = {a: 20 for a in EXPECTED_SIZE_A_VALUES}
     default_confirm = {a: 20 for a in EXPECTED_SIZE_A_VALUES}
     if check_reject_by_a:
@@ -339,7 +351,8 @@ def _make_size_runs(
             for outcome in EXPECTED_OUTCOMES:
                 for scenario in EXPECTED_SCENARIOS:
                     for a_str in sorted(EXPECTED_SIZE_A_VALUES):
-                        x = int(mapping[a_str])
+                        key = (seed_set, rho, outcome, scenario, a_str)
+                        x = int((single or {}).get(key, mapping[a_str]))
                         entries.append(
                             {
                                 "seed_set": seed_set,
@@ -353,6 +366,31 @@ def _make_size_runs(
                             }
                         )
     return entries
+
+
+def _decision_payload(locks: dict, counts_sha: str, size_runs: list[dict]) -> dict:
+    """A decision-level file whose derived fields follow from ``size_runs``."""
+    decision = decision_from_size_runs(size_runs)
+    return {
+        "schema_version": DECISION_LEVEL_SCHEMA,
+        "dataset": "aurora_bp",
+        "protocol": "oscillometric",
+        "counts_file_sha256": counts_sha,
+        "gate_c_manifest_sha256": locks["gate_c_sha256"],
+        "git_commit": locks["code_commit"],
+        "seeds": EXPECTED_SEEDS,
+        "size_runs": size_runs,
+        "criteria": decision.criteria,
+        "alpha_prime_search": decision.alpha_prime_search,
+        "status": decision.status,
+        "reason_code": decision.reason_code,
+        "alpha_one_sided": decision.alpha_one_sided,
+        "holm_levels": decision.holm_levels,
+    }
+
+
+def _log_entries(log: Path) -> list[dict]:
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def _create_locked_git_repo(tmp_path: Path, monkeypatch) -> dict:
@@ -413,7 +451,16 @@ def _create_locked_git_repo(tmp_path: Path, monkeypatch) -> dict:
     code_commit = _git(repo, "rev-parse", "HEAD")
 
     sig_cfg = manifests_dir / "selected_signal_config.json"
-    sig_cfg_sha = write_canonical_json(sig_cfg, {"config_id": "C0"})
+    # C1, not the default C0: a count that ignores the manifest is caught.
+    sig_cfg_sha = write_canonical_json(
+        sig_cfg,
+        {
+            "schema_version": SIGNAL_CONFIG_SCHEMA,
+            "config_id": "C1",
+            "r_energy_window_s": 0.060,
+            "locked_ppg_polarity": 1,
+        },
+    )
 
     gate_c_path = manifests_dir / "gate_c_manifest.json"
     gate_c_sha = write_canonical_json(
@@ -867,7 +914,15 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
 
     # Phase 1: full pipeline across BOTH protocols, seed_outer = 20261209!
     counts_file = tmp_path / "unmask_counts.json"
-    audit_log_file = tmp_path / "unblind_count_audit.json"
+    audit_log_file = tmp_path / "unblind_log.jsonl"
+    used_configs = set()
+    extract = aurora_mod.extract_aurora_window_features
+
+    def recording_extract(*args, config, fixed_ppg_polarity):
+        used_configs.add((config, fixed_ppg_polarity))
+        return extract(*args, config=config, fixed_ppg_polarity=fixed_ppg_polarity)
+
+    monkeypatch.setattr(aurora_mod, "extract_aurora_window_features", recording_extract)
     out = run_aurora_unblinded_count(
         ds,
         dev_list_auscultatory=info["dev_list_ausc"],
@@ -878,10 +933,10 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
         expected_release_sha256=locks["release_sha256"],
         counts_output_path=counts_file,
         audit_log_output_path=audit_log_file,
-        fixed_ppg_polarity=1,
-        seed_outer=SEED_OUTER,
     )
     assert SEED_OUTER == 20261209
+    # Every window ran the config and PPG sign of the Gate C manifest.
+    assert used_configs == {(PAPER1_CONFIGS[1], 1)}
     raw_counts_text = counts_file.read_text(encoding="utf-8")
     assert b"\r\n" not in counts_file.read_bytes()
     counts_payload = json.loads(raw_counts_text)
@@ -917,26 +972,53 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
     assert "invalid_cuff" not in raw_counts_text
     assert "out_of_range" not in raw_counts_text
     assert "124.5" not in raw_counts_text
-    assert audit_log_file.is_file()
+
+    # One log entry per protocol before the labels, one after the counts file.
+    entries = _log_entries(audit_log_file)
+    assert [(e["event"], e.get("protocol")) for e in entries] == [
+        ("labels_opened", "auscultatory"),
+        ("labels_opened", "oscillometric"),
+        ("counts_written", None),
+    ]
+    assert {e["schema_version"] for e in entries} == {UNBLIND_LOG_SCHEMA}
+    assert entries[1]["unblind_phase"] == AccessStage.UNBLINDED_COUNT.value
+    assert entries[1]["input_sha256"] == {
+        "measurements_oscillometric.tsv": sha256_bytes_file(
+            ds / "measurements_oscillometric.tsv"
+        ),
+        "measurements_oscillometric.zip": sha256_bytes_file(
+            ds / "measurements_oscillometric.zip"
+        ),
+        "dev_list_oscillometric": info["dev_list_sha256"],
+    }
+    assert entries[2]["counts_file_sha256"] == out.counts_file_sha256
+    assert out.audit_log_sha256 == sha256_bytes_file(audit_log_file)
+
+    def decision_file(name: str, runs: list[dict], **stated) -> tuple[Path, str]:
+        path = locks["manifests_dir"] / f"decision_{name}.json"
+        payload = _decision_payload(locks, out.counts_file_sha256, runs)
+        return path, write_canonical_json(path, payload | stated)
+
+    def verify(path: Path, sha: str):
+        return verify_decision_level(
+            path,
+            expected_sha256=sha,
+            expected_dataset="aurora_bp",
+            expected_protocol="oscillometric",
+            expected_gate_c_sha256=locks["gate_c_sha256"],
+            expected_git_commit=locks["code_commit"],
+            counts_file_path=counts_file,
+        )
 
     # Decision-level file (nominal pass, 192 size_runs).
-    decision_path = locks["manifests_dir"] / "decision_nominal.json"
-    decision_sha = write_canonical_json(
-        decision_path,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": _make_size_runs(),
-            "status": "nominal",
-            "reason_code": None,
-            "alpha_one_sided": "0.025",
-            "holm_levels": ["0.0125", "0.025"],
-        },
+    decision_path, decision_sha = decision_file(
+        "nominal",
+        _make_size_runs(),
+        status="nominal",
+        reason_code=None,
+        alpha_one_sided="0.025",
+        holm_levels=["0.0125", "0.025"],
+        alpha_prime_search=None,
     )
 
     # Phase 2 succeeds with verified release record + counts file + decision file.
@@ -952,7 +1034,15 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
         counts_file_path=counts_file,
         decision_level_path=decision_path,
         expected_decision_level_sha256=decision_sha,
+        audit_log_path=audit_log_file,
     )
+    # The entry of the analysis phase is there before any label was asked for.
+    entries = _log_entries(audit_log_file)
+    assert len(entries) == 4
+    assert entries[3]["event"] == "labels_opened"
+    assert entries[3]["unblind_phase"] == AccessStage.UNBLINDED_ANALYSIS.value
+    assert entries[3]["decision_level_sha256"] == decision_sha
+    assert analysis_reader.signal_config == PAPER1_CONFIGS[1]
     assert analysis_reader.decision_level is not None
     assert analysis_reader.decision_level.allows_confirmatory_tests
     assert analysis_reader.decision_level.holm_levels == ("0.0125", "0.025")
@@ -965,34 +1055,16 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
     assert not hasattr(analysis_reader.read_waveform(e1_init), "pressure")
 
     # Tampered status in decision file (claims alpha_prime when size_runs pass nominal) -> refused!
-    tampered_dec = locks["manifests_dir"] / "decision_tampered.json"
-    tampered_sha = write_canonical_json(
-        tampered_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": _make_size_runs(),
-            "status": "alpha_prime",
-            "reason_code": "nominal_failed",
-            "alpha_one_sided": "0.02",
-            "holm_levels": ["0.01", "0.02"],
-        },
+    tampered = decision_file(
+        "tampered",
+        _make_size_runs(),
+        status="alpha_prime",
+        reason_code="nominal_failed",
+        alpha_one_sided="0.02",
+        holm_levels=["0.01", "0.02"],
     )
-    with pytest.raises(LockManifestError):
-        verify_decision_level(
-            tampered_dec,
-            expected_sha256=tampered_sha,
-            expected_dataset="aurora_bp",
-            expected_protocol="oscillometric",
-            expected_gate_c_sha256=locks["gate_c_sha256"],
-            expected_git_commit=locks["code_commit"],
-            counts_file_path=counts_file,
-        )
+    with pytest.raises(LockManifestError, match="status differs"):
+        verify(*tampered)
 
     # Valid alpha_prime selection (nominal fails check: 70 rejects at 0.025;
     # 0.0225 fails point: 60 rejects > 2.5%; 0.02 passes point & confirm!).
@@ -1000,32 +1072,15 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
         check_reject_by_a={"0.025": 70, "0.0225": 60, "0.02": 40, "0.01": 15},
         confirm_reject_by_a={"0.02": 40, "0.01": 15},
     )
-    ap_dec = locks["manifests_dir"] / "decision_ap.json"
-    ap_sha = write_canonical_json(
-        ap_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": ap_runs,
-            "status": "alpha_prime",
-            "reason_code": "nominal_failed",
-            "alpha_one_sided": "0.02",
-            "holm_levels": ["0.01", "0.02"],
-        },
-    )
-    verified_ap = verify_decision_level(
-        ap_dec,
-        expected_sha256=ap_sha,
-        expected_dataset="aurora_bp",
-        expected_protocol="oscillometric",
-        expected_gate_c_sha256=locks["gate_c_sha256"],
-        expected_git_commit=locks["code_commit"],
-        counts_file_path=counts_file,
+    verified_ap = verify(
+        *decision_file(
+            "ap",
+            ap_runs,
+            status="alpha_prime",
+            reason_code="nominal_failed",
+            alpha_one_sided="0.02",
+            holm_levels=["0.01", "0.02"],
+        )
     )
     assert verified_ap.status == "alpha_prime"
     assert verified_ap.alpha_one_sided == "0.02"
@@ -1035,34 +1090,53 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
         check_reject_by_a={"0.025": 70, "0.0225": 60, "0.02": 40, "0.01": 15},
         confirm_reject_by_a={"0.02": 80, "0.01": 15},
     )
-    fc_dec = locks["manifests_dir"] / "decision_fc.json"
-    fc_sha = write_canonical_json(
-        fc_dec,
-        {
-            "schema_version": DECISION_LEVEL_SCHEMA,
-            "dataset": "aurora_bp",
-            "protocol": "oscillometric",
-            "counts_file_sha256": out.counts_file_sha256,
-            "gate_c_manifest_sha256": locks["gate_c_sha256"],
-            "git_commit": locks["code_commit"],
-            "seeds": EXPECTED_SEEDS,
-            "size_runs": fail_conf_runs,
-            "status": "descriptive_only",
-            "reason_code": "alpha_prime_confirmation_failed",
-            "alpha_one_sided": None,
-            "holm_levels": None,
-        },
-    )
-    verified_fc = verify_decision_level(
-        fc_dec,
-        expected_sha256=fc_sha,
-        expected_dataset="aurora_bp",
-        expected_protocol="oscillometric",
-        expected_gate_c_sha256=locks["gate_c_sha256"],
-        expected_git_commit=locks["code_commit"],
-        counts_file_path=counts_file,
+    verified_fc = verify(
+        *decision_file(
+            "fc",
+            fail_conf_runs,
+            status="descriptive_only",
+            reason_code="alpha_prime_confirmation_failed",
+            alpha_one_sided=None,
+            holm_levels=None,
+        )
     )
     assert not verified_fc.allows_confirmatory_tests
+
+    # The file states criteria and a search that its own counts do not give.
+    honest = _decision_payload(locks, out.counts_file_sha256, ap_runs)
+    criteria = json.loads(json.dumps(honest["criteria"]))
+    criteria[0]["b_pass"] = not criteria[0]["b_pass"]
+    search = json.loads(json.dumps(honest["alpha_prime_search"]))
+    search["candidates"][0]["s_half_sum"] += 0.001
+    for name, stated, field in (
+        ("criteria", {"criteria": criteria}, "criteria"),
+        ("criteria_short", {"criteria": honest["criteria"][:-1]}, "criteria"),
+        ("search", {"alpha_prime_search": search}, "alpha_prime_search"),
+        ("search_null", {"alpha_prime_search": None}, "alpha_prime_search"),
+    ):
+        with pytest.raises(LockManifestError, match=f"{field} differs"):
+            verify(*decision_file(name, ap_runs, **stated))
+
+    # Stopped before the size simulation: nothing of it may be stated.
+    early = {
+        "status": "descriptive_only",
+        "reason_code": "technical_acceptance_failed",
+        "alpha_one_sided": None,
+        "holm_levels": None,
+        "size_runs": None,
+        "criteria": None,
+        "alpha_prime_search": None,
+    }
+    assert not verify(
+        *decision_file("early", ap_runs, **early)
+    ).allows_confirmatory_tests
+    with pytest.raises(LockManifestError, match="Early-stop"):
+        verify(*decision_file("early_runs", ap_runs, **early | {"size_runs": ap_runs}))
+    incomplete = _decision_payload(locks, out.counts_file_sha256, ap_runs) | early
+    del incomplete["criteria"]
+    path = locks["manifests_dir"] / "decision_incomplete.json"
+    with pytest.raises(LockManifestError, match="lacks"):
+        verify(path, write_canonical_json(path, incomplete))
 
     # Negative environment & git lock checks (via monkeypatch, never caller kwargs!).
     monkeypatch.setattr(guard_mod, "_current_python_version", lambda: "3.10.0")
@@ -1076,6 +1150,7 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
             expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
             release_record_path=locks["release_path"],
             expected_release_sha256=locks["release_sha256"],
+            audit_log_path=audit_log_file,
         )
     monkeypatch.setattr(guard_mod, "_current_python_version", platform.python_version)
 
@@ -1094,7 +1169,236 @@ def test_stage3_full_unblinded_count_decision_recomputation_and_analysis(
             expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
             release_record_path=locks["release_path"],
             expected_release_sha256=locks["release_sha256"],
+            audit_log_path=audit_log_file,
         )
+
+    # A reader that was refused opened nothing, so it logged nothing.
+    assert len(_log_entries(audit_log_file)) == 4
+
+
+def test_unblinding_log_is_written_before_the_first_label(tmp_path, monkeypatch):
+    ds = tmp_path / "aurora_log"
+    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    locks = _create_locked_git_repo(tmp_path, monkeypatch)
+    log = tmp_path / "unblind_log.jsonl"
+    counts_file = tmp_path / "counts.json"
+    count = {
+        "dev_list_auscultatory": info["dev_list_ausc"],
+        "dev_list_oscillometric": info["dev_list"],
+        "gate_c_manifest_path": locks["gate_c_path"],
+        "expected_gate_c_manifest_sha256": locks["gate_c_sha256"],
+        "release_record_path": locks["release_path"],
+        "expected_release_sha256": locks["release_sha256"],
+        "counts_output_path": counts_file,
+        "audit_log_output_path": log,
+    }
+    with pytest.raises(LockManifestError, match="audit_log_path"):
+        AuroraBPReader(
+            ds,
+            "oscillometric",
+            dev_list_path=info["dev_list"],
+            stage=AccessStage.UNBLINDED_COUNT,
+            gate_c_manifest_path=locks["gate_c_path"],
+            expected_gate_c_manifest_sha256=locks["gate_c_sha256"],
+            release_record_path=locks["release_path"],
+            expected_release_sha256=locks["release_sha256"],
+        )
+
+    # A counts file that is already there stops the run before anything is opened.
+    counts_file.write_text("{}\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        run_aurora_unblinded_count(ds, **count)
+    assert not log.exists()
+    counts_file.unlink()
+
+    # The run breaks at the first label: both entries are on disk already.
+    def broken(self):
+        assert [e["protocol"] for e in _log_entries(log)] == [
+            "auscultatory",
+            "oscillometric",
+        ]
+        raise RuntimeError("stopped at the first label")
+
+    monkeypatch.setattr(AuroraBPReader, "_compute_protocol_unmask_counts", broken)
+    with pytest.raises(RuntimeError, match="first label"):
+        run_aurora_unblinded_count(ds, **count)
+    assert [e["event"] for e in _log_entries(log)] == ["labels_opened"] * 2
+    assert not counts_file.exists()
+
+    # The log only grows, one line per entry.
+    before = log.read_bytes()
+    assert append_unblind_log(log, {"event": "note"}) == sha256_bytes_file(log)
+    assert log.read_bytes() == before + b'{"event": "note"}\n'
+
+
+def test_half_of_the_development_group_is_refused_from_gate_b_on(tmp_path, monkeypatch):
+    ds = tmp_path / "aurora_half"
+    info = _build_synthetic_aurora_dir(ds, monkeypatch, numeric_bp=False)
+    locks = _create_locked_git_repo(tmp_path, monkeypatch)
+    whole = tmp_path / "dev_whole.txt"
+    whole.write_bytes(format_dev_pid_list([info["pid_dev"], info["pid_eval_1"]]))
+    half = info["dev_list"]
+    registered = {"full": sha256_bytes_file(whole), "tuning": sha256_bytes_file(half)}
+    monkeypatch.setattr(
+        aurora_mod,
+        "REGISTERED_DEV_LIST_SHA256",
+        {"oscillometric": registered, "auscultatory": {}},
+    )
+    gate_b = {
+        "stage": AccessStage.GATE_B_TO_GATE_C,
+        "gate_b_manifest_path": locks["gate_b_path"],
+        "expected_gate_b_manifest_sha256": locks["gate_b_sha256"],
+    }
+
+    # Before Gate B the tuning step reads its half of the group.
+    reader = AuroraBPReader(ds, "oscillometric", dev_list_path=half)
+    assert reader.dev_pids == frozenset({info["pid_dev"]})
+    with pytest.raises(BlindingViolationError, match="whole development group"):
+        AuroraBPReader(ds, "oscillometric", dev_list_path=half, **gate_b)
+    reader = AuroraBPReader(ds, "oscillometric", dev_list_path=whole, **gate_b)
+    assert reader.dev_pids == frozenset({info["pid_dev"], info["pid_eval_1"]})
+
+
+def test_registered_lists_are_the_ones_of_the_sap():
+    sap = (
+        Path(__file__).resolve().parents[1] / "docs/protocol/sap_paper1_v0.md"
+    ).read_text(encoding="utf-8")
+    lists = aurora_mod.REGISTERED_DEV_LIST_SHA256
+    assert set(lists) == {"oscillometric", "auscultatory"}
+    digests = [sha for parts in lists.values() for sha in parts.values()]
+    assert len(set(digests)) == 6
+    for parts in lists.values():
+        assert set(parts) == {"full", "tuning", "holdout"}
+    assert all(sha in sap for sha in digests)
+
+
+def test_gate_b_manifest_is_always_checked_against_its_commit(tmp_path, monkeypatch):
+    locks = _create_locked_git_repo(tmp_path, monkeypatch)
+    args = {"expected_manifest_sha256": locks["gate_b_sha256"]}
+    assert (
+        verify_gate_b_manifest(locks["gate_b_path"], **args).sap_commit
+        == locks["sap_commit"]
+    )
+    with pytest.raises(TypeError):
+        verify_gate_b_manifest(locks["gate_b_path"], **args, check_git=False)
+
+    # A SAP edited after the lock commit, with a manifest made to match the file.
+    locks["sap"].write_text("# SAP Paper 1 edited later\n", encoding="utf-8")
+    manifest = json.loads(locks["gate_b_path"].read_text(encoding="utf-8"))
+    manifest["sap_sha256"] = text_file_sha256(locks["sap"])
+    edited = locks["manifests_dir"] / "gate_b_edited.json"
+    edited_sha = write_canonical_json(edited, manifest)
+    with pytest.raises(LockManifestError, match="exact blob"):
+        verify_gate_b_manifest(edited, expected_manifest_sha256=edited_sha)
+
+
+def test_signal_config_file_must_be_what_the_code_runs():
+    payload = {
+        "schema_version": SIGNAL_CONFIG_SCHEMA,
+        "config_id": "C3",
+        "ecg_band_hz": [0.5, 40.0],
+        "foot_rise_min_fraction": 0.35,
+        "locked_ppg_polarity": -1,
+        "seed_tune": 20261213,
+    }
+    assert locked_signal_config(payload) == (PAPER1_CONFIGS[3], -1)
+    # No dataset-wide PPG sign: each recording decides its own (P11).
+    assert locked_signal_config(payload | {"locked_ppg_polarity": None})[1] is None
+
+    no_sign = {k: v for k, v in payload.items() if k != "locked_ppg_polarity"}
+    for wrong in (
+        None,
+        payload | {"schema_version": "paper1-signal-config-v0"},
+        payload | {"config_id": "C9"},
+        payload | {"foot_rise_min_fraction": 0.30},
+        payload | {"ecg_band_hz": [0.5, 35.0]},
+        payload | {"locked_ppg_polarity": 0},
+        payload | {"locked_ppg_polarity": True},
+        no_sign,
+    ):
+        with pytest.raises(LockManifestError):
+            locked_signal_config(wrong)
+
+
+def test_decision_rule_on_hand_checked_counts():
+    """Limits stated in SAP section 7: criterion (a) holds up to 60 rejections of
+    2000, criterion (b) with 27 in both outcomes; a search passes up to 2.5 %."""
+
+    def nominal(counts, **single):
+        runs = _make_size_runs(check_reject_by_a=counts, single=single.get("single"))
+        return decision_from_size_runs(runs)
+
+    at_limit = nominal({"0.025": 60, "0.0125": 27})
+    assert at_limit.status == "nominal"
+    assert at_limit.alpha_prime_search is None
+    first = at_limit.criteria[0]
+    assert (first["seed_set"], first["alpha"], first["rho"]) == ("check", "0.025", 0.0)
+    assert first["s_upper"]["sbp"] == pytest.approx(0.0370604, abs=1e-7)
+    assert first["b_sum_upper"] == pytest.approx(2 * 0.0185694, abs=1e-6)
+    assert first["a_pass"] and first["b_pass"] and first["pass"]
+    assert len(at_limit.criteria) == len(EXPECTED_RHOS)
+
+    # One count over a limit, in one scenario of one outcome at one rho.
+    rho = EXPECTED_RHOS[-1]
+    over_a = nominal(
+        {"0.025": 60, "0.0125": 27}, single={("check", rho, "dbp", 2, "0.025"): 61}
+    )
+    assert over_a.status != "nominal"
+    assert [c["a_pass"] for c in over_a.criteria[: len(EXPECTED_RHOS)]] == [True, False]
+    assert over_a.criteria[1]["b_pass"]
+    over_b = nominal(
+        {"0.025": 60, "0.0125": 27}, single={("check", rho, "sbp", 1, "0.0125"): 28}
+    )
+    assert [c["b_pass"] for c in over_b.criteria[: len(EXPECTED_RHOS)]] == [True, False]
+    assert over_b.criteria[1]["a_pass"]
+
+    # Nominal fails. 0.0225 has one point estimate over 2.5 % (51 of 2000); 0.02 is
+    # exactly at 2.5 % in (a) with 50, and in (b) with 24 + 26.
+    search_counts = {"0.025": 70, "0.0225": 50, "0.02": 50, "0.01": 24}
+    single = {("check", rho, "sbp", 2, "0.0225"): 51}
+    single |= {("check", r, "dbp", 1, "0.01"): 26 for r in EXPECTED_RHOS}
+    found = decision_from_size_runs(
+        _make_size_runs(
+            check_reject_by_a=search_counts,
+            confirm_reject_by_a={"0.02": 60, "0.01": 27},
+            single=single,
+        )
+    )
+    assert (found.status, found.alpha_one_sided) == ("alpha_prime", "0.02")
+    assert found.holm_levels == ("0.01", "0.02")
+    search = found.alpha_prime_search
+    assert search["selected"] == "0.02"
+    by_level = {(c["alpha"], c["rho"]): c for c in search["candidates"]}
+    assert len(by_level) == len(search["candidates"]) == 6 * len(EXPECTED_RHOS)
+    assert by_level[("0.0225", rho)]["s_point"] == {"sbp": 0.0255, "dbp": 0.025}
+    assert not by_level[("0.0225", rho)]["pass"]
+    assert by_level[("0.0225", EXPECTED_RHOS[0])]["pass"]
+    assert by_level[("0.02", rho)]["s_half_sum"] == 0.025
+    assert by_level[("0.02", rho)]["pass"]
+    assert [c["seed_set"] for c in search["confirmation"]] == ["confirm"] * 2
+    assert found.criteria[2:] == tuple(search["confirmation"])
+
+    # Confirmation is run once: failing it does not try a smaller level.
+    failed = decision_from_size_runs(
+        _make_size_runs(
+            check_reject_by_a=search_counts,
+            confirm_reject_by_a={"0.02": 61, "0.01": 27},
+            single=single,
+        )
+    )
+    assert failed.status == "descriptive_only"
+    assert failed.reason_code == "alpha_prime_confirmation_failed"
+    assert failed.alpha_prime_search["selected"] == "0.02"
+    assert failed.holm_levels is None
+
+    # No level of the grid passes: nothing to confirm.
+    none = decision_from_size_runs(
+        _make_size_runs(check_reject_by_a={a: 70 for a in EXPECTED_SIZE_A_VALUES})
+    )
+    assert none.reason_code == "no_alpha_prime_candidate"
+    assert none.alpha_prime_search["selected"] is None
+    assert none.alpha_prime_search["confirmation"] is None
+    assert len(none.criteria) == len(EXPECTED_RHOS)
 
 
 # ---------------------------------------------------------------------------

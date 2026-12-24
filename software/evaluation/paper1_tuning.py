@@ -38,6 +38,7 @@ from software._provenance import strict_json
 from software.data_io.paper1_guard import sha256_bytes_file, write_canonical_json
 from software.feature_extraction.paper1_aurora import (
     PAPER1_CONFIGS,
+    SIGNAL_CONFIG_SCHEMA,
     DatasetPpgPolarityDecision,
     Paper1SignalConfig,
     check_timebase_p12,
@@ -61,7 +62,6 @@ SEED_TUNE = 20261213
 ANNOTATION_MANIFEST_SCHEMA = "paper1-annotation-manifest-v1"
 ANNOTATOR_LABELS_SCHEMA = "paper1-annotator-labels-v1"
 TUNING_LOG_SCHEMA = "paper1-tuning-log-v1"
-SIGNAL_CONFIG_SCHEMA = "paper1-signal-config-v1"
 
 # SAP paper 1 section 5 acceptance thresholds (point estimates).
 R_MATCH_TOL_S = 0.015
