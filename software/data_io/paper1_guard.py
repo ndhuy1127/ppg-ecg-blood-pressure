@@ -86,6 +86,11 @@ UNBLIND_LOG_SCHEMA = "paper1-unblind-log-v1"
 SAP_PATH_PATTERN = re.compile(r"docs/protocol/sap_paper1_v\d+\.md")
 CONFIG_PATH_PATTERN = re.compile(r"configs/analysis/paper1_analysis_v\d+\.json")
 
+# What the SAP has to say before it is locked: its status, and the day foot v1 was
+# approved for paper 1 (SAP section 5). Neither can be added after the lock.
+SAP_STATUS_PREFIX = "> **Trạng thái:"
+SAP_FOOT_APPROVAL = re.compile(r"Foot v1 cho bài 1: duyệt 20\d{2}-\d{2}-\d{2}\b")
+
 # Amendments after the lock (SAP section 12): one numbered file each, with two
 # lines the code reads.
 AMENDMENT_DIR = "docs/protocol"
@@ -743,6 +748,56 @@ class VerifiedDecisionLevel:
     @property
     def alpha_float(self) -> float | None:
         return float(self.alpha_one_sided) if self.alpha_one_sided is not None else None
+
+
+def sap_lock_problems(text: str) -> list[str]:
+    """What still keeps this SAP text from being the locked one; empty when nothing."""
+    problems = []
+    status = [ln for ln in text.splitlines() if ln.startswith(SAP_STATUS_PREFIX)]
+    if len(status) != 1 or "chưa khóa" in status[0] or "khóa" not in status[0]:
+        problems.append("the status line does not say that the SAP is locked")
+    if not SAP_FOOT_APPROVAL.search(text):
+        problems.append("the day foot v1 was approved for paper 1 is missing")
+    return problems
+
+
+def build_gate_b_manifest(
+    sap_commit: str,
+    *,
+    sap_path: str,
+    config_path: str,
+    branch: str = "origin/develop",
+) -> dict[str, object]:
+    """Content of the Gate B manifest that locks ``sap_commit`` (SAP paper 1 section 2).
+
+    The commit has to be on ``branch``: pull requests are squashed, so the commit that
+    is registered is the one after the merge. ``osf_registration`` stays null, because
+    the SHA-256 of the manifest goes into that registration.
+    """
+    if not is_git_commit_sha(sap_commit):
+        raise LockManifestError("sap_commit must be a full 40-char lowercase hash")
+    root = Path(os.path.abspath(_repo_root()))
+    if _git_output(root, "merge-base", "--is-ancestor", sap_commit, branch) is None:
+        raise LockManifestError(f"Commit {sap_commit} is not on {branch}")
+    hashes = []
+    for path in (sap_path, config_path):
+        blob = _git_blob(root, sap_commit, path)
+        if blob is None:
+            raise LockManifestError(f"Commit {sap_commit} does not contain {path!r}")
+        if path == sap_path:
+            problems = sap_lock_problems(blob.decode("utf-8"))
+            if problems:
+                raise LockManifestError(f"{path} is not locked: {'; '.join(problems)}")
+        hashes.append(text_sha256(blob))
+    return {
+        "schema_version": GATE_B_SCHEMA,
+        "sap_commit": sap_commit,
+        "sap_path": sap_path,
+        "sap_sha256": hashes[0],
+        "config_path": config_path,
+        "config_sha256": hashes[1],
+        "osf_registration": None,
+    }
 
 
 def verify_gate_b_manifest(
