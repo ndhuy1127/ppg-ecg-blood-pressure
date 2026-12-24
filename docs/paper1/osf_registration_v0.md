@@ -45,9 +45,9 @@ liệu DUA. Không sửa gì trong dự án khi OSF đang lưu bản đăng ký,
 ## 3. Trình tự ngày khóa
 
 1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 (hạn 25/12).
-2. Trong SAP: sửa dòng trạng thái thành `> **Trạng thái: khóa 2026-12-26, đăng ký 2026-12-27.**`, và ở
-   mục 5, đoạn "Phạm vi duyệt foot v1 cho bài 1", thêm câu `Foot v1 cho bài 1: duyệt <ngày>`. Chạy
-   `python scripts/paper1_gate_b.py check` tới khi không còn điểm nào mở.
+2. Trong SAP: sửa dòng trạng thái thành `> **Trạng thái: khóa 2026-12-26, đăng ký 2026-12-27.**` (câu
+   duyệt foot v1 cho bài 1 đã ghi ở mục 5 ngày 2026-12-24). Chạy `python scripts/paper1_gate_b.py check`
+   tới khi không còn điểm nào mở.
 3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu squash nên commit khóa là hash đầy
    đủ trên `develop` **sau** merge.
 4. `git fetch origin`, đưa bản làm việc về đúng nội dung đã merge (SAP và config trong bản làm việc phải
@@ -221,7 +221,8 @@ Aurora-BP, and between the two cuff readings for CAS-BP. Filters: second-order z
 for ECG and 0.5–8 Hz for PPG. A beat counts for PAT when it has an unambiguous foot and its PAT is between 80 and
 400 ms; outlying beats are dropped by a median absolute deviation rule. Each quantity needs at least 10 valid
 beats. A recording in which the median PAT of two neighbouring blocks of 10 beats differs by more than 20 ms gives
-no PAT, so PAT needs at least 20 beats.
+no PAT, so PAT needs at least 20 beats. This is checked on the beats left by the outlier rule, and once more on the
+beats before that rule, where only a change to a new level that lasts counts.
 
 Two detector settings can be tuned on the development group from a grid of six configurations that is fixed in
 the plan (R-peak window; thresholds for an accepted and an ambiguous rise). The rule that picks one configuration,

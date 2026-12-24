@@ -145,3 +145,16 @@ Hai việc "Review lại bộ đọc Aurora-BP" và "Review lại xử lý tín 
 
 Không còn điểm nào của nhận xét ngày 20/12 mở trước Cổng B. Mọi test chạy trên dữ liệu tổng hợp; hành vi trên
 tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
+
+### 5.4. Thay đổi sau bản người thứ hai đã đọc (`f218c2f`, 20/12)
+
+- **Foot v1 cho bài 1:** Huy duyệt ngày 2026-12-24 (Linh đồng ý ngày 2026-12-21, mục 3.3), ghi ở SAP mục 5.
+  Mục 3 của foot v1 và lưới P5 không đổi từ bản Linh đã đọc.
+- **SAP sửa ngày 22–24/12, Linh đọc trước hết 25/12:** mục 2, 3.3, 4.3, 4.4 (mới), 5, 6, 7, 8, 10, 11, 12; danh
+  sách chi tiết ở phần đầu [SAP bài 1](../protocol/sap_paper1_v0.md). Trong đó P8 (mục 5) có thêm từ ngày 24/12
+  một lần xét bước nhảy PAT trước MAD: bước nằm lệch về một đầu cửa sổ trước đây bị sót, đổi lại một đoạn dài
+  lệch rồi trở về cũng có thể làm mất PAT.
+- **Config phân tích:** đối chiếu từng giá trị của
+  [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP.
+
+**Linh xác nhận:** [ngày].

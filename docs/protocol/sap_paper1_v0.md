@@ -51,9 +51,9 @@
 >   dòng bắt buộc trong file bản sửa).
 > - **Sửa 2026-12-24 (chốt):** mục 2 (thứ tự việc trong pha phân tích; khi nào đọc `participants.tsv`;
 >   lần chạy thử chạy cả phần phân tích), 4.3 (báo thêm ở endpoint 3, 7, 8), 4.4 mới (các chỗ còn đọc
->   được hai cách khi viết code phân tích Aurora-BP), 5 (P8 xét thêm bước nhảy PAT trước MAD), 7 (dung
->   sai của hòa ở p_bt; mẫu hai người), 8 (mức CI khi hai p_IU bằng nhau), 10 (cách đếm mất mẫu), 11
->   (bảng mô tả, hình, bảng sai lệch, đầu ra).
+>   được hai cách khi viết code phân tích Aurora-BP), 5 (P8 xét thêm bước nhảy PAT trước MAD; ngày
+>   duyệt foot v1 cho bài 1), 7 (dung sai của hòa ở p_bt; mẫu hai người), 8 (mức CI khi hai p_IU bằng
+>   nhau), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra).
 >   Quy tắc tuyên bố của phân tích chính không đổi.
 
 ## 1. Câu hỏi và nguyên tắc
@@ -1051,6 +1051,7 @@ phát, không phải giá trị khóa.
   nghĩa sườn lên, điểm dốc nhất, mức B, luật nối 10 ms / 2 %, thứ tự trạng thái) và lưới P5, ghi kèm
   ngày duyệt vào SAP này. Tài liệu foot v1 giữ trạng thái bản nháp cho dữ liệu thiết bị của bài 2
   (ngưỡng cổ tay khóa sau loạt ghi có kiểm soát); hai trạng thái độc lập với nhau.
+  **Foot v1 cho bài 1: duyệt 2026-12-24** (người thứ hai đồng ý 2026-12-21).
 - **Đặc trưng PPG không phụ thuộc ECG (chốt 2026-12-10):** nhịp PPG và chân sóng của
   nhịp được tìm chỉ trên PPG, như `features-sqi-v2`; trạng thái nhịp PPG (dùng được hay không) cũng
   chỉ dựa trên PPG. Không dùng nhịp `ok` của bước ghép R–chân sóng để tính đặc trưng PPG, nếu không

@@ -195,8 +195,8 @@ với bảng và hình trống, phụ lục.
 ### 7.3. Còn mở
 
 - SAP bài 1: bản 2026-12-24 ở [`sap_paper1_v0.md`](../protocol/sap_paper1_v0.md), khóa ở Cổng B. Các
-  mục "điền trước Cổng B" (mục 13 của SAP) của Aurora-BP đã chốt, còn ghi ngày duyệt foot v1 cho bài 1
-  (hạn 25/12); của CAS-BP chốt qua phụ lục có ngày khi nhận dữ liệu (mục 2 của SAP).
+  mục "điền trước Cổng B" (mục 13 của SAP) của Aurora-BP đã chốt, foot v1 cho bài 1 duyệt 2026-12-24;
+  của CAS-BP chốt qua phụ lục có ngày khi nhận dữ liệu (mục 2 của SAP).
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
   `fenmiao@uestc.edu.cn`; địa chỉ SIAT đã bị khóa); chờ trả lời. Ngày cắt 20/02/2027 (mục 5.1).
 - Thầy **đã nhận trách nhiệm DUA Aurora-BP** (ghi nhận 2026-12-08). Huy đã tải bản thứ nhất ngày
