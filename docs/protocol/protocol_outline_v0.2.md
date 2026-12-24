@@ -164,10 +164,8 @@ Theo [custom_board_proposal.md, Phần A](../../configs/hardware/custom_board_pr
 - **Cuff (tiêu chí chốt 2026-10-29):** nhãn chính lấy từ máy đo
   bắp tay tự động (dao động ký) có kết quả validation đã công bố cho đúng model đó. Nếu mượn
   được thiết bị đo huyết áp liên tục thì thiết bị này chỉ làm tham chiếu phụ, không thay nhãn
-  cuff (mục 7.1). Model chọn 2026-12-24: Microlife BP B3 AFIB (`BP3KT1-3N`), vòng bít M–L
-  22–42 cm, tắt SmartMAM để mỗi lần bấm chỉ bơm một lần
-  ([bảng so sánh](../meetings/week_14_chon_may_do_huyet_ap.md)). Phải chọn trước khi nộp hồ sơ, vì dải
-  cỡ vòng bít quyết định tiêu chí loại theo chu vi bắp tay. Không coi "cùng hãng" là đã validate. Sai
+  cuff (mục 7.1). Model chưa được chọn (mục 12). Phải chọn trước khi nộp hồ sơ, vì dải cỡ vòng
+  bít quyết định tiêu chí loại theo chu vi bắp tay. Không coi "cùng hãng" là đã validate. Sai
   số của máy cuff truyền thẳng vào nhãn và vào mốc hiệu chuẩn $\text{BP}_0$. AHA scientific
   statement về thiết bị cuffless (Cohen et al., 2025,
   [10.1161/HYP.0000000000000254](https://doi.org/10.1161/HYP.0000000000000254)) nhấn mạnh
@@ -706,7 +704,7 @@ $$\mathrm{PAT} = t_{\mathrm{PPG,foot}} - t_{\mathrm{ECG,Rpeak}}$$
 > **Checklist trước khi hoàn thiện protocol v1.0:**
 > 1. [x] Phân bổ tay/điện cực (mục 5.2): phương án A, ba điện cực gồm LA ở cổ tay trái (dời lên cẳng tay trái, chốt 2026-12-10), RA ở cổ tay phải, RL ở cẳng tay trái; cực tính LA → ECGP (chốt 2026-10-23). Còn phải kiểm K3–K5 trong bản ghi G2 của thành viên nhóm (mục 5.4, "Khi nào kiểm").
 > 2. [ ] Định danh trong dữ liệu: `SESSION_ID`, timestamp vi giây và sự kiện cuff (packet `0xC1`; SBP/DBP nhập ở PC theo `event_id`) đã có trong Packet Schema V0.1/V0.2. `subject_id`, `session_id` của buổi nghiên cứu và mã LED đã khóa nằm trong metadata phiên `packet-session-metadata-v1` của logger `packet-logger-v3` (chốt 2026-10-29).
-> 3. [x] Chọn nhãn hiệu và model máy đo huyết áp bắp tay đối chứng (tiêu chí ở 5.1, 2026-10-29): Microlife BP B3 AFIB (`BP3KT1-3N`), chọn 2026-12-24. Còn mua hoặc mượn và kiểm vận hành ở Tuần 15.
+> 3. [ ] Chọn nhãn hiệu và model máy đo huyết áp bắp tay đối chứng (tiêu chí ở 5.1, 2026-10-29). Phải chọn trước khi nộp hồ sơ.
 > 4. [ ] Làm rõ quy trình nộp hồ sơ cho hội đồng đạo đức trước khi tuyển tình nguyện viên. Từ 2026-10-31, hội đồng nhận [đề cương nộp hội đồng](../ethics/committee_protocol_v0.1.md) (bản tóm tắt của protocol này) cùng các phụ lục ở [docs/ethics](../ethics/README.md); khi protocol đổi thì sửa cả bản đó. Trước khi nộp, mang các mục ghi "đề xuất của nhóm, chờ thầy" trong v0.3 tới buổi gặp thầy ở Tuần 6: endpoint RQ1, bộ nghiệm pháp thu gọn M0–M2 và trục thời gian M2, trần tuyển, tiêu chí chọn/loại và đo hai tay, máy cuff, cùng các mục của hồ sơ đạo đức. Thầy xác nhận xong thì mới nộp.
 > 5. [x] Đối chiếu với packet schema các khác biệt về sampling, timestamp lấy mẫu/FIFO/nhận gói, clock và marker cuff: đã chốt trong Packet Schema V0.1 mục 5 và V0.2 mục 7 (2026-10-23/24).
 > 6. [ ] Kiểm tra căn cứ của cỡ mẫu, cửa sổ, SQI, kiểm định và mọi tiêu chí an toàn/vận động đang ở dạng dự thảo. Không dùng outline này để tự triển khai đo trên người.

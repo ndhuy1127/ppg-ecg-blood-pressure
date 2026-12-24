@@ -44,18 +44,19 @@ Theo [SAP v1](../protocol/sap_v1.md) mục 13 điểm 14 và 18:
 - **Nếu ưu tiên tiết kiệm ngân sách:** chọn **Omron HEM-7156** (`1,25–1,50 triệu VND`), vẫn có vòng bít 360° rộng `22–42 cm`, đạt ISO 81060-2:2018 và có báo quấn đúng vòng bít.
 - **Phương án mượn trước khi mua:** kiểm tra phòng thí nghiệm / bộ môn / người quen có sẵn một trong 3 model trên (đúng mã, vòng bít còn nguyên vẹn và còn hạn kiểm tra cơ khí) trước khi đặt mua mới.
 
-## 5. Quyết định chốt (điền ngày 24/12/2026)
+## 5. Đề xuất chọn máy (2026-12-24), **chưa chốt**
 
-| Hạng mục | Giá trị chốt |
-| --- | --- |
-| Model máy đo huyết áp chốt | **Microlife BP B3 AFIB (`BP3KT1-3N`)** |
-| Cỡ vòng bít kèm theo (và cỡ mua thêm nếu có) | M–L 22–42 cm kèm máy; không mua cỡ S (17–22 cm) vì không nằm trong cỡ đã thẩm định của máy |
-| Hình thức (Mua mới / Mượn) & nguồn | Mượn nếu có đúng mã, vòng bít còn tốt và còn hạn kiểm tra; không có thì mua mới (1,78–2,40 triệu VND). Nguồn ghi khi nhận máy |
-| Ngày chốt & người duyệt | 2026-12-24; Huy xác nhận trước khi mua |
-| Kiểm khi nhận máy | Mã `BP3KT1-3N` trên nhãn máy và cỡ vòng bít 22–42 cm in trên vòng bít; khác thì quay lại mục 2 |
-| Ghi chú kiểm vận hành Tuần 15 | Tắt SmartMAM; thử 1 buổi cùng `session_app.py`, kiểm mỗi lần bấm chỉ bơm một lần |
+| Hạng mục | Đề xuất | Chốt |
+| --- | --- | --- |
+| Model máy đo huyết áp | **Microlife BP B3 AFIB (`BP3KT1-3N`)** | *(chưa điền)* |
+| Cỡ vòng bít | M–L 22–42 cm kèm máy; không mua cỡ S (17–22 cm) vì không nằm trong cỡ đã thẩm định của máy | *(chưa điền)* |
+| Hình thức (mua mới / mượn) và nguồn | Mượn nếu có đúng mã, vòng bít còn tốt và còn hạn kiểm tra; không có thì mua mới (1,78–2,40 triệu VND) | *(chưa điền)* |
+| Ngày chốt và người duyệt | | *(Huy điền)* |
 
-**Lý do chọn.** SAP v1 mục 13 điểm 14 ưu tiên SD lặp lại nhỏ. Các bài không công bố số này, nhưng tách được
+- **Kiểm khi nhận máy:** mã `BP3KT1-3N` trên nhãn máy và cỡ 22–42 cm in trên vòng bít; khác thì quay lại mục 2.
+- **Kiểm vận hành Tuần 15:** tắt SmartMAM; thử 1 buổi cùng `session_app.py`, kiểm mỗi lần bấm chỉ bơm một lần.
+
+**Lý do đề xuất.** SAP v1 mục 13 điểm 14 ưu tiên SD lặp lại nhỏ. Các bài không công bố số này, nhưng tách được
 gần đúng từ hai tiêu chí: tiêu chí 1 lấy SD của từng hiệu (3 hiệu mỗi người), tiêu chí 2 lấy SD của trung bình
 3 hiệu. Nếu hiệu gồm phần lệch cố định của mỗi người và phần dao động từng lần đo thì
 `σ_lần đo = √(1,5 × (SD₁² − SD₂²))`. Phần lệch cố định triệt tiêu khi tính ΔBP so với `BP₀` của chính người đó;
@@ -76,7 +77,7 @@ phần dao động thì không.
 4. Microlife lệch trung bình ít nhất (0,70 / −0,85 mmHg, so với −2,56 / −3,18 của HEM-7361T). Lệch này triệt
    tiêu trong ΔBP nhưng ảnh hưởng ngưỡng an toàn 140/90. Giá cũng thấp hơn HEM-7361T.
 
-Việc kèm theo khi xác nhận máy: protocol mục 5.1 để dải vòng bít quyết định tiêu chí loại theo chu vi bắp tay,
+Việc kèm theo khi chốt máy: protocol mục 5.1 để dải vòng bít quyết định tiêu chí loại theo chu vi bắp tay,
 nên phải ghi khoảng 22–42 cm vào tiêu chí chọn mẫu (người gầy dưới 22 cm không đo được bằng máy này) và điền
 `cuff_device_model` trong config của ứng dụng buổi đo.
 

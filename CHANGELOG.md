@@ -25,7 +25,7 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
     CAS-BP, bản nháp đăng ký OSF;
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
-    RQ1; chọn máy đo huyết áp Microlife BP B3 AFIB.
+    RQ1; so sánh ba máy đo huyết áp, đề xuất Microlife BP B3 AFIB (chưa chốt).
 
 ## Tuần 13 (PR #31, vào `develop` 2026-12-20)
 
