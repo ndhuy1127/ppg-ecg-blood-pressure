@@ -158,14 +158,14 @@ Phần đã cài và có test ghi ở biên bản mục 4.
 
 ## 6. Kết quả kiểm tra kỹ thuật
 
-Chạy ngày 2026-12-24 trên `b940b6a`, có trình biên dịch C cho test firmware:
+Chạy ngày 2026-12-27 trên `d7ca365` (Windows, có trình biên dịch C cho test firmware):
 
 - `ruff check .`: sạch.
-- `pytest -q`: 2.908 đạt, 1 bỏ qua, 0 hỏng.
+- `pytest`, cả 89 file: 2.921 đạt, 1 bỏ qua (tạo symlink cần quyền trên Windows), 0 hỏng.
 - `scripts/check_environment.py` và `pip check` đạt.
 
-Các commit này chưa đẩy lên GitHub nên CI chưa chạy (tới tối 24/12), và chưa từng chạy trên Linux. Chỉ merge vào
-`develop` khi CI đạt.
+CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `f53fa18` (2026-12-27).
+Chỉ merge vào `develop` khi CI của commit cuối đạt.
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15
 
