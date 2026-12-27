@@ -1,11 +1,20 @@
 """Live stream reader and demo device of the session app (SYNTHETIC)."""
 
+import json
+from collections import deque
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from software.data_io.packet_wire import StreamDecoder
+from software.device.features import load_config
+from software.session_app import prep
 from software.session_app.fake_device import FakeDevice
-from software.session_app.live import LiveStream, ecg_display
+from software.session_app.live import ECG_MV_PER_CODE, LiveStream, ecg_display
+
+INGEST = json.loads((Path(__file__).parents[1] / prep.INGEST_CONFIG).read_text("utf-8"))
+SIGNAL, ECG_RULE = load_config(INGEST)[0], INGEST["ecg_amplitude"]
 
 
 @pytest.fixture(scope="module")
@@ -187,3 +196,44 @@ def test_readjust_evidence_counts_samples_in_the_device_time_window():
     # A state change inside the window makes the decision indeterminate.
     live.ppg_log.append((1, t0 - 1_000, 0xF2, 200.0, (False,) * 8, 4))
     assert live.readjust_evidence(t0, 1)["decision"] == "indeterminate"
+
+
+def _ecg_only(mv, fs_hz=512.0):
+    live = LiveStream()
+    live.fs_hz[0xE1] = fs_hz
+    live.buffers[0xE1] = deque(np.asarray(mv, dtype=float) / ECG_MV_PER_CODE)
+    return live
+
+
+def _ecg_mv(r_mv, noise_mv=0.04, seconds=10.0, dc_mv=6.3):
+    """R waves of ``r_mv`` every 0.8 s on the DC and noise of bring-up report 12.23."""
+    t = np.arange(0, seconds, 1 / 512.0)
+    beats = sum(np.exp(-0.5 * ((t - r) / 0.009) ** 2) for r in np.arange(0.4, seconds, 0.8))
+    return dc_mv + r_mv * beats + np.random.default_rng(1227).normal(0, noise_mv, t.size)
+
+
+def test_size_of_the_ecg_in_the_last_10_s(device_bytes):
+    first, rest, _, _ = device_bytes
+    live = LiveStream()
+    assert live.ecg_size_mv(SIGNAL, ECG_RULE) is None          # nothing received yet
+    live.feed(first + rest)
+    assert live.ecg_size_mv(SIGNAL, ECG_RULE) > 5              # the demo has an R of 11 mV
+    limit = ECG_RULE["min_mv"]
+    assert _ecg_only(_ecg_mv(0.0)).ecg_size_mv(SIGNAL, ECG_RULE) < limit / 5
+    assert _ecg_only(_ecg_mv(0.1)).ecg_size_mv(SIGNAL, ECG_RULE) < limit
+    assert _ecg_only(_ecg_mv(0.25)).ecg_size_mv(SIGNAL, ECG_RULE) > limit
+    assert _ecg_only(np.full(5120, 6.3)).ecg_size_mv(SIGNAL, ECG_RULE) == 0.0
+
+
+def test_size_of_the_ecg_needs_a_full_window():
+    mv = _ecg_mv(0.5)
+    whole = _ecg_only(mv).ecg_size_mv(SIGNAL, ECG_RULE)
+    assert 0.3 < whole < 0.5                                    # of the filtered QRS
+    # Not full yet, or too few valid samples: nothing is said.
+    assert _ecg_only(mv[:4607]).ecg_size_mv(SIGNAL, ECG_RULE) is None
+    assert _ecg_only(mv[:4608]).ecg_size_mv(SIGNAL, ECG_RULE) is not None
+    holes = mv.copy()
+    holes[1000:1040] = np.nan                                   # bridged, as in the analysis
+    assert _ecg_only(holes).ecg_size_mv(SIGNAL, ECG_RULE) == pytest.approx(whole, abs=0.03)
+    holes[1000:1600] = np.nan
+    assert _ecg_only(holes).ecg_size_mv(SIGNAL, ECG_RULE) is None

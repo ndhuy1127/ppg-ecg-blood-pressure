@@ -26,7 +26,8 @@ from software.data_io.packet_wire import (
     WIRE_VERSION_V02,
     StreamDecoder,
 )
-from software.device.features import ECG_VALID_ETAGS
+from software.device.features import ECG_VALID_ETAGS, ecg_amplitude_mv
+from software.signal_processing.fiducials import Channel, prepare
 
 ACC_CHANNELS = (0xA1, 0xA2, 0xA3)
 FIFO_OVERFLOW, MCU_OVERFLOW, REANCHORED = 1 << 0, 1 << 1, 1 << 5
@@ -286,6 +287,26 @@ class LiveStream:
                            if w["samples"] and w["ceiling_samples"] / w["samples"]
                            > SATURATION_SHARE)
         return {"lead_off": lead_off, "saturated": saturated}
+
+    def ecg_size_mv(self, signal, rules, min_share=0.9):
+        """Size of the QRS in the last window, in mV: ``ecg_amplitude_mv``, the measure
+        behind the analysis flag ecg:low_amplitude, with the ``signal`` and
+        ``ecg_amplitude`` values of the ingest config, so that the light and the flag
+        cannot drift apart. 0 for a constant ECG. None when nothing can be said: the
+        window is not ``min_share`` full, that share of its samples is not valid, or an
+        artefact hides the beats. Invalid samples are bridged, as in the analysis."""
+        _, codes = self.trace(ECG_CHANNEL)
+        fs_hz = self.fs_hz.get(ECG_CHANNEL)
+        valid = np.isfinite(codes)
+        if not fs_hz or valid.sum() < min_share * self.window_s * fs_hz:
+            return None
+        index = np.arange(codes.size)
+        mv = np.interp(index, index[valid], codes[valid]) * ECG_MV_PER_CODE
+        values, _, issues, _ = prepare(Channel(mv, fs_hz, "mV", clock_id=None), signal,
+                                       "ecg")
+        if issues:
+            return 0.0 if issues == ["flat"] else None
+        return ecg_amplitude_mv(values, fs_hz, signal, rules)[0]
 
     def acc_magnitude(self):
         """|acceleration| from the last samples common to the three axes."""

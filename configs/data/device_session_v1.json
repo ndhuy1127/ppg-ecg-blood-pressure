@@ -45,6 +45,17 @@
     "beat_half_window_s": 0.06,
     "baseline_window_s": [-0.2, -0.12]
   },
+  "ecg_amplitude": {
+    "status": "PROPOSAL_NOT_LOCKED",
+    "method": "median-beat-notch-v1",
+    "min_mv": 0.15,
+    "min_beats": 5,
+    "notch_hz": 50.0,
+    "notch_q": 3.0,
+    "trim_s": 1.0,
+    "beat_half_window_s": 0.06,
+    "baseline_window_s": [-0.2, -0.12]
+  },
   "motion_sqi": {
     "status": "ENGINEERING_DRAFT_NOT_TEST_TUNED",
     "fs_hz": 100.0,
@@ -77,6 +88,7 @@
     "motion_sqi": "device-features-v6 (2026-12-23): motion-sqi-v0 with its values (docs/protocol/protocol_outline_v0.2.md 7.3 item 5; software/feature_extraction/motion_sqi.py) on the primary window; both thresholds are drafts without a source, locked on team recordings before main collection. How the windows, the 5 s of context and the resting segment of the gyro bias are taken: software/device/motion.py. The flag stops no feature; it serves endpoint 5 of docs/protocol/sap_v1.md.",
     "checked_time_span": "docs/protocol/sap_v1.md endpoint 15 (decided 2026-12-10): criterion A6 checked the drift of the ECG-PPG offset from minute 10 to minute 70 after the first code-3 event, which came 2.04 s after the clock of that MCU start, so [602.04; 4202.04) s of the MCU clock (run of 2026-12-08, hardware/test_reports/2026-11-20_v1_bringup.md). Checked on the whole nominal window [t0 - 30 s, t0) of DEVICE recordings.",
     "ecg_orientation": "device-features-v6 (2026-12-23): the direction of the QRS of the primary window, the rule P4 of docs/protocol/sap_paper1_v0.md section 5 with its values (candidates from the energy of the derivative, median beat within 60 ms, level before the QRS from 200 to 120 ms before it, at least 10 beats, smaller excursion at most 0.6 of the larger). inverted and unclear windows get no PAT; nothing is turned over by software (sqi_specification_v1.md section 3.3). A sensitivity window shorter than the primary one takes the direction of the primary window, since 10 s may hold fewer than 10 beats. Chosen without PAT or BP; checked on team recordings with the arm leads right and swapped before the first pilot session.",
+    "ecg_amplitude": "device-features-v7 (2026-12-27): the size of the QRS of the primary window, the largest excursion of its median beat (candidates, beat and level before the QRS as in ecg_orientation) after a zero-phase 50 Hz notch and without the first and last second, where the filters ring. The notch is wide (Q 3) because mains off 50 Hz by 0.2 Hz left enough hum behind a narrow one (Q 10) to shift the beats and halve the size of a 0.3 mV QRS (SYNTHETIC, 10 mV of hum). Under min_mv the window has no visible QRS: its ECG counts as missing (no R, PAT, HR or RMSSD; no direction), the PPG features stay (sqi_specification_v1.md section 3.3). Fewer than min_beats beats: not judged (an artefact hides the beats). The session app shows a red line from the same function and values on its last 10 s. 0.15 mV is a draft set on team bring-up recordings (no BP in them): every window with regular beats that look alike was above it (17 of 30 s, 0.36 mV or more; 83 of 10 s, 0.23 mV or more), and all five 30 s windows of the two recordings reported without a QRS (2026-11-24_ecg_person_direct, 2026-12-02_ecg_normal_2) were under it (0.03 to 0.13 mV). On 15 of those 30 s windows with a clear QRS, scaled down and with white noise of up to 0.1 mV added, no QRS of 0.30 mV or more was flagged; at 0.25 mV up to 23 % of the windows were, at 0.20 mV up to 85 %. Its limits: motion or strong muscle noise can pass, and a person whose whole QRS is under 0.15 mV in this lead gets no PAT. Locked with the other SQI thresholds on team recordings before the first pilot session (section 6).",
     "sqi_hardware": "sqi_specification_v1.md section 3.3: ADC saturation > 5 % of the window (protocol 6.1 and 7.3), a sample counting when it is at the ceiling of the MAX30101 state in effect at its time or at 0, the floor counting even where that state is unknown (device-features-v5, 2026-12-10; hardware_quality reports the share of samples of unknown ceiling; before, the ceiling of the last state of the session and no floor); stream:gap also fires when a channel leaves more than gap_factor sample periods of either window edge uncovered (v5); the other hardware flags fire on any packet. Not locked (G2). ECG lead-off (decided 2026-11-24, device-features-v3, bring-up report 9.10 and sync_10min_test_plan.md 11.4): STATUS bit 2 is not used (on the breakout v2 it is set with good contact too); the window is flagged and gets no PAT when an ECG sample of [window start - 30 s, t0) reaches |35 mV|, 70 % of the 50 mV full scale (VREF 1 V, gain 20 V/V, checked against CNFG_ECG when the chip state is in the recording). Set from the electrode-removal test (about 41 mV with a lead off; ECG and motion under 10 mV), not from BP."
   }
 }

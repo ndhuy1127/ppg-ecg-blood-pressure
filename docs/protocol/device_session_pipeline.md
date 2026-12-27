@@ -3,7 +3,7 @@
 > **Trạng thái: đề xuất ngày 2026-11-13; sửa sau khi thảo luận và duyệt 2026-11-14; sửa
 > 2026-11-15 (chốt 2026-12-10): mục 2, 3.3, 3.4, 4.1–4.3, 5; sửa 2026-12-10 (`device-features-v5`,
 > chốt cùng ngày): mục 3.4, 5; sửa 2026-12-23 (`device-features-v6`, chốt cùng ngày): mục 1, 3.4, 4.1,
-> 4.3.** Kết quả ở mục 3.3 và 4.2 là của dữ liệu SYNTHETIC: chỉ kiểm chứng code, không nói gì về thiết bị
+> 4.3; sửa 2026-12-27 (`device-features-v7`, chốt cùng ngày): mục 3.4.** Kết quả ở mục 3.3 và 4.2 là của dữ liệu SYNTHETIC: chỉ kiểm chứng code, không nói gì về thiết bị
 > hay BP. Phần thời gian mẫu đã chạy trên bản ghi bring-up; cả đường từ bản ghi có lần cuff tới bảng RQ1
 > chưa chạy trên dữ liệu thiết bị.
 
@@ -287,7 +287,28 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
      vẫn còn. Chỉ khoảng cách khe của đỏ và hồng ngoại là không biết (`slot_offset_unknown`); PAT ở các cửa
      sổ sau lúc đổi bị chặn theo ý 2.
 
-- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v6;
+- **`device-features-v7` (chốt 2026-12-27; trước G2): ECG không thấy QRS.** Quy tắc tuột điện cực (ngay
+  dưới) chỉ bắt được khi tín hiệu kịch biên. Lượt ghi 2026-12-24 có ECG phẳng suốt 14 phút mà không bật
+  cờ nào ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23), còn bộ tìm đỉnh lấy
+  nhiễu làm đỉnh R: với ECG tổng hợp chỉ có nhiễu, bản v6 vẫn cho PAT ở 15–28 % cửa sổ.
+  - *Phép đo* (`ecg_amplitude_mv`, khối `ecg_amplitude` của config): chặn 50 Hz (Q 3, xuôi rồi ngược),
+    bỏ 1 s ở mỗi đầu cửa sổ vì ở đó bộ lọc còn dao động, rồi lấy nhịp trung vị như `ecg_orientation`; số
+    đo là độ lệch lớn nhất của nhịp đó khỏi mức nền, lên hay xuống. Nhiễu không có dạng chung quanh các
+    đỉnh của nó nên nhịp trung vị của nhiễu nhỏ, kể cả khi từng đỉnh thì lớn. Bộ chặn 50 Hz rộng (Q 3) vì
+    khi điện lưới lệch 0,2 Hz, bộ hẹp (Q 10) còn để lọt đủ nhiễu để làm một QRS 0,3 mV trông như 0,14 mV.
+  - *Hệ quả*: dưới 0,15 mV thì cờ `ecg:low_amplitude` và ECG của cửa sổ coi như không có: không đỉnh R,
+    không PAT, HR, RMSSD, không xét hướng. Đặc trưng PPG không đổi. Dưới 5 nhịp thì số đo để trống và
+    không gắn cờ này.
+  - *Căn cứ của 0,15 mV* (bản nháp; bản ghi bring-up của nhóm, không có huyết áp): mọi cửa sổ có các nhịp
+    đều và giống nhau nằm trên ngưỡng (17 cửa sổ 30 s, nhỏ nhất 0,36 mV; 83 cửa sổ 10 s, nhỏ nhất
+    0,23 mV); cả năm cửa sổ 30 s của hai bản ghi không thấy QRS (`2026-11-24_ecg_person_direct`,
+    `2026-12-02_ecg_normal_2`) nằm dưới (0,03–0,13 mV). Thu nhỏ 15 cửa sổ có QRS rõ rồi cộng nhiễu trắng tới
+    0,1 mV: QRS cao từ 0,30 mV không bị gắn cờ lần nào; 0,25 mV bị gắn tới 23 % số cửa sổ, 0,20 mV tới 85 %.
+  - *Giới hạn*: cử động hay nhiễu cơ mạnh vẫn có thể lọt qua; người có QRS dưới 0,15 mV ở đạo trình này
+    không có PAT; lượt ghi 2026-12-24 chưa chạy lại bằng phép đo này. Khóa ngưỡng theo
+    [SQI v1](sqi_specification_v1.md) mục 6.
+
+- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v7;
   [bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 9.10).** STATUS bit 2 không
   còn là cờ: trên breakout v2 cờ lead-off của chip bật cả khi tiếp xúc tốt. `ecg_lead_off` gắn
   `ecg:lead_off` khi một mẫu ECG trong `[đầu cửa sổ − 30 s, t0)` có \|mã\| ≥ 35 / 50 × 2^17
@@ -305,7 +326,7 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   config hiện hành từ 2026-11-27); `load_config` từ chối config thiếu
   chúng. Bộ sinh SYNTHETIC có đỉnh R 30 000 mã (khoảng 11 mV), không theo thang vật lý; test trôi
   đường nền đặt mức về hết thang. **Giới hạn:** quy tắc chỉ bắt tuột làm kịch biên như đã thấy; tiếp
-  xúc trở kháng cao mà không kịch biên, hay 50 Hz lớn, không bị bắt; một cú cử động rất mạnh có thể
+  xúc trở kháng cao mà không kịch biên thì từ v7 do `ecg:low_amplitude` bắt (ở trên); một cú cử động rất mạnh có thể
   bị gắn cờ dù điện cực vẫn dính. Tiêu chí thêm chỉ xét sau khi có dữ liệu G2. Test:
   `tests/test_device_features.py` (mức ngay trên và dưới ngưỡng, hai cực, biên của khoảng giữ và
   cửa sổ, khoảng trống trước cửa sổ, từ phục hồi nhanh, bit 2 một mình, gain, config thiếu khóa).

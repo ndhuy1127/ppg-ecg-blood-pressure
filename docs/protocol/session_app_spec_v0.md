@@ -1,7 +1,7 @@
 # Đặc tả ứng dụng buổi đo (bản đặc tả v0; code hiện hành `session-app-v2`)
 
 > **Trạng thái: đề xuất 2026-11-26, sửa 2026-11-27; các quyết định ở mục 10 chốt 2026-11-27,
-> mục 10.2 chốt 2026-11-29, mục 10.3 chốt 2026-12-23, sửa 2026-12-24.** Code và config hiện hành: `session-app-v2`
+> mục 10.2 chốt 2026-11-29, mục 10.3 chốt 2026-12-23, sửa 2026-12-24 và 2026-12-27.** Code và config hiện hành: `session-app-v2`
 > ([session_app_v2.json](../../configs/session_app/session_app_v2.json)). Chỗ nào mục 10.3 nói khác các
 > mục trước thì theo mục 10.3. Mọi con số và quy tắc ở đây chép từ tài liệu đã chốt (đường dẫn
 > ghi cạnh). Ứng dụng không tự đặt quy tắc khoa học mới; chỗ nào protocol hay SAP chưa rõ thì ghi ở
@@ -189,8 +189,8 @@ thấy (thêm 2026-12-23). Manifest chỉ lấy hash của phần hộp thư mà
   - mã LED đã khóa có hiệu lực (`0xD3` báo xong, `0xD2` mang đúng mã);
   - đã nghỉ ≥ 2 phút từ `cuff_end` trước (protocol 6.2);
   - còn trong số lần bơm cho phép (mục 6.5).
-- **Lỗi lắp đặt** (nhắc, không chặn): ECG tuột điện cực (|thô| ≥ 35 mV, quy tắc chốt 2026-11-24),
-  khoảng trống packet, PPG chạm trần ADC. Protocol mục 11 cho phép xem tín hiệu và chỉnh dây **trước**
+- **Lỗi lắp đặt** (nhắc, không chặn): ECG tuột điện cực (|thô| ≥ 35 mV, quy tắc chốt 2026-11-24), ECG
+  không thấy QRS (thêm 2026-12-27, mục 10.3 điểm 50), khoảng trống packet, PPG chạm trần ADC. Protocol mục 11 cho phép xem tín hiệu và chỉnh dây **trước**
   khi bắt đầu đếm giờ của lượt, nên các lỗi này được xử lý trước lúc đếm, không phải lúc sắp bấm cuff.
 - **Đèn mô tả** (chốt 2026-11-27, khớp protocol mục 11): cử động từ IMU, tuột điện cực, bão hòa PPG.
   Đèn chỉ để người vận hành nhìn: không có chỉ báo "sẵn sàng", không chặn nút, và **không phải căn cứ
@@ -576,6 +576,7 @@ buổi 1 (mục 6.2). Phần phân tích đòi phiên 2 đạt đã sửa trong 
     - Tiếng phát ra thật phải kiểm trên laptop đo trước buổi đầu.
 30. **Đèn mô tả.** Đèn tuột điện cực (|thô| ≥ 35 mV trong 10 s) và đèn bão hòa PPG (> 5 % mẫu
     chạm trần trong 10 s) hiện ở mọi chế độ. Đèn không chặn thao tác nào và không là căn cứ đo lại.
+    Đèn ECG không thấy QRS: mục 10.3 điểm 50.
 31. **Sau buổi:** `software/session_app/after.py`, gọi từ ứng dụng hoặc từ
     `scripts/finalize_session.py`. Các bước:
     1. kiểm manifest. Bản ghi không có manifest (logger dừng bất thường) được giữ, phải được khai là
@@ -713,6 +714,15 @@ M1, M2 đã bị bỏ. Điểm 35, 39, 42, 48 và 49 sửa ngày 2026-12-24, cà
     buổi. Bị báo là: `t0` đã đánh dấu nhầm hay không được nhận; sự kiện đã gán cho lượt khác, kể cả lượt
     đã hủy và vì thế không có dòng nào trong nhật ký cuff; mã 4 của nút khác. Sự kiện mà ứng dụng không
     gán cho lượt nào, ví dụ `t0` bấm hai lần, thì lần sửa vẫn dùng được.
+50. **Đèn ECG không thấy QRS (thêm 2026-12-27).** Một dòng chữ trắng nền đỏ dưới phần trạng thái, ở mọi chế
+    độ: "ECG: KHÔNG THẤY QRS (nhịp cao … mV, cần từ 0.15 mV). Kiểm điện cực và đầu bấm cáp".
+    - Mỗi giây tính lại trên 10 s gần nhất, bằng đúng hàm và ngưỡng của cờ `ecg:low_amplitude` trong config
+      ingest ([SQI v1](sqi_specification_v1.md) mục 3.3), nên đèn và cờ không lệch quy tắc. Cờ thì tính trên
+      cửa sổ 30 s trước `t0`, nên ở sát ngưỡng hai bên vẫn có thể khác nhau.
+    - Có dấu hiệu tuột điện cực thì dòng này chỉ báo tuột điện cực. ECG chưa đủ 9 s mẫu hợp lệ, hay cử động
+      che mất nhịp (dưới 5 nhịp), thì để trống. Để trống không có nghĩa là ECG tốt.
+    - Đèn chỉ nhắc, như điểm 30: không chặn nút nào và không là căn cứ đo lại. Thấy đỏ trước khi đếm giờ của
+      lượt thì kiểm điện cực và cáp (mục 6.1).
 
 ## 11. Kiểm thử
 

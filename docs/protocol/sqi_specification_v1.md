@@ -1,7 +1,7 @@
 # Đặc tả SQI v1: chất lượng tín hiệu của một lần đo cuff
 
 > **Trạng thái: cấu trúc cờ và cách dùng chốt 2026-11-12; danh sách cờ theo
-> `device-features-v6`, sửa 2026-12-23; ngưỡng chưa khóa, khóa theo mục 6.** Gộp các quyết định
+> `device-features-v7`, sửa 2026-12-27; ngưỡng chưa khóa, khóa theo mục 6.** Gộp các quyết định
 > đã chốt ở
 > [protocol v0.3](protocol_outline_v0.2.md) mục 7.3, cờ `features-sqi-v2`
 > ([week04.py](../../software/feature_extraction/week04.py)) và `motion-sqi-v0`
@@ -19,6 +19,9 @@
 >   `device-features-v6`; mục 3.2 ghi cách lấy bias của gyro; mục 5 ghi vì sao tập loại giữ nguyên;
 >   mục 6 định nghĩa "bản ghi G2 của thành viên nhóm" và gộp ba phép kiểm K3–K5 của protocol; mục 7,
 >   8 theo code.
+> - **Sửa 2026-12-27 (chốt):** mục 3.3 thêm `ecg:low_amplitude` (ECG không thấy QRS) của
+>   `device-features-v7`; mục 5 ghi vì sao cờ này không vào tập loại; mục 6 thêm phép kiểm để khóa
+>   ngưỡng của nó.
 
 ## 1. Vai trò của SQI trong phân tích
 
@@ -107,6 +110,7 @@ Lấy từ STATUS và nội dung packet của Packet Schema V0.2 trong cửa s�
 | `ecg:timing_unverified` (thêm 2026-11-21, `device-features-v2`) | Có packet ECG mà A10 gắn cờ hoặc chưa chấm được (10 s đầu mỗi chuỗi), [kế hoạch đo đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 11.2, 11.4 | Bất kỳ; cửa sổ **không tính PAT**, đặc trưng PPG vẫn tính |
 | `ecg:afe_error` (thêm 2026-11-21, `device-features-v2`) | Có packet ECG mang STATUS bit 3 (lỗi đọc AFE, gồm lỗi kiểm tốc độ của chế độ FIFO) | Bất kỳ; cửa sổ **không tính PAT**, đặc trưng PPG vẫn tính |
 | `ecg:absent` | Không có mẫu ECG nào trong cửa sổ | Bất kỳ; không có PAT, HR và RMSSD từ ECG; đặc trưng PPG vẫn tính |
+| `ecg:low_amplitude` (thêm 2026-12-27, `device-features-v7`) | ECG không thấy QRS: nhịp trung vị của cửa sổ, sau khi chặn 50 Hz, lệch khỏi mức nền dưới 0,15 mV theo cả hai phía. Bắt trường hợp điện cực tiếp xúc kém hay đầu bấm lỏng mà tín hiệu không kịch biên, như lượt ghi 2026-12-24 ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23). Cách tính và căn cứ: [pipeline](device_session_pipeline.md) mục 3.4. Dưới 5 nhịp thì không kết luận và không gắn cờ này; phép xét hướng, vốn đòi 10 nhịp, vẫn áp dụng. Số đo ở `hardware_quality.ecg_amplitude_mv` | 0,15 mV, bản nháp; coi như **không có ECG**: không có đỉnh R, PAT, HR và RMSSD từ ECG, không xét hướng; đặc trưng PPG vẫn tính |
 | `ecg:fast_recovery` (2026-12-10, `device-features-v5`) | Trong cửa sổ, hay trong đoạn đệm mà bộ lọc dùng, có mẫu ECG mang ETAG hồi phục nhanh (001, 011): điện áp của mẫu đó không hợp lệ và được nội suy | Bất kỳ; **không tính PAT** |
 | `ecg:inverted` (thêm 2026-12-23, `device-features-v6`) | QRS hướng xuống, tức nhiều khả năng dán nhầm dây tay trái với tay phải. Quy tắc như P4 của [SAP bài 1](sap_paper1_v0.md): nhịp trung vị trong ±60 ms quanh QRS, so với mức nền trước nhịp | Bất kỳ; **không tính PAT**, không tự đảo tín hiệu. HR, RMSSD và đặc trưng PPG vẫn tính |
 | `ecg:orientation_unclear` (thêm 2026-12-23, `device-features-v6`) | Không xác định được hướng QRS: ít nhịp đủ để xét, hoặc biên độ phía nhỏ quá gần phía lớn. Ngưỡng ở khối `ecg_orientation` của config | Bất kỳ; **không tính PAT** |
@@ -146,7 +150,8 @@ này (`5_sqi_filtered_motion_known` trong báo cáo RQ1). Không có bước "ch
 
 Các cờ thêm ngày 2026-12-23 không vào tập loại (chốt cùng ngày). Cờ nào làm mất PAT hay độ rộng xung
 thì lần đo đã ra khỏi phép so sánh chính theo mục 4, nên bộ lọc này không còn gặp nó.
-`time:outside_checked_span` có endpoint riêng.
+`time:outside_checked_span` có endpoint riêng. `ecg:low_amplitude` (thêm 2026-12-27) cũng không vào tập
+loại, vì cùng lý do: lần đo mang cờ này không có PAT.
 
 ## 6. Khóa ngưỡng trên bản ghi G2 của thành viên nhóm
 
@@ -164,9 +169,12 @@ Trong đợt đó:
 3. Kiểm `shape_min_correlation` và `min_beats` trên đoạn ngồi yên.
 4. Kiểm hướng ECG: một đoạn dán đúng (không được có cờ hướng) và một đoạn đổi chỗ dây LA với RA
    (phải có `ecg:inverted`).
-5. Làm ba phép kiểm K3–K5 của [protocol](protocol_outline_v0.2.md) mục 5.4: ECG lúc thở chậm và lúc
+5. Khóa ngưỡng của `ecg:low_amplitude` (thêm 2026-12-27): một đoạn dán đúng (không được có cờ), một đoạn
+   tháo lỏng một đầu bấm (phải có cờ, hoặc có `ecg:lead_off`), một đoạn gồng tay để biết nhiễu cơ mạnh
+   lọt qua tới mức nào. Ghi số đo nhỏ nhất của từng người ở đoạn dán đúng.
+6. Làm ba phép kiểm K3–K5 của [protocol](protocol_outline_v0.2.md) mục 5.4: ECG lúc thở chậm và lúc
    tính nhẩm; ECG lúc cuff bơm; dây có kéo bo cổ tay không. Ghi kết quả vào bảng 5.4.
-6. Ghi các giá trị, ngày và commit vào file này trước buổi pilot đầu tiên.
+7. Ghi các giá trị, ngày và commit vào file này trước buổi pilot đầu tiên.
 
 Không dùng nhãn BP để chọn ngưỡng.
 
@@ -180,13 +188,15 @@ Báo cáo RQ1 có cả hai từ 2026-12-23: `counts.flags` đếm cờ trên m�
 người bị loại (trừ người pilot), vì tín hiệu kém chính là một lý do bị loại; `abs_delta_bp` cho tứ
 phân vị của |ΔBP| ở nhóm bị bỏ và nhóm được giữ.
 
-## 8. Code (cập nhật 2026-12-23)
+## 8. Code (cập nhật 2026-12-27)
 
 - Đã có (2026-11-14): cờ mục 3.3 tính theo cửa sổ của từng `event_id` từ output của logger
   (`hardware_flags`, `led_lock_status` trong `software/device/features.py`) và gộp vào bảng mức
   lần đo (`cuff_row`); [pipeline thiết bị](device_session_pipeline.md) mục 3.
 - Cờ cử động có từ 2026-12-23: ingest đọc sáu kênh IMU, `software/device/motion.py` chấm từng cửa
   sổ, bias ghi ở `gyro_bias` của `session_summary.json`.
+- `ecg:low_amplitude` có từ 2026-12-27; ứng dụng buổi đo báo đỏ theo cùng phép đo và cùng ngưỡng trên
+  10 s gần nhất ([đặc tả ứng dụng](session_app_spec_v0.md) mục 10.3 điểm 50).
 - Mọi cờ của mục 3.2 và 3.3 có test SYNTHETIC (`tests/test_device_features.py`,
   `tests/test_device_motion.py`, `tests/test_device_ingest.py`, `tests/test_session_app_after.py`).
 - Còn lại: kiểm mọi cờ trên bản ghi G2 của thành viên nhóm (mục 6).

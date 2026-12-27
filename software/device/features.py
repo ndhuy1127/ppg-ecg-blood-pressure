@@ -21,7 +21,7 @@ not locked (SQI v1: locked on G2). BP is never read here.
 from dataclasses import replace
 
 import numpy as np
-from scipy.signal import find_peaks
+from scipy.signal import filtfilt, find_peaks, iirnotch
 
 from software.data_io.live_monitor import adc_ceiling, led_codes
 from software.device import ecg_anchor_residual as a10
@@ -64,7 +64,13 @@ from software.signal_processing.pat_validity import (
 # scripts/device_session.py) and time:outside_checked_span, for a window that is not
 # wholly inside the time since MCU start over which the ECG-PPG offset was checked
 # (SAP v1 endpoint 15).
-VERSION = "device-features-v6"
+# v7 (2026-12-27): ecg:low_amplitude. An ECG without a QRS (electrodes on, but a clip or
+# the plug without contact) stays far under the lead-off level, and the peak finder then
+# takes noise for R and gives a PAT (bring-up report 12.23; SYNTHETIC check of that
+# date). When the median beat of the window is under ecg_amplitude.min_mv
+# (ecg_amplitude_mv), its ECG counts as missing: no R, so no PAT, HR or RMSSD, and no
+# direction. The PPG features are computed as on every cuff.
+VERSION = "device-features-v7"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
 # of that date (200 sps, 0.5-8 Hz order 2): filtering the cut window alone moved
@@ -77,14 +83,16 @@ LOCK_NOT_HELD = ("no_lock_metadata", "not_applied", "applied_after_window_start"
                  "state_unverified", "codes_differ")
 # A10 states of an ECG packet that leave its anchor unchecked or failed.
 A10_NOT_OK = ("flagged", "not_yet_scored")
-# Flags that stop PAT for a window (sync_10min_test_plan.md section 11.4; the last
-# three from v6).
+# Flags that stop PAT for a window (sync_10min_test_plan.md section 11.4; direction and
+# setup from v6, amplitude from v7).
 ECG_TIMING_FLAGS = ("ecg:timing_unverified", "ecg:afe_error")
 ORIENTATION_FLAGS = {"inverted": "ecg:inverted", "unclear": "ecg:orientation_unclear"}
 SETUP_FLAG = "pat:latency_setup_differs"
+LOW_AMPLITUDE = "low_amplitude"   # issue of the ECG channel, so its flag is "ecg:" + it
+LOW_AMPLITUDE_FLAG = f"ecg:{LOW_AMPLITUDE}"
 TIME_SPAN_FLAG = "time:outside_checked_span"
 PAT_BLOCKING_FLAGS = (*ECG_TIMING_FLAGS, "ecg:lead_off", "ecg:fast_recovery",
-                      *ORIENTATION_FLAGS.values(), SETUP_FLAG)
+                      *ORIENTATION_FLAGS.values(), SETUP_FLAG, LOW_AMPLITUDE_FLAG)
 # MAX30001 CNFG_ECG (0x15) ECG_GAIN, D17:D16 (p. 53): the full scale of
 # sqi_hardware.ecg_full_scale_mv (50 mV = VREF 1 V / 20 V/V) holds for code 00 only.
 ECG_GAIN_SHIFT, ECG_GAIN_20 = 16, 0
@@ -99,6 +107,9 @@ PAT_FOOT_KEYS = ("method", "rise_min_fraction", "ambiguous_fraction", "search_s"
 ORIENTATION_KEYS = ("method", "min_beats", "max_ratio", "beat_half_window_s",
                     "baseline_window_s")
 ORIENTATION_METHOD = "median-beat-v1"
+AMPLITUDE_KEYS = ("method", "min_mv", "min_beats", "notch_hz", "notch_q", "trim_s",
+                  "beat_half_window_s", "baseline_window_s")
+AMPLITUDE_METHOD = "median-beat-notch-v1"
 FOOT_STATUSES = ("ok", "out_of_range", "no_rise", "ambiguous", "edge")
 # features-sqi-v2 flags of its own R-foot pairing: kept apart as legacy diagnostics,
 # since the cuff's PAT comes from the R-anchored feet (v4).
@@ -217,8 +228,8 @@ def load_config(config):
     """(SignalConfig, PatRules) from a device session config (the current one is
     ``configs/data/device_session_v2.json``; v1 has the same signal keys); refuses a
     config without the lead-off keys of device-features-v3, the ``pat_foot`` block
-    of device-features-v4 or the ``ecg_orientation`` and ``checked_time_span`` blocks of
-    device-features-v6."""
+    of device-features-v4, the ``ecg_orientation`` and ``checked_time_span`` blocks of
+    device-features-v6 or the ``ecg_amplitude`` block of device-features-v7."""
     missing = [k for k in LEAD_OFF_KEYS if k not in config.get("sqi_hardware", {})]
     if missing:
         raise ValueError(f"sqi_hardware lacks {missing} (device-features-v3, "
@@ -236,33 +247,28 @@ def load_config(config):
     if not {"start_us", "end_us"} <= set(config.get("checked_time_span", {})):
         raise ValueError("checked_time_span needs start_us and end_us "
                          "(device-features-v6, 2026-12-23)")
+    amplitude = config.get("ecg_amplitude", {})
+    missing = [k for k in AMPLITUDE_KEYS if k not in amplitude]
+    if missing or amplitude.get("method") != AMPLITUDE_METHOD:
+        raise ValueError(f"ecg_amplitude needs {list(AMPLITUDE_KEYS)} with method "
+                         f"{AMPLITUDE_METHOD} (device-features-v7, 2026-12-27)")
     return SignalConfig(**config["signal"]), PatRules(**config["pat_validity"])
 
 
-def ecg_orientation(values, fs_hz, signal, rules):
-    """``(state, ratio, beats)`` of the QRS in a prepared ECG window (v6): state
-    ``upright``, ``inverted`` or ``unclear``.
-
-    The rule is P4 of docs/protocol/sap_paper1_v0.md, written apart so that a change
-    in paper 1 never changes a device table (tests compare the two): QRS candidates
-    are peaks of the energy of the derivative, which does not see the sign; the
-    median beat within ``beat_half_window_s`` of them, taken from the median level of
-    ``baseline_window_s`` before each, points where its larger excursion goes.
-    ``unclear``: fewer than ``min_beats`` whole beats, or a smaller excursion above
-    ``max_ratio`` of the larger. Swapped arm leads turn the ECG over, and the search
-    for a maximum then takes S or Q for R (about 30 ms late on SYNTHETIC beats)
-    without any other sign. The signal is never turned here: with the leads on the
-    right arms a QRS that points down is an ECG where the largest upward peak need
-    not be R."""
-    x = np.asarray(values, dtype=float)
+def _median_beat(x, fs_hz, signal, rules):
+    """``(median beat, beats)`` of a prepared ECG ``x``. QRS candidates are peaks of the
+    energy of the derivative, which does not see the sign; each beat runs
+    ``beat_half_window_s`` to both sides of its candidate, measured from the median level
+    of ``baseline_window_s`` before it. The beat is None with fewer than ``min_beats``
+    whole beats."""
     width = max(1, int(round(signal.r_energy_window_s * fs_hz)))
     if len(x) <= width:
-        return "unclear", None, 0
+        return None, 0
     energy = np.convolve((np.diff(x, prepend=x[0]) * fs_hz) ** 2,
                          np.ones(width) / width, mode="same")
     scale = np.quantile(energy, 0.95) - np.quantile(energy, 0.05)
     if scale <= 0:
-        return "unclear", None, 0
+        return None, 0
     found, _ = find_peaks(energy, prominence=signal.prominence_fraction * scale,
                           distance=max(1, int(np.ceil(signal.refractory_s * fs_hz))))
     low, high = (int(round(s * fs_hz)) for s in rules["baseline_window_s"])
@@ -270,15 +276,53 @@ def ecg_orientation(values, fs_hz, signal, rules):
     beats = [x[i - half:i + half + 1] - np.median(x[i + low:i + high + 1])
              for i in found if i + low >= 0 and i + half < len(x)]
     if len(beats) < rules["min_beats"]:
-        return "unclear", None, len(beats)
-    beat = np.median(beats, axis=0)
+        return None, len(beats)
+    return np.median(beats, axis=0), len(beats)
+
+
+def ecg_amplitude_mv(values_mv, fs_hz, signal, rules):
+    """``(size of the QRS in mV, beats)`` of a prepared ECG window in mV (v7): the
+    largest excursion, up or down, of its median beat. None with fewer than ``min_beats``
+    beats: an artefact larger than the beats hides them, and nothing is said about
+    their size.
+
+    First a zero-phase notch at ``notch_hz``: the 40 Hz low-pass leaves about 0.3 of the
+    mains hum, which can be larger than a QRS. Then ``trim_s`` is cut at both ends, where
+    the filters ring. Noise has no common shape under its peaks, so its median beat is
+    small even where single peaks are not. The light of the session app uses this
+    function on its last 10 s (session_app/live.py)."""
+    x = np.asarray(values_mv, dtype=float)
+    trim = int(round(rules["trim_s"] * fs_hz))
+    if len(x) <= 2 * trim + fs_hz * signal.r_energy_window_s:
+        return None, 0
+    x = filtfilt(*iirnotch(rules["notch_hz"], rules["notch_q"], fs=fs_hz), x)
+    beat, count = _median_beat(x[trim:len(x) - trim], fs_hz, signal, rules)
+    return (None if beat is None else float(np.max(np.abs(beat)))), count
+
+
+def ecg_orientation(values, fs_hz, signal, rules):
+    """``(state, ratio, beats)`` of the QRS in a prepared ECG window (v6): state
+    ``upright``, ``inverted`` or ``unclear``.
+
+    The rule is P4 of docs/protocol/sap_paper1_v0.md, written apart so that a change
+    in paper 1 never changes a device table (tests compare the two): the median beat
+    (``_median_beat``) points where its larger excursion goes.
+    ``unclear``: fewer than ``min_beats`` whole beats, or a smaller excursion above
+    ``max_ratio`` of the larger. Swapped arm leads turn the ECG over, and the search
+    for a maximum then takes S or Q for R (about 30 ms late on SYNTHETIC beats)
+    without any other sign. The signal is never turned here: with the leads on the
+    right arms a QRS that points down is an ECG where the largest upward peak need
+    not be R."""
+    beat, count = _median_beat(np.asarray(values, dtype=float), fs_hz, signal, rules)
+    if beat is None:
+        return "unclear", None, count
     up, down = max(0.0, float(beat.max())), max(0.0, float(-beat.min()))
     if up == down:
-        return "unclear", 1.0, len(beats)
+        return "unclear", 1.0, count
     ratio = min(up, down) / max(up, down)
     if ratio > rules["max_ratio"]:
-        return "unclear", ratio, len(beats)
-    return ("upright" if up > down else "inverted"), ratio, len(beats)
+        return "unclear", ratio, count
+    return ("upright" if up > down else "inverted"), ratio, count
 
 
 def latency_setup_problems(session, metadata, config):
@@ -578,6 +622,10 @@ def window_features(cuff, series, packets, session, config, identity):
     function for this device session). Every PPG colour is processed;
     ``pat_ppg_color`` names the one reported as the cuff's PAT.
 
+    v7: an ECG whose median beat is under ``ecg_amplitude.min_mv`` has no QRS; it gives
+    no fiducial (``upstream_issues``), so no PAT, HR or RMSSD, and its direction is not
+    judged (``ecg_orientation`` None).
+
     v6: a DEVICE window on another setup than the one L was measured on is cut, and
     its features computed, on the axis without L (``session_ingest.without_latency``)
     and gets no PAT.
@@ -639,9 +687,18 @@ def window_features(cuff, series, packets, session, config, identity):
         pads[s.name] = None if ecg_prepared is None else ecg_prepared[1]
         # An ECG with an issue of its own (gap, flat, too short) gives no R anyway.
         if ecg_prepared is not None and not fd.prepare(ecg_prepared[0], plain, "ecg")[2]:
-            state, ratio, beats = ecg_orientation(
-                ecg_prepared[0].values, ecg_prepared[0].fs_hz, signal,
-                config["ecg_orientation"])
+            values, fs_hz = ecg_prepared[0].values, ecg_prepared[0].fs_hz
+            size_mv, beats = ecg_amplitude_mv(
+                values * config["sqi_hardware"]["ecg_full_scale_mv"] / (1 << 17), fs_hz,
+                signal, config["ecg_amplitude"])
+            hw_quality.update(ecg_amplitude_mv=size_mv, ecg_amplitude_beats=beats)
+            state, ratio, beats = None, None, None
+            if size_mv is not None and size_mv < config["ecg_amplitude"]["min_mv"]:
+                ecg_issues = [LOW_AMPLITUDE]
+                hw_flags = sorted({*hw_flags, LOW_AMPLITUDE_FLAG})
+            else:
+                state, ratio, beats = ecg_orientation(values, fs_hz, signal,
+                                                      config["ecg_orientation"])
             hw_quality.update(ecg_orientation=state, ecg_orientation_ratio=ratio,
                               ecg_orientation_beats=beats)
             if state in ORIENTATION_FLAGS:

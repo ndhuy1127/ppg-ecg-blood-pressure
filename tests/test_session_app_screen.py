@@ -4,14 +4,17 @@ import ast
 import json
 import re
 import time
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from scripts import session_app
 from software.device import session_ingest as si
 from software.session_app import prep
+from software.session_app.live import ECG_MV_PER_CODE
 from software.session_app.visit import NeedsConfirmation, Visit, VisitError
 from tests.device_fixtures import cuff_row, latency_files, write_cuff_log
 
@@ -265,6 +268,43 @@ def test_typed_values_go_with_a_cancelled_attempt(core, root, monkeypatch):
     core.act("abort", reason="MCU restart", inflated=False)
     redraw(root)
     assert entry["SBP"].get() == ""
+
+
+def test_the_ecg_line_is_red_while_no_qrs_shows(core, root):
+    session_app.build_window(core, root)
+    line = next(w for w in widgets(root) if w.winfo_class() == "Label"
+                and "12 bold" in str(w.cget("font")) and w.cget("text") == ""
+                and w.winfo_manager())
+    plain = line.cget("background")
+    core.live.feed = lambda chunk: []          # the demo device would refill the buffer
+    core.live.fs_hz[0xE1] = 512.0
+
+    def shown(mv, seconds=1.5):                # the ECG is measured once per second
+        core.live.buffers[0xE1] = deque(mv / ECG_MV_PER_CODE, maxlen=5120)
+        core.t = core.link.t = core.now() + seconds
+        redraw(root)
+        return line.cget("text"), line.cget("background")
+    noise = np.random.default_rng(1227).normal(0, 0.04, 5120)
+    text, background = shown(6.3 + noise)
+    assert "KHÔNG THẤY QRS" in text and background == "#b00020"
+    text, background = shown(np.full(5120, -41.0) + noise)
+    assert "tuột điện cực" in text and background == "#b00020"
+    t = np.arange(5120) / 512.0
+    beats = sum(np.exp(-0.5 * ((t - r) / 0.012) ** 2) for r in np.arange(0.4, 10, 0.8))
+    assert shown(6.3 + 0.6 * beats + noise) == ("", plain)
+    assert core.visit.open_attempt is None     # a light only: it opens and blocks nothing
+
+
+def test_text_of_the_ecg_line():
+    text = session_app.ecg_light_text
+    assert text(False, 0.02, 0.15) == (
+        "ECG: KHÔNG THẤY QRS (nhịp cao 0.02 mV, cần từ 0.15 mV). "
+        "Kiểm điện cực và đầu bấm cáp")
+    # At the limit, above it, or when the size cannot be judged: nothing.
+    assert [text(False, mv, 0.15) for mv in (0.15, 0.6, None)] == [""] * 3
+    # An electrode off says why there is no QRS either: one message, not two.
+    assert text(True, 0.02, 0.15) == text(True, None, 0.15) == (
+        "ECG: có thể tuột điện cực (10 s gần nhất)")
 
 
 def redraw(root):                      # the window redraws every 50 ms

@@ -40,6 +40,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from software.device.features import load_config as load_feature_config  # noqa: E402
 from software.device.session_index import RECORDING  # noqa: E402
 from software.session_app import led as ledcal  # noqa: E402
 from software.session_app import prep  # noqa: E402
@@ -281,6 +282,19 @@ def rate_text(rates, config):
                 off.append(name)
     return ("Tốc độ đo được (mẫu/s): " + "   ".join(parts) if parts else "",
             f"TỐC ĐỘ LẤY MẪU LỆCH: {', '.join(off)}" if off else "")
+
+
+def ecg_light_text(lead_off, size_mv, min_mv):
+    """Red line under the status text (spec 6.1): an electrode off, or an ECG of the
+    last 10 s without a visible QRS (``LiveStream.ecg_size_mv`` under the limit of the
+    analysis, which then gives that window no PAT). Empty otherwise, also when the size
+    cannot be judged. It blocks nothing and is no reason to repeat a cuff."""
+    if lead_off:
+        return "ECG: có thể tuột điện cực (10 s gần nhất)"
+    if size_mv is not None and size_mv < min_mv:
+        return (f"ECG: KHÔNG THẤY QRS (nhịp cao {size_mv:.2f} mV, cần từ {min_mv:.2f} mV). "
+                "Kiểm điện cực và đầu bấm cáp")
+    return ""
 
 
 def checked_span_text(device_us, ingest):
@@ -940,6 +954,7 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
 
     visit = core.visit
     ingest = prep.load_json(REPO / prep.INGEST_CONFIG)
+    ecg_signal, ecg_rule = load_feature_config(ingest)[0], ingest["ecg_amplitude"]
     title = {"demo": " — DEMO (SYNTHETIC)", "bringup": " — bring-up",
              "participant": " — NGƯỜI THAM GIA"}[core.mode]
     root.title(f"Buổi đo {visit.subject_id} {visit.session_id}{title}")
@@ -960,6 +975,10 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
     lights = tk.StringVar()
     tk.Label(right, textvariable=lights, font=("Segoe UI", 11, "bold"),
              foreground="#8a4b00").pack(anchor="w")
+    # Always packed, so the graphs do not jump when the line comes and goes.
+    ecg_line = tk.Label(right, text="", font=("Segoe UI", 12, "bold"), anchor="w")
+    ecg_line.pack(fill="x")
+    ecg_colors = {False: (ecg_line.cget("background"), "black"), True: ("#b00020", "white")}
     figure = Figure(figsize=(9, 5.5), dpi=90)
     axes = figure.subplots(4, 1, sharex=True)
     names = ("ECG", "PPG xanh", "PPG đỏ / IR", "|gia tốc|")
@@ -1308,6 +1327,7 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         show_calibration()
 
     last_draw, last_scale = [0.0], [0.0]
+    ecg_size = {"at": 0.0, "mv": None}
     alive = [True]
     axes[0].set_xlim(-10, 0)
     owner = (0, 1, 2, 3, 2)
@@ -1380,9 +1400,13 @@ def build_window(core, root, on_finished=None):  # pragma: no cover - drawing on
         text.extend(core.log_lines[-3:])
         status.set("\n".join(text))
         light = core.live.lights()
-        lights.set(("Có thể tuột điện cực ECG (10 s gần nhất)   " if light["lead_off"]
-                    else "") + (f"PPG bão hòa: {', '.join(light['saturated'])}"
-                                if light["saturated"] else ""))
+        lights.set(f"PPG bão hòa: {', '.join(light['saturated'])}"
+                   if light["saturated"] else "")
+        if now - ecg_size["at"] >= 1.0:
+            ecg_size.update(at=now, mv=core.live.ecg_size_mv(ecg_signal, ecg_rule))
+        line = ecg_light_text(light["lead_off"], ecg_size["mv"], ecg_rule["min_mv"])
+        background, foreground = ecg_colors[bool(line)]
+        ecg_line.configure(text=line, background=background, foreground=foreground)
         if pace["started"] is not None:
             elapsed = core.now() - pace["started"]
             at = breathing.phase_at(elapsed, core.config["breathing"])

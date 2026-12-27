@@ -60,6 +60,7 @@
 >   nhật.
 > - **Sửa 2026-12-24 (chốt):** mục 2 ghi rõ ngưỡng bỏ M1, M2 xét trên mọi số M0 đã gõ, riêng cho SBP và
 >   DBP, và một lần sửa nhãn tính là "sau khi ingest" từ lúc nào.
+> - **Sửa 2026-12-27 (chốt):** mục 10 ghi rõ ECG không thấy QRS tính là mất ECG.
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -809,7 +810,11 @@ Theo protocol mục 10, khóa lại ở đây:
 
 - **Mất nhãn cuff:** lần đo bị hủy. Không điền nhãn.
 - **Mất ECG nhưng PPG đạt:** ra khỏi phép so sánh chính; vẫn vào PPG-only trên mọi lần đo
-  (endpoint phụ 3). Báo tỷ lệ theo người.
+  (endpoint phụ 3). Báo tỷ lệ theo người. **Thêm 2026-12-27:** ECG không thấy QRS (cờ
+  `ecg:low_amplitude`, [SQI v1](sqi_specification_v1.md) mục 3.3) cũng là mất ECG, nên lần đo đó không
+  có PAT, HR và RMSSD từ ECG. Trước đó bộ tìm đỉnh có thể lấy nhiễu làm đỉnh R và cho ra một số PAT
+  không ứng với nhịp tim nào. Quy tắc chỉ nhìn ECG, không nhìn PAT hay huyết áp. Ngưỡng 0,15 mV là bản
+  nháp, khóa cùng các ngưỡng SQI khác trước buổi pilot đầu tiên.
 - **Mất PPG:** ra khỏi mọi mô hình có PPG.
 - **Lượt bị dừng vì an toàn:** đã có nhãn đầy đủ thì giữ; endpoint phụ 7 bỏ các lượt này.
 - **Người chỉ có phiên 1:** không đạt chuẩn, không vào RQ1; báo số người và lý do.

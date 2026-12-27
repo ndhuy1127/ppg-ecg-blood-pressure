@@ -637,6 +637,128 @@ def test_config_without_the_direction_block_is_refused():
         fe.load_config(old)
 
 
+# device-features-v7 (2026-12-27): an ECG without a visible QRS counts as missing.
+AMPLITUDE = CONFIG["ecg_amplitude"]
+CODES_PER_MV = 2**17 / 50.0
+
+
+def _ecg_in_mv(monkeypatch, r_mv, noise_mv=0.04, dc_mv=6.3):
+    """ECG of the generator in mV; the defaults are the flat ECG of bring-up report
+    12.23 (6.3 mV of DC; white noise that leaves an SD of about 0.015 mV after the
+    filter)."""
+    from software.device import synthetic_session as syn
+
+    def ecg(t, beats, rng, spec):
+        mv = dc_mv + r_mv * _beats(t, beats) + rng.normal(0, noise_mv, t.size)
+        return (np.round(mv * CODES_PER_MV).astype(int) & 0x3FFFF) << 6
+    monkeypatch.setattr(syn, "_ecg", ecg)
+
+
+def test_ecg_without_a_qrs_counts_as_missing(tmp_path, monkeypatch):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),))
+    _ecg_in_mv(monkeypatch, 0.6)
+    good, chosen, _, _ = _run(tmp_path / "good", spec)
+    assert good["hardware_flags"] == [] and chosen["pat_validity"]["n_valid"] >= 30
+    # Of the filtered ECG: the 40 Hz low-pass takes about 15 % off this narrow QRS.
+    assert 0.45 < good["hardware_quality"]["ecg_amplitude_mv"] < 0.6
+    ppg = {k: v for k, v in chosen["features"].items() if k.startswith("ppg_")}
+
+    _ecg_in_mv(monkeypatch, 0.0)
+    flat, chosen, _, _ = _run(tmp_path / "flat", spec)
+    # Far under the lead-off level: nothing else says that there is no ECG.
+    assert flat["hardware_flags"] == ["ecg:low_amplitude"]
+    assert flat["hardware_quality"]["ecg_max_abs_mv"] < 7
+    assert flat["hardware_quality"]["ecg_amplitude_mv"] < AMPLITUDE["min_mv"] / 5
+    assert flat["hardware_quality"]["ecg_orientation"] is None
+    _no_pat_but_ppg(flat, chosen, "ecg:low_amplitude")
+    assert {k: v for k, v in chosen["features"].items() if k.startswith("ppg_")} == ppg
+    assert "ecg:low_amplitude" in chosen["flags"]
+    cuff = {"event_id": "E01", "phase": "M0", "status": "valid", "safety_stop": False,
+            "led_readjusted": False, "pilot": False, "sbp_mmhg": 120.0, "dbp_mmhg": 80.0}
+    identity = {"subject_id": None, "session_id": None, "recording": "rec",
+                "source_type": "SYNTHETIC"}
+    row = fe.cuff_row(cuff, flat, identity, "green")
+    assert [row[k] for k in ("pat_ms", "ecg_hr_bpm", "ecg_rmssd_ms")] == [None] * 3
+    assert row["ppg_hr_bpm"] is not None
+    assert row["flags"].split(";").count("ecg:low_amplitude") == 1
+
+    # What the rule keeps out: without it the noise has "R peaks" and a heart rate.
+    loose = copy.deepcopy(CONFIG)
+    loose["ecg_amplitude"]["min_mv"] = 0.0
+    _, chosen, _, _ = _run(tmp_path / "loose", spec, config=loose)
+    assert len(chosen["fiducials"]["r_times_s"]) > 20
+    assert chosen["features"]["ecg_hr_bpm"] is not None
+
+
+@pytest.mark.parametrize(("r_mv", "kept"), [(0.10, False), (0.25, True)])
+def test_small_qrs_is_kept_down_to_the_limit(tmp_path, monkeypatch, r_mv, kept):
+    _ecg_in_mv(monkeypatch, r_mv, noise_mv=0.015)
+    result, chosen, truth, _ = _run(tmp_path, SessionSpec(duration_s=80,
+                                                          events=((1, 70.0),)))
+    assert ("ecg:low_amplitude" in result["hardware_flags"]) is not kept
+    if kept:
+        assert result["hardware_flags"] == []
+        assert np.median(np.abs(_pat_errors(chosen, truth))) <= FILTERED_PAT_MS + 1
+    else:
+        assert chosen["features"]["ecg_hr_bpm"] is None
+
+
+@pytest.mark.parametrize(("size", "flagged"), [
+    (0.1499, True), (0.15, False), (0.0, True), (None, False)])
+def test_only_a_size_under_the_limit_flags(tmp_path, monkeypatch, size, flagged):
+    monkeypatch.setattr(fe, "ecg_amplitude_mv", lambda *a: (size, 7))
+    result, _, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),)))
+    assert ("ecg:low_amplitude" in result["hardware_flags"]) == flagged
+    quality = result["hardware_quality"]
+    assert (quality["ecg_amplitude_mv"], quality["ecg_amplitude_beats"]) == (size, 7)
+    assert quality["ecg_orientation"] == (None if flagged else "upright")
+
+
+def _size(r_mv, noise_mv=0.0, hum_mv=0.0, hum_hz=50.0, seconds=30.0, rr=0.8, sign=1,
+          seed=20261227):
+    t = np.arange(0, seconds, 1 / 512.0)
+    x = r_mv * _beats(t, np.arange(0.5, seconds, rr), sign) + 6.3
+    x += hum_mv * np.sin(2 * np.pi * hum_hz * t + 0.7)
+    x += np.random.default_rng(seed).normal(0, noise_mv, t.size)
+    values, _, issues, _ = fe.fd.prepare(fe.Channel(x, 512.0, "mV", None), SIGNAL, "ecg")
+    assert issues == []
+    return fe.ecg_amplitude_mv(values, 512.0, SIGNAL, AMPLITUDE)
+
+
+def test_size_of_the_qrs():
+    clean, beats = _size(0.5)
+    assert 0.8 < clean / 0.5 < 1.0 and beats >= 30  # the size of the filtered QRS
+    assert _size(0.5, sign=-1)[0] == pytest.approx(clean, abs=0.01)
+    assert _size(0.25)[0] == pytest.approx(clean / 2, rel=0.01)
+    # Noise alone stays under the limit, also where single peaks are far above it.
+    for noise in (0.015, 0.05, 0.1):
+        assert _size(0.0, noise_mv=noise)[0] < AMPLITUDE["min_mv"] / 2
+    # Mains hum many times the QRS neither passes for one nor hides one, also when the
+    # mains is off 50 Hz.
+    for hz in (49.8, 50.0, 50.2):
+        assert _size(0.0, 0.015, hum_mv=10.0, hum_hz=hz)[0] < AMPLITUDE["min_mv"]
+        assert _size(0.3, 0.015, hum_mv=10.0, hum_hz=hz)[0] == pytest.approx(
+            _size(0.3, 0.015)[0], abs=0.02)
+
+
+def test_size_needs_enough_beats():
+    # The first and the last second are left out: beats at 1.5, 2.5, ... of 7 s.
+    assert _size(0.5, seconds=7.0, rr=1.0)[1] == AMPLITUDE["min_beats"] == 5
+    assert _size(0.5, seconds=6.0, rr=1.0) == (None, 4)
+    assert _size(0.5, seconds=2.0) == (None, 0)
+    assert fe.ecg_amplitude_mv(np.zeros(5000), 512.0, SIGNAL, AMPLITUDE) == (None, 0)
+
+
+def test_config_without_the_amplitude_block_is_refused():
+    for change in (lambda c: c.pop("ecg_amplitude"),
+                   lambda c: c["ecg_amplitude"].pop("trim_s"),
+                   lambda c: c["ecg_amplitude"].update(method="other")):
+        old = copy.deepcopy(CONFIG)
+        change(old)
+        with pytest.raises(ValueError, match="ecg_amplitude needs.*device-features-v7"):
+            fe.load_config(old)
+
+
 STUDY = json.loads((DEVICE_CONFIG.parent / "device_session_v2.json").read_text("utf-8"))
 
 
