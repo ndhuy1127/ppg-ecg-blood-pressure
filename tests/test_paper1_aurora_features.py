@@ -367,8 +367,14 @@ def test_the_order_is_looked_at_only_above_the_ratio_limit():
 
 
 def test_beats_that_cancel_out_give_no_direction():
-    t = np.arange(26_000) / 500.0
-    ecg = sum((-1) ** k * _qrs(t, k + 1.0, 0.02, 0.02) for k in range(50))
+    # One shape, copied upright and upside down, so that the median beat is exactly zero.
+    # A cosine taken anew for each beat leaves its last bit, which differs between CPUs.
+    # Wider than the energy window, so that every beat is found at the same sample.
+    shape = _qrs(np.arange(-30, 31) / 500.0, 0.0, 0.06, 0.06)
+    ecg = np.zeros(26_000)
+    for k in range(50):
+        ecg[500 * (k + 1) - 30 : 500 * (k + 1) + 31] = (-1) ** k * shape
+    t = np.arange(ecg.size) / 500.0
     found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, PAPER1_CONFIGS[0])
     assert (found.status, found.n_candidates) == ("ambiguous_polarity", 50)
     assert found.r_times.size == 0 and found.order_share is None
