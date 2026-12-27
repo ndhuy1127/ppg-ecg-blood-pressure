@@ -1,6 +1,6 @@
 """Reproducible analysis of controlled wrist velcro-strap repeatability runs.
 
-Bring-up tool for hardware/test_reports/2026-11-20_v1_bringup.md section 12.22.
+Bring-up tool for hardware/test_reports/2026-11-20_v1_bringup.md sections 12.22, 12.23.
 Reads a packet-logger-v3 recording with operator marks (0xC1, event code 4),
 checks post-Mark-1 packet continuity and MAX30101 LED states/chains, and scores
 two 30 s windows (+10..40 s and +40..70 s) after each mark when sufficient span
@@ -12,10 +12,18 @@ Signal units and bands:
   filtered with a zero-phase 50 Hz IIR notch (Q = 30) plus the 0.5-40 Hz
   Butterworth order-2 bandpass (zero-phase); R peaks detected via
   ``derivative_energy`` (``refractory_s = 0.35`` to match the section 12.22
-  bring-up run; note ``device_session_v2.json`` uses ``0.4``).
+  bring-up run; note ``device_session_v2.json`` uses ``0.4``). Samples whose ETAG is
+  not valid are interpolated as in the session pipeline (``features.ecg_values``).
+- A window is used for R, HR, feet and PAT only when the 99th percentile of its
+  filtered |ECG| reaches ``ECG_MIN_P99_MV``. A lead with poor contact stays far under
+  the 35 mV lead-off level, and R peaks found in its noise look like a fast heart rate
+  with a wide PAT (section 12.23: 0.037-0.078 mV; 1.104 mV in the good run of 12.22).
 - PPG Green (0xF1, 200 Hz): 18-bit ADC counts (full-scale ceiling 262 143).
   * ``green_amp``: median per-beat peak-to-peak on the 0.5-8 Hz zero-phase
-    bandpass-filtered signal over ``[R, min(R + 0.9 s, next_R))``.
+    bandpass-filtered signal over ``[R, min(R + 0.9 s, next_R))``; null without R.
+  * ``green_amp_ppg_only``: the same without the ECG, the median peak-to-peak over
+    consecutive pieces one pulse period long; the period is that of the highest
+    spectral peak of the filtered signal in 0.7-3 Hz (``ppg_hr_bpm``).
   * ``green_inband_rms``: RMS of the 0.5-8 Hz zero-phase bandpass-filtered
     signal inside the 30 s window (18-bit ADC counts).
   * ``green_inband_noise_floor_rms``: non-cardiac noise-floor estimate in
@@ -23,6 +31,7 @@ Signal units and bands:
     signal, excluding fundamental and 2nd harmonic bands (18-bit ADC counts).
   * ``green_hf_rms``: RMS of the > 10 Hz high-pass (Butterworth order 2,
     zero-phase) applied to the unfiltered raw green signal (18-bit ADC counts).
+  * A green channel with a gap or no variation gets none of these numbers, only DC.
 - Foot detection: ``fiducials.feet_after_r`` with draft ``device_session_v2``
   settings (``rise_min_fraction = 0.30``, ``ambiguous_fraction = 0.15``,
   ``search_s = 0.90``). Raw PAT still includes the ~30.1 ms FIFO sync offset;
@@ -47,6 +56,7 @@ from scipy.signal import butter, filtfilt, iirnotch, sosfiltfilt, welch
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
+from software.device import features as ft  # noqa: E402
 from software.device import session_ingest as si  # noqa: E402
 from software.signal_processing import fiducials as fd  # noqa: E402
 
@@ -69,9 +79,12 @@ ELIGIBLE_MARGIN_S = 1.0
 MIN_OK_FOR_PAT = 10
 ECG_NOTCH_HZ = 50.0
 ECG_NOTCH_Q = 30.0
+ECG_MIN_P99_MV = 0.3
+ECG_MV_PER_CODE = 1000.0 / (20.0 * (1 << 17))
 PPG_HF_HZ = 10.0
 PPG_INBAND_HZ = (0.5, 8.0)
 PPG_INBAND_BW_HZ = PPG_INBAND_HZ[1] - PPG_INBAND_HZ[0]
+PPG_RATE_HZ = (0.7, 3.0)
 DEFAULT_REFRACTORY_S = 0.35
 FOOT_RISE_MIN = 0.30
 FOOT_AMBIGUOUS = 0.15
@@ -93,17 +106,6 @@ def default_signal_config(refractory_s=DEFAULT_REFRACTORY_S):
     )
 
 
-def ecg_words_to_mv(raw_words):
-    raw_u32 = np.asarray(raw_words, dtype=np.uint32)
-    ecg_18 = (raw_u32 >> 6) & 0x3FFFF
-    ecg_signed = np.where(
-        ecg_18 >= (1 << 17),
-        ecg_18.astype(np.int32) - (1 << 18),
-        ecg_18.astype(np.int32),
-    )
-    return ecg_signed.astype(float) * (1000.0 / (20.0 * (1 << 17)))
-
-
 def _finite_float_or_none(value):
     if value is None:
         return None
@@ -114,6 +116,24 @@ def _finite_float_or_none(value):
 def _clean_after_start(series, t_start_us):
     valid = np.isfinite(series.t_us) & (series.t_us >= t_start_us)
     return series.t_us[valid] * 1e-6, series.value[valid]
+
+
+def _pulse_rate_hz(values, fs_hz):
+    """Frequency of the highest spectral peak in ``PPG_RATE_HZ``."""
+    n_fft = 8 * len(values)
+    power = np.abs(
+        np.fft.rfft((values - np.mean(values)) * np.hanning(len(values)), n_fft)
+    )
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / fs_hz)
+    band = (freqs >= PPG_RATE_HZ[0]) & (freqs <= PPG_RATE_HZ[1])
+    return float(freqs[band][np.argmax(power[band])])
+
+
+def _amp_over_periods(values, fs_hz, rate_hz):
+    """Median peak-to-peak over consecutive pieces one period long."""
+    size = int(np.ceil(fs_hz / rate_hz))
+    count = len(values) // size
+    return float(np.median(np.ptp(values[: count * size].reshape(count, size), axis=1)))
 
 
 def _estimate_inband_noise_floor(gv_w, fs_hz, hr_bpm):
@@ -170,7 +190,11 @@ def analyze_window_arrays(
     efilt, etimes, eflags, _ = fd.prepare(ech, cfg, "ecg")
     e_in = (etimes >= w_start_s) & (etimes < w_end_s)
     et_w, ef_w, eraw_w = etimes[e_in], efilt[e_in], ev_pad[e_in]
-    r_idx = fd.r_peaks(ef_w, et_w, ecg_fs_hz, cfg) if not eflags else np.array([], int)
+    ecg_p99_mv = (
+        float(np.percentile(np.abs(ef_w), 99)) if len(ef_w) and not eflags else None
+    )
+    ecg_usable = ecg_p99_mv is not None and ecg_p99_mv >= ECG_MIN_P99_MV
+    r_idx = fd.r_peaks(ef_w, et_w, ecg_fs_hz, cfg) if ecg_usable else np.array([], int)
     r_all = et_w[r_idx]
     r_in = r_all[
         (r_all >= w_start_s + ELIGIBLE_MARGIN_S)
@@ -204,32 +228,35 @@ def analyze_window_arrays(
     g_in = (gtimes_p >= w_start_s) & (gtimes_p < w_end_s)
     gt_w, gf_w, gv_w = gtimes_p[g_in], gfilt_p[g_in], gv_p[g_in]
 
-    green_inband_rms = (
-        float(np.sqrt(np.mean(gf_w**2))) if len(gf_w) else None
-    )
-    green_hf_rms = (
-        float(np.sqrt(np.mean(sosfiltfilt(sos_hf, gv_w) ** 2)))
-        if len(gv_w) > 30
-        else None
-    )
-    green_floor_rms = _estimate_inband_noise_floor(gv_w, ppg_fs_hz, hr_bpm)
-
-    _, statuses, per_r = fd.feet_after_r(
-        gf_w,
-        gt_w,
-        r_in,
-        cfg,
-        rise_min_fraction=FOOT_RISE_MIN,
-        ambiguous_fraction=FOOT_AMBIGUOUS,
-        search_s=FOOT_SEARCH_S,
-    )
+    # ``prepare`` gives a flagged channel back unfiltered and not turned over.
+    ppg_usable = not gflags and len(gf_w) >= int(ppg_fs_hz * WINDOW_S / 2)
+    green_inband_rms = green_hf_rms = green_floor_rms = None
+    ppg_rate_hz = green_amp_ppg_only = None
+    statuses, per_r = [], []
+    if ppg_usable:
+        green_inband_rms = float(np.sqrt(np.mean(gf_w**2)))
+        green_hf_rms = float(np.sqrt(np.mean(sosfiltfilt(sos_hf, gv_w) ** 2)))
+        ppg_rate_hz = _pulse_rate_hz(gf_w, ppg_fs_hz)
+        green_amp_ppg_only = _amp_over_periods(gf_w, ppg_fs_hz, ppg_rate_hz)
+        green_floor_rms = _estimate_inband_noise_floor(
+            gv_w, ppg_fs_hz, hr_bpm if hr_bpm is not None else 60.0 * ppg_rate_hz
+        )
+        _, statuses, per_r = fd.feet_after_r(
+            gf_w,
+            gt_w,
+            r_in,
+            cfg,
+            rise_min_fraction=FOOT_RISE_MIN,
+            ambiguous_fraction=FOOT_AMBIGUOUS,
+            search_s=FOOT_SEARCH_S,
+        )
     ok_pats = [
         (foot_t - r_t) * 1000.0
         for r_t, foot_t, status in zip(r_in, per_r, statuses)
         if status == "ok" and foot_t is not None
     ]
     amps = []
-    for idx, r_t in enumerate(r_in):
+    for idx, r_t in enumerate(r_in if ppg_usable else []):
         next_r = r_in[idx + 1] if idx + 1 < len(r_in) else w_end_s
         end_r = min(r_t + FOOT_SEARCH_S, next_r)
         seg = gf_w[(gt_w >= r_t) & (gt_w < end_r)]
@@ -246,14 +273,22 @@ def analyze_window_arrays(
     return {
         "n_r": int(len(r_in)),
         "n_ok": int(len(ok_pats)),
-        "ok_pct": 100.0 * len(ok_pats) / len(r_in) if len(r_in) else 0.0,
+        "ok_pct": (
+            100.0 * len(ok_pats) / len(r_in) if ppg_usable and len(r_in) else None
+        ),
+        "ecg_usable": ecg_usable,
+        "ecg_p99_mv": _finite_float_or_none(ecg_p99_mv),
         "hr_bpm": _finite_float_or_none(hr_bpm),
+        "ppg_hr_bpm": _finite_float_or_none(
+            None if ppg_rate_hz is None else 60.0 * ppg_rate_hz
+        ),
         "rr_bad": rr_bad,
         "max_abs_ecg_mv": _finite_float_or_none(max_abs_ecg),
         "dc_green": _finite_float_or_none(_dc_pct((ppg_green_t, ppg_green_v))),
         "dc_red": _finite_float_or_none(_dc_pct(ppg_red_tv)),
         "dc_ir": _finite_float_or_none(_dc_pct(ppg_ir_tv)),
         "green_amp": _finite_float_or_none(med_amp),
+        "green_amp_ppg_only": _finite_float_or_none(green_amp_ppg_only),
         "green_amp_unit": "18-bit ADC counts (0xF1, 0.5-8 Hz filtered, beat p-p)",
         "green_inband_rms": _finite_float_or_none(green_inband_rms),
         "green_inband_noise_floor_rms": _finite_float_or_none(green_floor_rms),
@@ -336,6 +371,9 @@ def _continuity_after(loaded, channels, t_m1_us):
             "max_gap_ms": float(gaps.max() * 1000.0) if len(gaps) else 0.0,
             "alc_ovf_packets": int(alc),
         }
+        if key == "0xE1":
+            etag = ft.ecg_codes(vals)[1]
+            entry["invalid_etag"] = int(np.sum(~np.isin(etag, ft.ECG_VALID_ETAGS)))
         if key.startswith("0xF"):
             entry["at_ceiling"] = int(np.sum(vals >= ADC_CEILING))
             entry["at_zero"] = int(np.sum(vals <= 0))
@@ -353,9 +391,7 @@ def analyze_recording(recording_dir, config_path, labels=DEFAULT_LABELS):
         loaded, session_index=session_index, timebase_model=timebase_model
     )
     events = si.session_events(loaded, session_index=session_index)
-    op_events = [
-        ev for ev in events if ev.get("code") == OPERATOR_CODE
-    ]
+    op_events = [ev for ev in events if ev.get("code") == OPERATOR_CODE]
     if len(op_events) != len(labels):
         raise SystemExit(
             f"Found {len(op_events)} operator marks (code {OPERATOR_CODE}) "
@@ -366,11 +402,12 @@ def analyze_recording(recording_dir, config_path, labels=DEFAULT_LABELS):
     t_m1_s = mark_times_us[0] * 1e-6
     t_ref_us = mark_times_us[0] - int(PAD_S * 1e6)
 
-    ecg_t, ecg_raw = _clean_after_start(channels["0xE1"], t_ref_us)
-    ecg_mv = ecg_words_to_mv(ecg_raw)
+    ecg = channels["0xE1"]
+    ecg_rows = np.flatnonzero(np.isfinite(ecg.t_us) & (ecg.t_us >= t_ref_us))
+    ecg_t = ecg.t_us[ecg_rows] * 1e-6
+    ecg_mv = ft.ecg_values(ecg, ecg_rows)[0] * ECG_MV_PER_CODE
     ppg = {
-        name: _clean_after_start(channels[key], t_ref_us)
-        for key, name in PPG_CHANNELS
+        name: _clean_after_start(channels[key], t_ref_us) for key, name in PPG_CHANNELS
     }
     t_end_rec_s = min(ecg_t[-1], ppg["green"][0][-1])
     cfg = default_signal_config()
@@ -426,7 +463,7 @@ def analyze_recording(recording_dir, config_path, labels=DEFAULT_LABELS):
         )
 
     return {
-        "schema_version": "wrist-repeatability-v1",
+        "schema_version": "wrist-repeatability-v2",
         "recording": str(recording_dir),
         "raw_sha256": loaded["manifest"]["raw"]["sha256"],
         "session_id": session["session_id"],
@@ -441,7 +478,9 @@ def analyze_recording(recording_dir, config_path, labels=DEFAULT_LABELS):
             "ecg_notch_hz": ECG_NOTCH_HZ,
             "ecg_notch_q": ECG_NOTCH_Q,
             "ecg_band_hz": [0.5, 40.0],
+            "ecg_min_p99_mv": ECG_MIN_P99_MV,
             "ppg_band_hz": list(PPG_INBAND_HZ),
+            "ppg_rate_hz": list(PPG_RATE_HZ),
             "ppg_hf_hz": PPG_HF_HZ,
             "r_refractory_s": DEFAULT_REFRACTORY_S,
             "foot_rise_min_fraction": FOOT_RISE_MIN,
@@ -450,6 +489,9 @@ def analyze_recording(recording_dir, config_path, labels=DEFAULT_LABELS):
             "min_ok_for_pat": MIN_OK_FOR_PAT,
             "units": {
                 "green_amp": "18-bit ADC counts (0xF1, 0.5-8 Hz filtered, beat p-p)",
+                "green_amp_ppg_only": (
+                    "18-bit ADC counts (0xF1, 0.5-8 Hz filtered, p-p per pulse period)"
+                ),
                 "green_inband_rms": "18-bit ADC counts (0xF1, 0.5-8 Hz filtered RMS)",
                 "green_inband_noise_floor_rms": (
                     "18-bit ADC counts (0xF1, Welch non-cardiac floor in 0.5-8 Hz)"
@@ -504,7 +546,7 @@ def _save_plot(result, out_png):
         ]
         return float(np.mean(vals)) if vals else np.nan
 
-    amps_m = [_mean_pair(cond, "green_amp") for cond in conditions]
+    amps_m = [_mean_pair(cond, "green_amp_ppg_only") for cond in conditions]
     oks_m = [_mean_pair(cond, "ok_pct") for cond in conditions]
     pats_m = [_mean_pair(cond, "pat_med_ms") for cond in conditions]
     pat_iqrs = [_mean_pair(cond, "pat_iqr_ms") for cond in conditions]
@@ -515,7 +557,7 @@ def _save_plot(result, out_png):
         amps_m,
         width=0.35,
         color="#2ca02c",
-        label="Green 0.5-8 Hz beat p-p (ADC counts)",
+        label="Green 0.5-8 Hz p-p per pulse period (ADC counts)",
     )
     ax2_r = ax2.twinx()
     ax2_r.plot(x_pos, oks_m, "bo-", lw=2, label="Foot ok (%)")
@@ -549,13 +591,26 @@ def _save_plot(result, out_png):
     plt.close(fig)
 
 
+def unusable_ecg_windows(result):
+    """Text per scored window whose ECG shows no QRS."""
+    lines = []
+    for idx, cond in enumerate(result["conditions"], start=1):
+        for name in ("w1", "w2"):
+            win = cond[name]
+            if win is not None and not win["ecg_usable"]:
+                level = win["ecg_p99_mv"]
+                shown = "not measurable" if level is None else f"{level:.3f} mV"
+                lines.append(f"M{idx} {name.upper()}: p99 |ECG| {shown}")
+    return lines
+
+
 def write_json_exclusive(path, payload):
     out_path = Path(path)
     if out_path.exists():
         raise FileExistsError(f"Output already exists; refusing overwrite: {out_path}")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, indent=2, allow_nan=False) + "\n"
-    out_path.write_text(text, encoding="utf-8")
+    out_path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def main():
@@ -585,6 +640,12 @@ def main():
     plot_ctx = result.pop("plot_context")
     write_json_exclusive(args.output, result)
     print(f"Wrote {args.output}")
+    no_qrs = unusable_ecg_windows(result)
+    if no_qrs:
+        print(
+            f"WARNING: no HR, foot or PAT in {len(no_qrs)} windows, their ECG is under "
+            f"{ECG_MIN_P99_MV} mV (check the electrodes): " + "; ".join(no_qrs)
+        )
 
     if args.plot is not None:
         args.plot.parent.mkdir(parents=True, exist_ok=True)
