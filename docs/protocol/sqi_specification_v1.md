@@ -110,7 +110,7 @@ Lấy từ STATUS và nội dung packet của Packet Schema V0.2 trong cửa s�
 | `ecg:timing_unverified` (thêm 2026-11-21, `device-features-v2`) | Có packet ECG mà A10 gắn cờ hoặc chưa chấm được (10 s đầu mỗi chuỗi), [kế hoạch đo đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 11.2, 11.4 | Bất kỳ; cửa sổ **không tính PAT**, đặc trưng PPG vẫn tính |
 | `ecg:afe_error` (thêm 2026-11-21, `device-features-v2`) | Có packet ECG mang STATUS bit 3 (lỗi đọc AFE, gồm lỗi kiểm tốc độ của chế độ FIFO) | Bất kỳ; cửa sổ **không tính PAT**, đặc trưng PPG vẫn tính |
 | `ecg:absent` | Không có mẫu ECG nào trong cửa sổ | Bất kỳ; không có PAT, HR và RMSSD từ ECG; đặc trưng PPG vẫn tính |
-| `ecg:low_amplitude` (thêm 2026-12-27, `device-features-v7`) | ECG không thấy QRS: nhịp trung vị của cửa sổ, sau khi chặn 50 Hz, lệch khỏi mức nền dưới 0,15 mV theo cả hai phía. Bắt trường hợp điện cực tiếp xúc kém hay đầu bấm lỏng mà tín hiệu không kịch biên, như lượt ghi 2026-12-24 ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23). Cách tính và căn cứ: [pipeline](device_session_pipeline.md) mục 3.4. Dưới 5 nhịp thì không kết luận và không gắn cờ này; phép xét hướng, vốn đòi 10 nhịp, vẫn áp dụng. Số đo ở `hardware_quality.ecg_amplitude_mv` | 0,15 mV, bản nháp; coi như **không có ECG**: không có đỉnh R, PAT, HR và RMSSD từ ECG, không xét hướng; đặc trưng PPG vẫn tính |
+| `ecg:low_amplitude` (thêm 2026-12-27, `device-features-v7`) | ECG quá nhỏ để thấy QRS: nhịp trung vị của cửa sổ, sau khi chặn 50 Hz, lệch khỏi mức nền dưới 0,15 mV theo cả hai phía. Nhắm vào ECG phẳng mà không kịch biên, như lượt ghi 2026-12-24 ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23; lượt đó chưa chạy lại bằng quy tắc này). Cách tính, căn cứ và giới hạn: [pipeline](device_session_pipeline.md) mục 3.4. Dưới 5 nhịp thì không đo được: gắn `ecg:orientation_unclear`, nên cũng không có PAT. Số đo ở `hardware_quality.ecg_amplitude_mv` | 0,15 mV, bản nháp; coi như **không có ECG**: không có đỉnh R, PAT, HR và RMSSD từ ECG, không xét hướng; đặc trưng PPG vẫn tính |
 | `ecg:fast_recovery` (2026-12-10, `device-features-v5`) | Trong cửa sổ, hay trong đoạn đệm mà bộ lọc dùng, có mẫu ECG mang ETAG hồi phục nhanh (001, 011): điện áp của mẫu đó không hợp lệ và được nội suy | Bất kỳ; **không tính PAT** |
 | `ecg:inverted` (thêm 2026-12-23, `device-features-v6`) | QRS hướng xuống, tức nhiều khả năng dán nhầm dây tay trái với tay phải. Quy tắc như P4 của [SAP bài 1](sap_paper1_v0.md): nhịp trung vị trong ±60 ms quanh QRS, so với mức nền trước nhịp | Bất kỳ; **không tính PAT**, không tự đảo tín hiệu. HR, RMSSD và đặc trưng PPG vẫn tính |
 | `ecg:orientation_unclear` (thêm 2026-12-23, `device-features-v6`) | Không xác định được hướng QRS: ít nhịp đủ để xét, hoặc biên độ phía nhỏ quá gần phía lớn. Ngưỡng ở khối `ecg_orientation` của config | Bất kỳ; **không tính PAT** |
@@ -169,9 +169,10 @@ Trong đợt đó:
 3. Kiểm `shape_min_correlation` và `min_beats` trên đoạn ngồi yên.
 4. Kiểm hướng ECG: một đoạn dán đúng (không được có cờ hướng) và một đoạn đổi chỗ dây LA với RA
    (phải có `ecg:inverted`).
-5. Khóa ngưỡng của `ecg:low_amplitude` (thêm 2026-12-27): một đoạn dán đúng (không được có cờ), một đoạn
-   tháo lỏng một đầu bấm (phải có cờ, hoặc có `ecg:lead_off`), một đoạn gồng tay để biết nhiễu cơ mạnh
-   lọt qua tới mức nào. Ghi số đo nhỏ nhất của từng người ở đoạn dán đúng.
+5. Khóa ngưỡng của `ecg:low_amplitude` (thêm 2026-12-27). Cần: một đoạn dán đúng của mỗi người (không
+   được có cờ; ghi số đo nhỏ nhất); ít nhất một đoạn tiếp xúc kém mà tín hiệu không kịch biên (phải có
+   cờ; đoạn chỉ có `ecg:lead_off` không tính là đã kiểm ngưỡng này); một đoạn gồng tay để biết nhiễu cơ
+   mạnh lọt qua tới mức nào. Chạy lại cả lượt ghi 2026-12-24.
 6. Làm ba phép kiểm K3–K5 của [protocol](protocol_outline_v0.2.md) mục 5.4: ECG lúc thở chậm và lúc
    tính nhẩm; ECG lúc cuff bơm; dây có kéo bo cổ tay không. Ghi kết quả vào bảng 5.4.
 7. Ghi các giá trị, ngày và commit vào file này trước buổi pilot đầu tiên.

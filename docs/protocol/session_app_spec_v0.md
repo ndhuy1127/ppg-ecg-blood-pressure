@@ -720,7 +720,8 @@ M1, M2 đã bị bỏ. Điểm 35, 39, 42, 48 và 49 sửa ngày 2026-12-24, cà
       ingest ([SQI v1](sqi_specification_v1.md) mục 3.3), nên đèn và cờ không lệch quy tắc. Cờ thì tính trên
       cửa sổ 30 s trước `t0`, nên ở sát ngưỡng hai bên vẫn có thể khác nhau.
     - Có dấu hiệu tuột điện cực thì dòng này chỉ báo tuột điện cực. ECG chưa đủ 9 s mẫu hợp lệ, hay cử động
-      che mất nhịp (dưới 5 nhịp), thì để trống. Để trống không có nghĩa là ECG tốt.
+      che mất nhịp (dưới 5 nhịp), thì để trống. Để trống không có nghĩa là ECG tốt. ECG không đổi (hằng) thì
+      hiện 0.00 mV; phân tích gọi trường hợp đó là `ecg:flat`, cũng không có PAT.
     - Đèn chỉ nhắc, như điểm 30: không chặn nút nào và không là căn cứ đo lại. Thấy đỏ trước khi đếm giờ của
       lượt thì kiểm điện cực và cáp (mục 6.1).
 

@@ -293,12 +293,13 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   nhiễu làm đỉnh R: với ECG tổng hợp chỉ có nhiễu, bản v6 vẫn cho PAT ở 15–28 % cửa sổ.
   - *Phép đo* (`ecg_amplitude_mv`, khối `ecg_amplitude` của config): chặn 50 Hz (Q 3, xuôi rồi ngược),
     bỏ 1 s ở mỗi đầu cửa sổ vì ở đó bộ lọc còn dao động, rồi lấy nhịp trung vị như `ecg_orientation`; số
-    đo là độ lệch lớn nhất của nhịp đó khỏi mức nền, lên hay xuống. Nhiễu không có dạng chung quanh các
-    đỉnh của nó nên nhịp trung vị của nhiễu nhỏ, kể cả khi từng đỉnh thì lớn. Bộ chặn 50 Hz rộng (Q 3) vì
-    khi điện lưới lệch 0,2 Hz, bộ hẹp (Q 10) còn để lọt đủ nhiễu để làm một QRS 0,3 mV trông như 0,14 mV.
+    đo là độ lệch lớn nhất của nhịp đó khỏi mức nền, lên hay xuống. Nhiễu ngẫu nhiên ít có dạng chung
+    quanh các đỉnh của nó, nên nhịp trung vị của nó nhỏ kể cả khi từng đỉnh thì lớn. Bộ chặn 50 Hz rộng
+    (Q 3) vì khi điện lưới lệch 0,2 Hz, bộ hẹp (Q 10) còn để lọt đủ nhiễu để làm một QRS 0,3 mV trông như
+    0,14 mV (tín hiệu tổng hợp).
   - *Hệ quả*: dưới 0,15 mV thì cờ `ecg:low_amplitude` và ECG của cửa sổ coi như không có: không đỉnh R,
     không PAT, HR, RMSSD, không xét hướng. Đặc trưng PPG không đổi. Dưới 5 nhịp thì số đo để trống và
-    không gắn cờ này.
+    hướng tính là không rõ (`ecg:orientation_unclear`), nên cũng không có PAT.
   - *Căn cứ của 0,15 mV* (bản nháp; bản ghi bring-up của nhóm, không có huyết áp): mọi cửa sổ có các nhịp
     đều và giống nhau nằm trên ngưỡng (17 cửa sổ 30 s, nhỏ nhất 0,36 mV; 83 cửa sổ 10 s, nhỏ nhất
     0,23 mV); cả năm cửa sổ 30 s của hai bản ghi không thấy QRS (`2026-11-24_ecg_person_direct`,
@@ -326,7 +327,8 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   config hiện hành từ 2026-11-27); `load_config` từ chối config thiếu
   chúng. Bộ sinh SYNTHETIC có đỉnh R 30 000 mã (khoảng 11 mV), không theo thang vật lý; test trôi
   đường nền đặt mức về hết thang. **Giới hạn:** quy tắc chỉ bắt tuột làm kịch biên như đã thấy; tiếp
-  xúc trở kháng cao mà không kịch biên thì từ v7 do `ecg:low_amplitude` bắt (ở trên); một cú cử động rất mạnh có thể
+  xúc trở kháng cao mà không kịch biên thì chỉ có `ecg:low_amplitude` (từ v7, ở trên) khi ECG còn rất
+  nhỏ; một cú cử động rất mạnh có thể
   bị gắn cờ dù điện cực vẫn dính. Tiêu chí thêm chỉ xét sau khi có dữ liệu G2. Test:
   `tests/test_device_features.py` (mức ngay trên và dưới ngưỡng, hai cực, biên của khoảng giữ và
   cửa sổ, khoảng trống trước cửa sổ, từ phục hồi nhanh, bit 2 một mình, gain, config thiếu khóa).

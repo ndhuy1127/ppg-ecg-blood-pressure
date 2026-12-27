@@ -64,12 +64,13 @@ from software.signal_processing.pat_validity import (
 # scripts/device_session.py) and time:outside_checked_span, for a window that is not
 # wholly inside the time since MCU start over which the ECG-PPG offset was checked
 # (SAP v1 endpoint 15).
-# v7 (2026-12-27): ecg:low_amplitude. An ECG without a QRS (electrodes on, but a clip or
-# the plug without contact) stays far under the lead-off level, and the peak finder then
-# takes noise for R and gives a PAT (bring-up report 12.23; SYNTHETIC check of that
+# v7 (2026-12-27): ecg:low_amplitude. An ECG without a QRS can stay far under the
+# lead-off level (bring-up report 12.23; a clip or the plug without contact is suspected),
+# and the peak finder then takes noise for R and can give a PAT (SYNTHETIC check of that
 # date). When the median beat of the window is under ecg_amplitude.min_mv
 # (ecg_amplitude_mv), its ECG counts as missing: no R, so no PAT, HR or RMSSD, and no
-# direction. The PPG features are computed as on every cuff.
+# direction. With too few beats to measure, the direction is unclear, so no PAT either.
+# The PPG features are computed as on every cuff.
 VERSION = "device-features-v7"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
@@ -283,14 +284,15 @@ def _median_beat(x, fs_hz, signal, rules):
 def ecg_amplitude_mv(values_mv, fs_hz, signal, rules):
     """``(size of the QRS in mV, beats)`` of a prepared ECG window in mV (v7): the
     largest excursion, up or down, of its median beat. None with fewer than ``min_beats``
-    beats: an artefact larger than the beats hides them, and nothing is said about
-    their size.
+    beats (an artefact larger than the beats can hide them): nothing is said about
+    their size, and ``window_features`` then calls the direction unclear.
 
     First a zero-phase notch at ``notch_hz``: the 40 Hz low-pass leaves about 0.3 of the
     mains hum, which can be larger than a QRS. Then ``trim_s`` is cut at both ends, where
-    the filters ring. Noise has no common shape under its peaks, so its median beat is
-    small even where single peaks are not. The light of the session app uses this
-    function on its last 10 s (session_app/live.py)."""
+    the filters ring. Random noise has little common shape under its peaks, so its median
+    beat is small even where single peaks are not; motion or strong muscle noise can
+    still pass. The light of the session app uses this function on its last 10 s
+    (session_app/live.py)."""
     x = np.asarray(values_mv, dtype=float)
     trim = int(round(rules["trim_s"] * fs_hz))
     if len(x) <= 2 * trim + fs_hz * signal.r_energy_window_s:
@@ -622,9 +624,10 @@ def window_features(cuff, series, packets, session, config, identity):
     function for this device session). Every PPG colour is processed;
     ``pat_ppg_color`` names the one reported as the cuff's PAT.
 
-    v7: an ECG whose median beat is under ``ecg_amplitude.min_mv`` has no QRS; it gives
-    no fiducial (``upstream_issues``), so no PAT, HR or RMSSD, and its direction is not
-    judged (``ecg_orientation`` None).
+    v7: an ECG whose median beat is under ``ecg_amplitude.min_mv`` counts as one without a
+    QRS; it gives no fiducial (``upstream_issues``), so no PAT, HR or RMSSD, and its
+    direction is not judged (``ecg_orientation`` None). Too few beats to measure: the
+    direction is ``unclear``.
 
     v6: a DEVICE window on another setup than the one L was measured on is cut, and
     its features computed, on the axis without L (``session_ingest.without_latency``)
@@ -692,8 +695,10 @@ def window_features(cuff, series, packets, session, config, identity):
                 values * config["sqi_hardware"]["ecg_full_scale_mv"] / (1 << 17), fs_hz,
                 signal, config["ecg_amplitude"])
             hw_quality.update(ecg_amplitude_mv=size_mv, ecg_amplitude_beats=beats)
-            state, ratio, beats = None, None, None
-            if size_mv is not None and size_mv < config["ecg_amplitude"]["min_mv"]:
+            if size_mv is None:
+                state, ratio = "unclear", None
+            elif size_mv < config["ecg_amplitude"]["min_mv"]:
+                state, ratio, beats = None, None, None
                 ecg_issues = [LOW_AMPLITUDE]
                 hw_flags = sorted({*hw_flags, LOW_AMPLITUDE_FLAG})
             else:

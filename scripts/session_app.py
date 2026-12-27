@@ -27,6 +27,7 @@ happens. Nothing is overwritten.
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -292,7 +293,9 @@ def ecg_light_text(lead_off, size_mv, min_mv):
     if lead_off:
         return "ECG: có thể tuột điện cực (10 s gần nhất)"
     if size_mv is not None and size_mv < min_mv:
-        return (f"ECG: KHÔNG THẤY QRS (nhịp cao {size_mv:.2f} mV, cần từ {min_mv:.2f} mV). "
+        # Rounded down: 0.1499 must not read as the limit it misses.
+        shown = math.floor(size_mv * 100) / 100
+        return (f"ECG: KHÔNG THẤY QRS (nhịp cao {shown:.2f} mV, cần từ {min_mv:.2f} mV). "
                 "Kiểm điện cực và đầu bấm cáp")
     return ""
 

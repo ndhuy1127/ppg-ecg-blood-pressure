@@ -300,6 +300,7 @@ def test_text_of_the_ecg_line():
     assert text(False, 0.02, 0.15) == (
         "ECG: KHÔNG THẤY QRS (nhịp cao 0.02 mV, cần từ 0.15 mV). "
         "Kiểm điện cực và đầu bấm cáp")
+    assert "nhịp cao 0.14 mV, cần từ 0.15 mV" in text(False, 0.1499, 0.15)
     # At the limit, above it, or when the size cannot be judged: nothing.
     assert [text(False, mv, 0.15) for mv in (0.15, 0.6, None)] == [""] * 3
     # An electrode off says why there is no QRS either: one message, not two.

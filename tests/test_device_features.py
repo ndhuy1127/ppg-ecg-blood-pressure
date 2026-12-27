@@ -703,15 +703,22 @@ def test_small_qrs_is_kept_down_to_the_limit(tmp_path, monkeypatch, r_mv, kept):
         assert chosen["features"]["ecg_hr_bpm"] is None
 
 
-@pytest.mark.parametrize(("size", "flagged"), [
-    (0.1499, True), (0.15, False), (0.0, True), (None, False)])
-def test_only_a_size_under_the_limit_flags(tmp_path, monkeypatch, size, flagged):
-    monkeypatch.setattr(fe, "ecg_amplitude_mv", lambda *a: (size, 7))
-    result, _, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),)))
-    assert ("ecg:low_amplitude" in result["hardware_flags"]) == flagged
+@pytest.mark.parametrize(("size", "flags", "direction"), [
+    (0.1499, ["ecg:low_amplitude"], None), (0.0, ["ecg:low_amplitude"], None),
+    (0.15, [], "upright"), (None, ["ecg:orientation_unclear"], "unclear")])
+def test_only_a_size_under_the_limit_flags(tmp_path, monkeypatch, size, flags, direction):
+    monkeypatch.setattr(fe, "ecg_amplitude_mv", lambda *a: (size, 3))
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),)))
+    assert result["hardware_flags"] == flags
     quality = result["hardware_quality"]
-    assert (quality["ecg_amplitude_mv"], quality["ecg_amplitude_beats"]) == (size, 7)
-    assert quality["ecg_orientation"] == (None if flagged else "upright")
+    assert (quality["ecg_amplitude_mv"], quality["ecg_amplitude_beats"]) == (size, 3)
+    assert quality["ecg_orientation"] == direction
+    # A good ECG otherwise: without a size of at least the limit there is no PAT.
+    if flags:
+        _no_pat_but_ppg(result, chosen, flags[0])
+    else:
+        assert chosen["pat_validity"]["n_valid"] >= 30
+    assert (chosen["features"]["ecg_hr_bpm"] is None) == (flags == ["ecg:low_amplitude"])
 
 
 def _size(r_mv, noise_mv=0.0, hum_mv=0.0, hum_hz=50.0, seconds=30.0, rr=0.8, sign=1,
