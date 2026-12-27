@@ -98,6 +98,8 @@
       <h2>DC PPG (% thang ADC, 5 s gần nhất; mục tiêu 30–70 %)</h2>
       <div id="dc"></div>
       <p class="note">Nhịp tim ước lượng từ IR: <b id="hr">—</b></p>
+      <p class="note">ECG: phân vị 99 của |ECG| đã lọc, 10 s gần nhất: <b id="ecgP99">—</b>
+        (cần ≥ 0,3 mV trước khi bấm mốc; thấp hơn là không có QRS)</p>
     </section>
     <section>
       <h2>Mã LED MAX30101 (bước 0,2 mA; trần 0x7F)</h2>
@@ -230,6 +232,7 @@ if (typeof module !== "undefined") module.exports = { StreamDecoder, encodeComma
 // ---- Display constants ----
 const ECG_MV_PER_CODE = 50 / (1 << 17);  // VREF 1 V, gain 20 V/V (device_session_v1.json)
 const ECG_LEAD_OFF_MV = 35;              // signal-based lead-off level, decided 2026-11-24
+const ECG_MIN_P99_MV = 0.3;              // as scripts/wrist_repeatability_test.py (bring-up 12.23)
 const ACC_LSB_PER_G = 8192;              // BMI270 ACC_RANGE +-4 g (firmware/drivers/bmi270.c)
 const GYR_LSB_PER_DPS = 65.6;            // BMI270 GYR_RANGE +-500 dps
 const VALID_ETAGS = new Set([0, 2]);
@@ -304,7 +307,7 @@ let cmdSeq = Math.floor(Math.random() * 65536), pendingCmd = null;
 
 function newState(session) {
   const s = { session, chans: {}, ledCodes: null, adcCeiling: (1 << 18) - 1, info: null,
-              ecgOverLevel: 0 };
+              ecgOverLevel: -Infinity, ecgNote: "" };
   for (const k of Object.keys(CH)) {
     const ch = +k;
     s.chans[ch] = { ring: new Ring(Math.ceil(CH[ch].fs * BUFFER_S)), chain: makeChain(ch),
@@ -561,7 +564,8 @@ function drawLane(L, tEnd, win, useFilt) {
   const fmt = v => Math.abs(hi - lo) >= 100 ? v.toFixed(0) : Math.abs(hi - lo) >= 1 ? v.toFixed(2) : v.toFixed(3);
   g.fillText(fmt(hi), 4, 11); g.fillText(fmt(lo), 4, h - 3);
   const last = series.map(s => s.idx.length ? s.vals[s.idx[s.idx.length - 1]] : NaN);
-  ui(`info_${L.id}`).textContent = `${useFilt && state.chans[L.chans[0]].chain ? "đã lọc" : "thô"} · cuối: ${last.map(fmt).join(" / ")}`;
+  ui(`info_${L.id}`).textContent = `${useFilt && state.chans[L.chans[0]].chain ? "đã lọc" : "thô"} · cuối: ${last.map(fmt).join(" / ")}`
+    + (L.id === "ecg" ? state.ecgNote : "");
 }
 
 function rate(c) {
@@ -596,9 +600,24 @@ function updateSide() {
     dcHost.appendChild(row);
   }
   ui("hr").textContent = heartRate(state.chans[0xF3]);
-  const ecgWarn = performance.now() - state.ecgOverLevel < 30000;
-  ui("info_ecg").className = ecgWarn ? "bad" : "";
-  if (ecgWarn) ui("info_ecg").textContent += ` · |ECG| ≥ ${ECG_LEAD_OFF_MV} mV trong 30 s qua: tuột điện cực?`;
+  // Every frame writes the lane text again, so the warning is kept in the state.
+  const p99 = ecgP99(state.chans[0xE1]), low = p99 !== null && p99 < ECG_MIN_P99_MV;
+  const overLevel = performance.now() - state.ecgOverLevel < 30000;
+  state.ecgNote = overLevel ? ` · |ECG| ≥ ${ECG_LEAD_OFF_MV} mV trong 30 s qua: tuột điện cực?`
+    : low ? " · không thấy QRS: kiểm điện cực và đầu bấm cáp" : "";
+  ui("info_ecg").className = state.ecgNote ? "bad" : "";
+  ui("ecgP99").textContent = p99 === null ? "—" : `${p99.toFixed(3)} mV`;
+  ui("ecgP99").className = p99 === null ? "" : low || overLevel ? "bad" : "ok";
+}
+
+function ecgP99(c) {
+  // The lane scales itself to the trace, so a flat ECG fills it like a real one; this
+  // number does not. Needs the notch: 50 Hz hum would pass for a QRS.
+  if (!ui("notch").checked) return null;
+  const v = [];
+  for (const j of c.ring.since(c.ring.lastT() - 10)) v.push(Math.abs(c.ring.f[j]));
+  if (v.length < 9 * CH[0xE1].fs) return null;
+  return v.sort((a, b) => a - b)[Math.floor(v.length * 0.99)];
 }
 
 function heartRate(c) {
