@@ -154,6 +154,11 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
   sách chi tiết ở phần đầu [SAP bài 1](../protocol/sap_paper1_v0.md). Trong đó P8 (mục 5) có thêm từ ngày 24/12
   một lần xét bước nhảy PAT trước MAD: bước nằm lệch về một đầu cửa sổ trước đây bị sót, đổi lại một đoạn dài
   lệch rồi trở về cũng có thể làm mất PAT.
+- **Kênh không đổi (SAP mục 5, đoạn P1, P2; sửa 27/12):** ECG hay PPG không đổi trong cả đoạn lọc thì đầu ra
+  bằng 0. Trước đó sai số làm tròn của bộ lọc bị đọc thành nhịp: PPG phẳng vẫn có đủ bốn đặc trưng ở phần
+  lớn các mức đã thử, nên lý do loại bị đếm sai và CI lúc đạt lúc hỏng với cùng một code. Sửa ở
+  `filter_window_zero_phase`; test `test_a_constant_channel_gives_no_beats_whatever_its_level` và
+  `test_a_small_signal_on_a_large_offset_is_not_taken_for_a_constant`.
 - **Config phân tích:** đối chiếu từng giá trị của
   [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP.
 

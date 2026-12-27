@@ -19,10 +19,11 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
 - `76f6039`, `57f1350` (2026-12-19): bộ đọc Aurora-BP che nhãn, kiểm kê SHA-256, cổng khóa; xử lý
   tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
 - `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
-- Chưa vào `develop` (2026-12-21 → 2026-12-24), chi tiết ở lịch sử Git:
+- Chưa vào `develop` (2026-12-21 → 2026-12-27), chi tiết ở lịch sử Git:
   - bài 1: SAP sửa ngày 22–24/12, quy trình chỉnh bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm
     sai lầm loại I và file mức quyết định, code phân tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
-    CAS-BP, bản nháp đăng ký OSF;
+    CAS-BP, bản nháp đăng ký OSF; kênh ECG hay PPG không đổi cho đầu ra bộ lọc bằng 0, không còn sinh
+    nhịp từ sai số làm tròn (`paper1-aurora-features-v4`, 2026-12-27);
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
     RQ1; so sánh ba máy đo huyết áp, đề xuất Microlife BP B3 AFIB (chưa chốt).

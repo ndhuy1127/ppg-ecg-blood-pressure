@@ -6,7 +6,8 @@ Pure signal/array code: NEVER reads BP labels or files. Uses ``fiducials`` and
 ``pat_validity`` where shared with Paper 2, and implements Paper 1 rules:
 - P1/P2: zero-phase Butterworth bandpass filters (ECG 0.5-40 Hz, PPG 0.5-8 Hz),
   filtered on ``[45, 110) s`` (or from file start) then sliced to ``[50, 110) s``
-  so no sample at or after 110 s enters the filter.
+  so no sample at or after 110 s enters the filter. A constant channel comes out
+  as exact zeros (2026-12-27), so its rounding noise never gives an R or a beat.
 - P3/P4/P13: sign-independent derivative-energy QRS candidates, per-recording
   ECG polarity from median beat vs pre-QRS baseline ``[-200, -120] ms``, R
   refined in ``+-W`` around candidates, refractory period (400 ms) enforced
@@ -68,10 +69,13 @@ from software.signal_processing.fiducials import (
 )
 from software.signal_processing.pat_validity import PatRules, classify_pat
 
-VERSION = "paper1-aurora-features-v3"
+VERSION = "paper1-aurora-features-v4"
 SIGNAL_CONFIG_SCHEMA = "paper1-signal-config-v1"
 SEED_TUNE = 20261213
 P8_JUMP_TOL_MS = 1e-6
+# P1, P2: a channel whose range over the filtered span is within this share of its
+# largest absolute value is constant, and its band-pass is exactly zero.
+CONSTANT_CHANNEL_TOL = 1e-12
 # P11: median beat and slope search relative to R (s), and the percentiles of the
 # derivative in the PPG-only fallback.
 P11_BEAT_WINDOW_S = (-0.100, 0.700)
@@ -616,7 +620,8 @@ def filter_window_zero_phase(
     relative to ``t[0]``, then sliced to ``[window_start_s, window_end_s)``.
 
     Never uses any sample at or after ``window_end_s``. Returns ``None`` when the
-    file ends before the window or a value to be filtered is not finite.
+    file ends before the window or a value to be filtered is not finite; a constant
+    channel gives zeros, not the rounding noise of the filter.
     """
     v_arr = np.asarray(values, dtype=np.float64)
     rel_t = seconds_from_start(t)
@@ -633,7 +638,10 @@ def filter_window_zero_phase(
     sos = butter(
         order, [band_hz[0], band_hz[1]], btype="bandpass", fs=fs_hz, output="sos"
     )
-    filtered = sosfiltfilt(sos, pad_v)
+    if np.ptp(pad_v) <= CONSTANT_CHANNEL_TOL * np.max(np.abs(pad_v)):
+        filtered = np.zeros_like(pad_v)
+    else:
+        filtered = sosfiltfilt(sos, pad_v)
     win_mask = (pad_t >= window_start_s) & (pad_t < window_end_s)
     if not np.any(win_mask):
         return None

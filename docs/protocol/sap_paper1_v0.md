@@ -1,6 +1,6 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: bản 2026-12-24, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
+> **Trạng thái: bản 2026-12-27, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
 > (OSF) ở Cổng B (27/12/2026), **trước khi mở biến huyết áp** của bất kỳ bộ nào
 > ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
@@ -55,6 +55,7 @@
 >   duyệt foot v1 cho bài 1), 7 (dung sai của hòa ở p_bt; mẫu hai người), 8 (mức CI khi hai p_IU bằng
 >   nhau), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra).
 >   Quy tắc tuyên bố của phân tích chính không đổi.
+> - **Sửa 2026-12-27 (chốt):** mục 5 (P1, P2: kênh không đổi trong đoạn lọc thì đầu ra bằng 0).
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -841,6 +842,12 @@ phát, không phải giá trị khóa.
   | P11 | Hướng PPG | quy tắc dưới | cố định | |
   | P12 | Cột `t` | đơn điệu tăng, mọi bước (hiệu hai giá trị liền nhau như đã đọc, không làm tròn) trong [1,98; 2,02] ms, kể cả hai đầu; `t` tính bằng giây, so hai đầu với dung sai tuyệt đối 10⁻⁹ s (chỉ sai số dấu phẩy động, không đổi khoảng; sửa 2026-12-20). Thời gian tính từ mẫu đầu và bước trung vị (dùng để đổi giây ra số mẫu) làm tròn tới 10⁻⁹ s, để mẫu ở đúng 110 s không lọt vào cửa sổ và 0,4 s là đúng 200 mẫu (thêm 2026-12-23) | cố định | kiểm trên cả file, kể cả ngoài cửa sổ P10. Bản ghi trượt: "t bất thường", không tính PAT và đặc trưng PPG (sửa 2026-12-20: trục thời gian hỏng làm sai cả thời gian lên, độ rộng và nhịp tim); báo riêng số bản ghi. Chỉ kiểm cột `t`; độ lệch đồng hồ ECG–PPG không kiểm được (giả định, mục này) |
   | P13 | Mép cửa sổ | `edge_s` = 0,1 s (mặc định `fiducials.SignalConfig`), tính từ mẫu đầu và mẫu cuối của đoạn đã cắt (chốt 2026-12-20) | cố định | R cách đầu hay cuối đoạn dưới 0,1 s bị bỏ (`fiducials.r_peaks`, sau khi áp thời gian trơ); chân sóng gán `edge` theo foot v1 mục 3 (chân sóng trong 0,1 s đầu, hay sườn chạm cuối đoạn). Nhịp PPG của đặc trưng chỉ dùng PPG thiếu giao điểm hay đỉnh trước khi hết đoạn thì thiếu đặc trưng đó |
+
+  *P1, P2.* Kênh không đổi trong cả đoạn đưa vào lọc (khoảng giá trị ≤ 10⁻¹² lần trị tuyệt đối lớn nhất)
+  thì đầu ra đặt bằng 0 (thêm 2026-12-27). Bộ lọc thông dải của một hằng số bằng 0; phần máy tính ra chỉ
+  là sai số làm tròn, nhưng ngưỡng tìm đỉnh tính theo biên độ của chính cửa sổ nên đọc sai số đó thành
+  nhịp, và kết quả khác nhau giữa các máy. Với quy tắc này, ECG không đổi thì không có R, PPG không đổi
+  thì không có nhịp và thiếu đặc trưng PPG. Kênh có dao động trên ngưỡng đó được lọc như cũ.
 
   *P10.* Tài liệu Aurora-BP ghi bản ghi bắt đầu *khoảng* 2 phút trước lần đo, nhưng chưa rõ điều đó áp
   cho các lần khám trong phòng hay không, và không có cột nào cho thời điểm bơm cuff ngoài cột

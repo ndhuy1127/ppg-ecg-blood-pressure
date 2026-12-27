@@ -178,6 +178,48 @@ def test_rate_and_window_do_not_depend_on_float_rounding(offset):
     assert (times[0], times[-1]) == (50.0, 109.998)
 
 
+@pytest.mark.parametrize("level", [0.0, 0.7, 1.0, -3.3, 100.0, 1000.1, 32767.0])
+def test_a_constant_channel_gives_no_beats_whatever_its_level(level):
+    """A band-pass of a constant leaves rounding noise only, and the peak search scales
+    itself to the window: that noise must not be read as beats (2026-12-27)."""
+    rec = _make_synthetic_recording()
+    flat = np.full_like(rec["optical"], level)
+
+    no_ppg = extract_aurora_window_features(
+        **{**rec, "optical": flat}, fixed_ppg_polarity=1
+    )
+    assert no_ppg.ecg_polarity.status == "ok"
+    assert set(no_ppg.ppg.counts.values()) == {0}
+    assert no_ppg.pat.n_ok_foot == 0
+    # Without a locked sign there is no slope to read the sign from either.
+    unsigned = extract_aurora_window_features(**{**rec, "optical": flat})
+    assert unsigned.window_status == "bad_ppg_polarity"
+
+    no_ecg = extract_aurora_window_features(**{**rec, "ekg": flat}, fixed_ppg_polarity=1)
+    assert no_ecg.ecg_polarity.status == "too_few_candidates"
+    assert no_ecg.pat is None and no_ecg.ppg.has_core_four
+
+
+def test_a_small_signal_on_a_large_offset_is_not_taken_for_a_constant():
+    t = np.arange(57_500) / 500.0
+    wave = 1e-6 * np.sin(2 * np.pi * 1.2 * t)
+    _, alone, _, on_offset = (
+        part
+        for values in (wave, 1000.0 + wave)
+        for part in filter_window_zero_phase(
+            t,
+            values,
+            band_hz=(0.5, 8.0),
+            order=2,
+            fs_hz=500.0,
+            window_start_s=50.0,
+            window_end_s=110.0,
+            prepad_s=5.0,
+        )
+    )
+    assert np.ptp(on_offset) == pytest.approx(np.ptp(alone), rel=1e-3) and np.ptp(alone) > 1e-6
+
+
 def test_accel_posture_p10_detects_tilt_and_keeps_missing_accel():
     rec_still = _make_synthetic_recording(posture_tilt_deg=5.0)
     r_still = check_accel_posture_p10(
