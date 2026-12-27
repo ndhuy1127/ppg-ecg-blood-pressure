@@ -8,8 +8,8 @@ Theo [kế hoạch Tuần 14](../../../docs/plans/WEEK_14.md) (21/12–27/12/202
 2. Đưa bộ đọc Aurora-BP có che nhãn vào `develop` và config phân tích bài 1 vào Git.
 3. Bài 2: chọn máy đo huyết áp; ghi độ lặp lại khi tháo và đeo lại thiết bị cổ tay.
 
-Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng ký ghi thêm ngày 27/12. Tuần này không đo huyết
-áp và không mở nhãn.
+Báo cáo tính tới 27/12. SAP bài 1 **chưa khóa** và chưa đăng ký OSF (mục 5.1). Tuần này không đo huyết áp và không
+mở nhãn.
 
 ## 2. Thành viên phụ trách và phân công công việc
 
@@ -26,7 +26,8 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 - **Bảng so sánh ba model máy đo huyết áp** (057ff71, 2026-12-23): kết quả thẩm định đã công bố, vòng bít,
   giá, nơi mua hoặc mượn.
 - **Ghi độ lặp lại khi tháo và đeo lại ở cùng vạch dây** (ghi 2026-12-24; 94388c6,
-  [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34) chưa merge; bring-up mục 12.23): làm đủ
+  [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34), cũng nằm trong
+  [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35), chưa merge; bring-up mục 12.23): làm đủ
   các bước đã định (chỉnh LED sáu vòng rồi khóa, log pin mỗi 30 giây, qua mốc 10 phút, tám mốc), không có
   khoảng hở. ECG phẳng suốt lượt nên **không có số PAT**; phải ghi lại (mục 5.4).
 - Bring-up mục 12.21, 12.22 và script tính lại vào `develop` ngày 2026-12-24 (PR #30, `57c21e5`).
@@ -51,6 +52,11 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
   báo các endpoint phụ, trường hợp CAS-BP cấp quyền trước ngày khóa.
 - **Duyệt foot v1 cho bài 1** (a50226a, 2026-12-24), ghi ở SAP mục 5.
 - **Phép kiểm bước nhảy PAT (P8)** (0d3e565, 2026-12-24): xét thêm một lần trước bước lọc nhịp lệch (mục 5.2).
+- **Kênh ECG hay PPG phẳng ở bài 1** (32710ac, 2026-12-27): đầu ra bộ lọc bằng 0, không còn sinh nhịp từ sai số
+  làm tròn; SAP mục 5 ghi rõ thêm cách xử lý kênh có mẫu trống.
+- **Kiểm lại mục 12.23 và công cụ đi kèm** (d55401c, 08a18ff; 2026-12-27): script phân tích không tính PAT khi ECG
+  không có QRS, không dùng đoạn PPG bị hở mẫu; trang xem trực tiếp báo khi không thấy QRS; sửa số liệu và nhận xét
+  của mục 12.23 (mục 5.4).
 - **Config phân tích bài 1** (4771221, 2026-12-23): từng giá trị có test so với code và SAP.
 - **Quy trình chỉnh và trang đánh dấu** (5420a6e, e29104d, 2026-12-23): hai người đánh dấu độc lập, xem lại
   chung, khóa đỉnh R chuẩn; phần giữ lại chỉ mở một lần.
@@ -72,11 +78,11 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 | STT | Sản phẩm | Người làm | Đường dẫn |
 | --- | --- | --- | --- |
 | 1 | Bảng so sánh và đề xuất máy đo huyết áp | Đức Anh, Huy | [week_14_chon_may_do_huyet_ap.md](../../../docs/meetings/week_14_chon_may_do_huyet_ap.md) |
-| 2 | Ghi độ lặp lại ở cùng vạch dây | Đức Anh | Bring-up mục 12.23, [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34) (chưa merge) |
+| 2 | Ghi độ lặp lại ở cùng vạch dây, script phân tích, trang xem trực tiếp | Đức Anh, Huy | [bring-up](../../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23, [wrist_repeatability_test.py](../../../scripts/wrist_repeatability_test.py), [live_viewer.html](../../../scripts/live_viewer.html) |
 | 3 | Bộ đọc Aurora-BP, cổng khóa, xử lý tín hiệu và test | Linh, Huy | [aurora_bp.py](../../../software/data_io/aurora_bp.py), [paper1_guard.py](../../../software/data_io/paper1_guard.py), [paper1_aurora.py](../../../software/feature_extraction/paper1_aurora.py) |
 | 4 | Công cụ chỉnh cho hai người đánh dấu | Linh, Huy | [paper1_tuning_tool.py](../../../scripts/paper1_tuning_tool.py), [paper1_tuning.py](../../../software/evaluation/paper1_tuning.py) |
 | 5 | Biên bản rà soát và đối chiếu trước Cổng B | Linh, Huy | [week_14_review_sap_paper1_va_foot_v1.md](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md) |
-| 6 | SAP bài 1, bản 24/12 | Huy | [sap_paper1_v0.md](../../../docs/protocol/sap_paper1_v0.md) |
+| 6 | SAP bài 1, bản 27/12 | Huy | [sap_paper1_v0.md](../../../docs/protocol/sap_paper1_v0.md) |
 | 7 | Config phân tích bài 1 | Huy | [paper1_analysis_v1.json](../../../configs/analysis/paper1_analysis_v1.json) |
 | 8 | Mô phỏng sai lầm loại I và code phân tích Aurora-BP | Huy | [paper1_size_check.py](../../../scripts/paper1_size_check.py), [paper1_analysis.py](../../../scripts/paper1_analysis.py) |
 | 9 | Công cụ Cổng B | Huy | [paper1_gate_b.py](../../../scripts/paper1_gate_b.py) |
@@ -89,13 +95,14 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 
 ### 5.1. Cổng B: còn gì trước khi khóa
 
-Foot v1 cho bài 1 đã duyệt ngày 24/12. Lệnh kiểm của Cổng B chỉ còn báo một điểm: dòng trạng thái của SAP chưa
-ghi "khóa". Trình tự còn lại:
+Tới 27/12 SAP chưa khóa. Foot v1 cho bài 1 đã duyệt ngày 24/12, và lệnh kiểm của Cổng B chỉ còn báo một điểm:
+dòng trạng thái của SAP chưa ghi "khóa". Phần còn thiếu là xác nhận của người thứ hai (biên bản mục 5.4). Ngày khóa
+mới chưa chốt; quy trình chỉnh ở Tuần 15–16 chỉ bắt đầu sau khi khóa. Trình tự còn lại:
 
-1. 25/12: người thứ hai đối chiếu config với SAP và đọc các mục SAP sửa ngày 22–24/12.
-2. 26/12: đổi dòng trạng thái, đưa SAP và config vào `develop` qua PR, lập bản kê từ commit trên `develop`, nộp
-   đăng ký OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
-3. 27/12: kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
+1. Người thứ hai đối chiếu config với SAP, đọc các mục SAP sửa ngày 22–27/12, ghi ngày vào biên bản.
+2. Đổi dòng trạng thái, đưa SAP và config vào `develop` qua PR, lập bản kê từ commit trên `develop`, nộp đăng ký
+   OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
+3. Kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
 
 ### 5.2. Bước nhảy PAT (P8)
 
@@ -132,8 +139,11 @@ HEM-7361T và Microlife chênh nhau ít hơn độ bất định của phép tá
 
 ECG phẳng suốt 14 phút: sau lọc, độ lệch chuẩn chỉ 0,012–0,017 mV, so với 0,257 mV ở lượt 17/12. Tín hiệu vẫn
 dưới ngưỡng báo tuột điện cực (35 mV) nên thiết bị không báo, còn bộ tìm đỉnh R bắt nhầm nhiễu. Nguyên nhân nghi
-ngờ là điện cực LA, RA tiếp xúc kém hoặc đầu cáp lỏng. Từ lượt sau phải nhìn thấy đỉnh QRS trên ECG đã lọc rồi
-mới bấm mốc đầu.
+ngờ là điện cực LA, RA tiếp xúc kém hoặc đầu cáp lỏng.
+
+Script phân tích lúc đó vẫn cho ra số PAT (IQR 126–187 ms), vì tính từ các đỉnh R bắt nhầm. Từ 27/12 script không
+tính PAT khi phân vị 99 của |ECG| đã lọc dưới 0,3 mV (lượt 17/12: 1,1 mV; lượt 24/12: 0,04–0,08 mV), và trang xem
+trực tiếp báo đỏ ở cùng mức này. Từ lượt sau phải nhìn thấy đỉnh QRS và số này đạt rồi mới bắt đầu ghi.
 
 ### 5.5. Việc của bộ đọc Aurora-BP trước Cổng C (29/01/2027)
 
@@ -159,18 +169,18 @@ Các commit này chưa đẩy lên GitHub nên CI chưa chạy (tới tối 24/1
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15
 
-Đánh giá ngày 2026-12-24 theo mục "Mốc đóng tuần" của [kế hoạch Tuần 14](../../../docs/plans/WEEK_14.md); cập
-nhật lại ngày 27/12.
+Đánh giá ngày 2026-12-24, cập nhật ngày 2026-12-27, theo mục "Mốc đóng tuần" của
+[kế hoạch Tuần 14](../../../docs/plans/WEEK_14.md).
 
 | Mốc | Trạng thái | Người xử lý | Việc tiếp theo |
 | --- | --- | --- | --- |
 | Bộ đọc Aurora-BP có che nhãn trên `develop` | **Đạt** (PR #33, 2026-12-24) | Linh, Huy | — |
-| Config phân tích bài 1 có commit | **Đạt** trên `dev/huy`; chưa vào `develop` | Huy | Đẩy, mở PR, merge trước khi khóa |
-| Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: foot v1 đã duyệt (24/12); Linh đồng ý với SAP bản 20/12, còn phần sửa 22–24/12 và config | Linh | Hạn 25/12 |
-| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa tới ngày**; công cụ và bản nháp đã sẵn | Huy | 26–27/12 |
+| Config phân tích bài 1 có commit | **Đạt** trên `dev/huy`; PR #35 đã mở, chưa merge | Huy | Merge trước khi khóa |
+| Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: foot v1 đã duyệt (24/12); Linh đồng ý với SAP bản 20/12; phần sửa 22–27/12 và config chưa có ngày xác nhận trong biên bản | Linh | Tuần 15, trước khi khóa |
+| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa đạt**; công cụ và bản nháp đã sẵn, chờ dòng trên | Huy | Chốt ngày khóa mới; quy trình chỉnh lùi theo |
 | Công cụ đánh dấu chạy trên dữ liệu tổng hợp | **Đạt** | Linh, Huy | Dùng ở Tuần 15–16 |
 | Tên model máy đo huyết áp | **Chưa chốt**; đề xuất Microlife BP B3 AFIB | Huy, Đức Anh | Chốt, rồi mua hoặc mượn và kiểm vận hành ở Tuần 15 |
 | Độ lặp lại PAT khi tháo và đeo lại | **Chưa đạt**: ECG phẳng | Đức Anh | Tuần 15: ghi lại |
 | Kiểm số liệu mục 12.22 từ dữ liệu thô | **Chưa làm**: bản ghi thô chỉ có trên máy đã ghi; phần 12.22 đã vào `develop` khi chưa có bước kiểm này | Huy, Đức Anh | Tuần 15: chép gói bản ghi, tính lại |
-| Thư nhắc CAS-BP | **Chưa gửi**, đã soạn | Huy | Gửi từ email cơ quan của thầy |
-| Báo cáo Tuần 14 | **Đạt**, còn phần khóa và đăng ký | Huy | 27/12 |
+| Thư nhắc CAS-BP | **Chưa gửi**, đã soạn (tính tới 24/12) | Huy | Gửi từ email cơ quan của thầy |
+| Báo cáo Tuần 14 | **Đạt**, tính tới 27/12 | Huy | — |
