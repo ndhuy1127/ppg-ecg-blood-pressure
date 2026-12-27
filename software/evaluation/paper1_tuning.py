@@ -106,6 +106,9 @@ PAT_STATUSES = (
     "below_n_min",
     "no_usable_ecg_or_ppg",
 )
+# ECG direction of a recording and what gave it (P4): the larger wave, or the order of
+# two waves about as tall. "none" is a recording without a direction.
+ECG_DIRECTIONS = ("up", "down", "up_by_order", "down_by_order", "none")
 
 # Absorbs float rounding in times (s), rates and ms; no threshold depends on it.
 _TOL = 1e-9
@@ -910,6 +913,7 @@ class RecordingScore:
     phase: str
     reference_r: int
     correct_polarity: bool
+    ecg_direction: str  # one of ECG_DIRECTIONS
     median_abs_error_ms: float | None
     rises: Mapping[str, int]  # by RISE_CATEGORIES
     ok: Mapping[str, int]  # of those, beats the detector gives "ok"
@@ -983,6 +987,12 @@ def score_recording(
         phase=recording.phase,
         reference_r=match.m_manual,
         correct_polarity=match.correct_polarity,
+        ecg_direction=(
+            "none"
+            if ecg is None or ecg.status != "ok"
+            else ("up" if ecg.polarity > 0 else "down")
+            + ("_by_order" if ecg.by_wave_order else "")
+        ),
         median_abs_error_ms=match.median_abs_error_ms,
         rises=rises,
         ok=ok,
@@ -1194,6 +1204,15 @@ def evaluate_config(
             },
             "r_by_conclusion": {name: conclusions[name] for name in R_CONCLUSIONS},
             "extra_automatic_r": sum(score.extra_auto_r for score in scores),
+            "recordings_by_ecg_direction": {
+                name: {
+                    "recordings": sum(s.ecg_direction == name for s in scores),
+                    "correct": sum(
+                        s.ecg_direction == name and s.correct_polarity for s in scores
+                    ),
+                }
+                for name in ECG_DIRECTIONS
+            },
             "recordings_by_pat_status": {
                 name: by_pat_status[name] for name in PAT_STATUSES
             },

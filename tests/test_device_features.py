@@ -538,20 +538,22 @@ WAVES = ((-0.160, 0.025, 0.10), (-0.025, 0.007, -0.10), (0.0, 0.009, 1.0),
          (0.028, 0.009, -0.30), (0.26, 0.045, 0.25))
 
 
-def _beats(t, r_times, sign=1, s_height=-0.30):
+def _beats(t, r_times, sign=1, s_height=-0.30, turned=()):
+    """Beats at ``r_times``; those numbered in ``turned`` are upside down."""
     v = np.zeros_like(t)
-    for r in r_times:
+    for k, r in enumerate(r_times):
         for delay, sd, height in WAVES:
             height = s_height if delay == 0.028 else height
+            height = -height if k in turned else height
             v += height * np.exp(-0.5 * ((t - r - delay) / sd) ** 2)
     return sign * v
 
 
-def _full_beats(monkeypatch, sign, s_height=-0.30):
+def _full_beats(monkeypatch, sign, s_height=-0.30, turned=()):
     from software.device import synthetic_session as syn
 
     def ecg(t, beats, rng, spec):
-        codes = np.round(_beats(t, beats, sign, s_height) * syn.ECG_SCALE).astype(int)
+        codes = np.round(_beats(t, beats, sign, s_height, turned) * syn.ECG_SCALE).astype(int)
         return (codes & 0x3FFFF) << 6
     monkeypatch.setattr(syn, "_ecg", ecg)
 
@@ -577,34 +579,72 @@ def test_swapped_arm_leads_stop_pat_and_are_not_turned_over(tmp_path, monkeypatc
 
 
 def test_unclear_direction_stops_pat(tmp_path, monkeypatch):
-    _full_beats(monkeypatch, 1, s_height=-0.8)  # an S nearly as tall as the R
+    # R and S about as tall, and every third beat the other way up: no order holds.
+    _full_beats(monkeypatch, 1, s_height=-0.8, turned=range(0, 200, 3))
     result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
                                                       **CLEAN))
-    assert result["hardware_quality"]["ecg_orientation"] == "unclear"
+    quality = result["hardware_quality"]
+    assert quality["ecg_orientation"] == "unclear"
+    assert 0.6 < quality["ecg_orientation_order_share"] < DIRECTION["order_min_share"]
     _no_pat_but_ppg(result, chosen, "ecg:orientation_unclear")
 
 
-def _direction(n_beats=20, sign=1, s_height=-0.30, fs=512.0, seconds=None):
+@pytest.mark.parametrize("s_height", [-0.8, -1.0, -1.2])
+def test_an_rs_complex_gives_pat_from_its_r(tmp_path, monkeypatch, s_height):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _full_beats(monkeypatch, 1, s_height=s_height)
+    result, chosen, truth, _ = _run(tmp_path / "right", spec)
+    quality = result["hardware_quality"]
+    assert result["hardware_flags"] == [] and quality["ecg_orientation"] == "upright"
+    assert quality["ecg_orientation_ratio"] > DIRECTION["max_ratio"]
+    assert quality["ecg_orientation_order_share"] == 1.0
+    assert np.max(np.abs(_pat_errors(chosen, truth))) <= FILTERED_PAT_MS + 1
+    # With the arm leads swapped the order is the other way round, and there is no PAT.
+    _full_beats(monkeypatch, -1, s_height=s_height)
+    swapped, turned, _, _ = _run(tmp_path / "swapped", spec)
+    assert swapped["hardware_quality"]["ecg_orientation"] == "inverted"
+    _no_pat_but_ppg(swapped, turned, "ecg:inverted")
+
+
+def _direction(n_beats=20, sign=1, s_height=-0.30, fs=512.0, seconds=None, turned=()):
     r_times = 0.5 + 0.8 * np.arange(n_beats)
     t = np.arange(0, seconds or r_times[-1] + 0.5, 1 / fs)
-    return fe.ecg_orientation(_beats(t, r_times, sign, s_height), fs, SIGNAL, DIRECTION)
+    return fe.ecg_orientation(_beats(t, r_times, sign, s_height, turned), fs, SIGNAL,
+                              DIRECTION)
 
 
-def test_direction_needs_ten_beats_and_one_clear_excursion():
+def test_direction_needs_ten_beats_and_a_larger_or_an_earlier_wave():
     assert _direction()[0] == "upright" and _direction(sign=-1)[0] == "inverted"
-    state, ratio, beats = _direction(n_beats=10)
-    assert (state, beats) == ("upright", 10) and 0 < ratio < 0.6
-    assert _direction(n_beats=9) == ("unclear", None, 9)
+    state, ratio, share, beats = _direction(n_beats=10)
+    assert (state, share, beats) == ("upright", None, 10) and 0 < ratio < 0.6
+    assert _direction(n_beats=9) == ("unclear", None, None, 9)
     # A deep S: the level before the QRS holds part of P, so the ratio is about 0.1
     # above that of the two heights.
     for sign, clear in ((1, "upright"), (-1, "inverted")):
-        state, ratio, _ = _direction(sign=sign, s_height=-0.45)
-        assert state == clear and 0.5 < ratio < 0.6
-        state, ratio, _ = _direction(sign=sign, s_height=-0.55)
-        assert state == "unclear" and 0.6 < ratio < 0.7
-    assert _direction(s_height=-1.6)[0] == "inverted"  # leads right, axis far right
-    assert fe.ecg_orientation(np.zeros(5000), 512.0, SIGNAL, DIRECTION) == ("unclear", None, 0)
-    assert fe.ecg_orientation(np.ones(20), 512.0, SIGNAL, DIRECTION) == ("unclear", None, 0)
+        state, ratio, share, _ = _direction(sign=sign, s_height=-0.45)
+        assert (state, share) == (clear, None) and 0.5 < ratio < 0.6
+        for s_height in (-0.55, -0.9, -1.1, -1.4):
+            state, ratio, share, _ = _direction(sign=sign, s_height=s_height)
+            assert (state, share) == (clear, 1.0) and ratio > 0.6
+    assert _direction(s_height=-2.0)[0] == "inverted"  # leads right, axis far right
+    # Four beats in five must have the order.
+    for turned, state in ((4, "upright"), (5, "unclear"), (15, "unclear"), (16, "inverted")):
+        found = _direction(s_height=-1.0, turned=range(turned))
+        assert (found[0], found[2]) == (state, max(turned, 20 - turned) / 20)
+    # Beats that cancel out leave a flat median beat, so nothing to take a side.
+    t = np.arange(0, 17, 1 / 512.0)
+    spikes = sum((-1) ** k * np.exp(-0.5 * ((t - 0.5 - 0.75 * k) / 0.009) ** 2)
+                 for k in range(20))
+    assert fe.ecg_orientation(spikes, 512.0, SIGNAL, DIRECTION) == ("unclear", 1.0, None, 20)
+    # The limit itself still belongs to the larger wave.
+    ratio = _direction(s_height=-1.4)[1]
+    for limit, state in ((ratio, "inverted"), (ratio * (1 - 1e-9), "upright")):
+        rules = {**DIRECTION, "max_ratio": limit}
+        x = _beats(np.arange(0, 16.2, 1 / 512.0), 0.5 + 0.8 * np.arange(20), 1, -1.4)
+        assert fe.ecg_orientation(x, 512.0, SIGNAL, rules)[0] == state
+    nothing = ("unclear", None, None, 0)
+    assert fe.ecg_orientation(np.zeros(5000), 512.0, SIGNAL, DIRECTION) == nothing
+    assert fe.ecg_orientation(np.ones(20), 512.0, SIGNAL, DIRECTION) == nothing
 
 
 def test_direction_is_the_rule_of_paper_1():
@@ -620,21 +660,27 @@ def test_direction_is_the_rule_of_paper_1():
         fs = float(rng.choice([500.0, 512.0]))
         r_times = np.cumsum(rng.uniform(0.6, 1.1, rng.integers(8, 30)))
         t = np.arange(0, r_times[-1] + 0.5, 1 / fs)
-        x = _beats(t, r_times, int(rng.choice([-1, 1])), -rng.uniform(0.1, 1.4))
+        turned = np.flatnonzero(rng.random(r_times.size) < rng.choice([0.0, 0.2, 0.35]))
+        x = _beats(t, r_times, int(rng.choice([-1, 1])), -rng.uniform(0.1, 1.4), turned)
         x += rng.normal(0, rng.uniform(0, 0.05), t.size)
         paper1 = detect_ecg_polarity_and_r_peaks(t, x, fs, Paper1SignalConfig())
-        state, ratio, _ = fe.ecg_orientation(x, fs, SIGNAL, DIRECTION)
+        state, ratio, share, _ = fe.ecg_orientation(x, fs, SIGNAL, DIRECTION)
         assert state == names[paper1.polarity]
         assert ratio == (None if paper1.ratio is None else pytest.approx(paper1.ratio))
-        seen.add(state)
-    assert seen == set(names.values())
+        assert share == paper1.order_share
+        seen.add((state, share is not None))
+    assert seen == {("upright", False), ("inverted", False), ("unclear", False),
+                    ("upright", True), ("inverted", True), ("unclear", True)}
 
 
-def test_config_without_the_direction_block_is_refused():
-    old = copy.deepcopy(CONFIG)
-    del old["ecg_orientation"]
-    with pytest.raises(ValueError, match="ecg_orientation needs.*device-features-v6"):
-        fe.load_config(old)
+def test_config_without_the_direction_rule_in_use_is_refused():
+    for change in (lambda c: c.pop("ecg_orientation"),
+                   lambda c: c["ecg_orientation"].pop("order_min_share"),
+                   lambda c: c["ecg_orientation"].update(method="median-beat-v1")):
+        old = copy.deepcopy(CONFIG)
+        change(old)
+        with pytest.raises(ValueError, match="ecg_orientation needs.*device-features-v8"):
+            fe.load_config(old)
 
 
 # device-features-v7 (2026-12-27): an ECG without a visible QRS counts as missing.
@@ -713,6 +759,8 @@ def test_only_a_size_under_the_limit_flags(tmp_path, monkeypatch, size, flags, d
     quality = result["hardware_quality"]
     assert (quality["ecg_amplitude_mv"], quality["ecg_amplitude_beats"]) == (size, 3)
     assert quality["ecg_orientation"] == direction
+    # The beats of the direction are counted only where the rule was asked.
+    assert (quality["ecg_orientation_beats"] is None) == (direction != "upright")
     # A good ECG otherwise: without a size of at least the limit there is no PAT.
     if flags:
         _no_pat_but_ppg(result, chosen, flags[0])

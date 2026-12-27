@@ -69,7 +69,7 @@ from software.signal_processing.fiducials import (
 )
 from software.signal_processing.pat_validity import PatRules, classify_pat
 
-VERSION = "paper1-aurora-features-v4"
+VERSION = "paper1-aurora-features-v5"
 SIGNAL_CONFIG_SCHEMA = "paper1-signal-config-v1"
 SEED_TUNE = 20261213
 P8_JUMP_TOL_MS = 1e-6
@@ -107,6 +107,7 @@ class Paper1SignalConfig:
     ecg_beat_half_window_s: float = 0.060
     ecg_polarity_min_beats: int = 10
     ecg_polarity_ratio_max: float = 0.60
+    ecg_polarity_order_min_share: float = 0.80
     # P5: Foot v1 (rise-after-r-v1) tunable thresholds + fixed search.
     foot_rise_min_fraction: float = 0.30
     foot_ambiguous_fraction: float = 0.15
@@ -279,6 +280,7 @@ def signal_config_parameters(config: Paper1SignalConfig) -> dict[str, dict]:
             "ecg_beat_half_window_s": config.ecg_beat_half_window_s,
             "ecg_polarity_min_beats": config.ecg_polarity_min_beats,
             "ecg_polarity_ratio_max": config.ecg_polarity_ratio_max,
+            "ecg_polarity_order_min_share": config.ecg_polarity_order_min_share,
         },
         "P5": {
             "foot_rule": RISE_AFTER_R_V1,
@@ -660,6 +662,14 @@ class EcgPolarityResult:
     n_candidates: int
     ratio: float | None
     status: str  # "ok", "too_few_candidates", "ambiguous_polarity"
+    # Share of beats with the more common order of the highest and the lowest point.
+    # None when the larger wave gives the direction, so the order is not looked at.
+    order_share: float | None = None
+
+    @property
+    def by_wave_order(self) -> bool:
+        """The direction comes from the order of two waves about as tall (P4)."""
+        return self.status == "ok" and self.order_share is not None
 
 
 def detect_ecg_polarity_and_r_peaks(
@@ -671,7 +681,13 @@ def detect_ecg_polarity_and_r_peaks(
     """P3 + P4 + P13: sign-independent QRS candidates via derivative-energy
     envelope, per-recording polarity from median beat vs pre-QRS baseline, R
     refinement within ``+-W``, refractory enforcement AFTER refinement, and edge
-    trimming ``edge_s = 0.1 s`` matching ``fiducials.r_peaks``."""
+    trimming ``edge_s = 0.1 s`` matching ``fiducials.r_peaks``.
+
+    The polarity is the sign of the larger wave of the median beat. When the smaller
+    one is more than ``ecg_polarity_ratio_max`` of it, as in an RS complex, a small
+    change could swap the two, so the sign is that of the wave that comes first, if
+    ``ecg_polarity_order_min_share`` of the beats agree on the order. Noise does not
+    agree, and stays ambiguous."""
     t_arr = np.asarray(t_win, dtype=np.float64)
     x = np.asarray(ecg_filt, dtype=np.float64)
     n = x.size
@@ -718,26 +734,34 @@ def detect_ecg_polarity_and_r_peaks(
             "too_few_candidates",
         )
 
-    med_beat = np.median(np.vstack(beats), axis=0)
+    stacked = np.vstack(beats)
+    med_beat = np.median(stacked, axis=0)
     pos_exc = float(max(0.0, np.max(med_beat)))
     neg_exc = float(max(0.0, np.max(-med_beat)))
     big = max(pos_exc, neg_exc)
     small = min(pos_exc, neg_exc)
-    if big <= 0.0 or pos_exc == neg_exc:
+    if big <= 0.0:
         return EcgPolarityResult(
             0, np.array([], dtype=float), int(cand_idx.size), 1.0, "ambiguous_polarity"
         )
     ratio = small / big
-    if ratio > config.ecg_polarity_ratio_max:
-        return EcgPolarityResult(
-            0,
-            np.array([], dtype=float),
-            int(cand_idx.size),
-            ratio,
-            "ambiguous_polarity",
-        )
-
-    polarity = 1 if pos_exc > neg_exc else -1
+    order_share: float | None = None
+    if ratio <= config.ecg_polarity_ratio_max:
+        polarity = 1 if pos_exc > neg_exc else -1
+    else:
+        lead = stacked.argmin(axis=1) - stacked.argmax(axis=1)
+        up_first, down_first = float(np.mean(lead > 0)), float(np.mean(lead < 0))
+        order_share = max(up_first, down_first)
+        if order_share < config.ecg_polarity_order_min_share:
+            return EcgPolarityResult(
+                0,
+                np.array([], dtype=float),
+                int(cand_idx.size),
+                ratio,
+                "ambiguous_polarity",
+                order_share,
+            )
+        polarity = 1 if up_first > down_first else -1
     oriented = polarity * x
 
     # Refine each candidate within +-W and enforce refractory period AFTER
@@ -767,6 +791,7 @@ def detect_ecg_polarity_and_r_peaks(
         n_candidates=int(cand_idx.size),
         ratio=ratio,
         status="ok",
+        order_share=order_share,
     )
 
 

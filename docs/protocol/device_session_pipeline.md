@@ -3,7 +3,7 @@
 > **Trạng thái: đề xuất ngày 2026-11-13; sửa sau khi thảo luận và duyệt 2026-11-14; sửa
 > 2026-11-15 (chốt 2026-12-10): mục 2, 3.3, 3.4, 4.1–4.3, 5; sửa 2026-12-10 (`device-features-v5`,
 > chốt cùng ngày): mục 3.4, 5; sửa 2026-12-23 (`device-features-v6`, chốt cùng ngày): mục 1, 3.4, 4.1,
-> 4.3; sửa 2026-12-27 (`device-features-v7`, chốt cùng ngày): mục 3.4.** Kết quả ở mục 3.3 và 4.2 là của dữ liệu SYNTHETIC: chỉ kiểm chứng code, không nói gì về thiết bị
+> 4.3; sửa 2026-12-27 (`device-features-v7` và `v8`, chốt cùng ngày): mục 3.4.** Kết quả ở mục 3.3 và 4.2 là của dữ liệu SYNTHETIC: chỉ kiểm chứng code, không nói gì về thiết bị
 > hay BP. Phần thời gian mẫu đã chạy trên bản ghi bring-up; cả đường từ bản ghi có lần cuff tới bảng RQ1
 > chưa chạy trên dữ liệu thiết bị.
 
@@ -257,9 +257,10 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
      trung vị của mỗi cửa sổ theo quy tắc P4 của SAP bài 1 (viết riêng, để sửa bài 1 không làm đổi bảng
      thiết bị; test so hai bản). Kết quả là `upright`, `inverted` (cờ `ecg:inverted`) hoặc `unclear` (cờ
      `ecg:orientation_unclear`); hai trạng thái sau **không tính PAT**. HR, RMSSD và đặc trưng PPG vẫn
-     tính. Không tự lật tín hiệu: khi dây đã đúng mà QRS vẫn hướng xuống thì đỉnh dương lớn nhất chưa
-     chắc là R. Cửa sổ độ nhạy ngắn hơn 30 s lấy hướng của cửa sổ chính, vì 10 s có thể không đủ 10 nhịp
-     (quy tắc cho lúc viết: hiện code chỉ tính đặc trưng ở cửa sổ chính, chưa tính ở cửa sổ độ nhạy).
+     tính. R và S cao gần bằng nhau thì từ v8 xét theo thứ tự hai sóng (dưới đây). Không tự lật tín hiệu:
+     khi dây đã đúng mà QRS vẫn hướng xuống thì đỉnh dương lớn nhất chưa chắc là R. Cửa sổ độ nhạy ngắn hơn
+     30 s lấy hướng của cửa sổ chính, vì 10 s có thể không đủ 10 nhịp (quy tắc cho lúc viết: hiện code chỉ
+     tính đặc trưng ở cửa sổ chính, chưa tính ở cửa sổ độ nhạy).
      Hệ quả đã biết: người có trục điện tim lệch phải nhiều mất PAT ở mọi lần cuff và được đếm trong
      báo cáo. Kiểm trên bản ghi G2 của thành viên nhóm, dây đúng và dây đổi chỗ
      ([SQI v1](sqi_specification_v1.md) mục 6).
@@ -309,7 +310,26 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
     không có PAT; lượt ghi 2026-12-24 chưa chạy lại bằng phép đo này. Khóa ngưỡng theo
     [SQI v1](sqi_specification_v1.md) mục 6.
 
-- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v7;
+- **`device-features-v8` (chốt 2026-12-27; trước G2): hướng ECG khi R và S cao gần bằng nhau.** Từ v6, sóng nhỏ
+  cao hơn 60 % sóng lớn thì hướng là `unclear`, nên người có QRS dạng RS mất PAT ở mọi lần cuff dù ECG rõ.
+  Bản ghi bring-up `2026-12-08_body_trial` là một ví dụ: R +0,6 mV, S −0,6 mV, cả 8 cửa sổ 30 s đều `unclear`.
+  - *Quy tắc mới* (`ecg_orientation`, như P4 của [SAP bài 1](sap_paper1_v0.md) sửa cùng ngày): tỷ số từ 0,6
+    trở xuống thì như cũ, theo sóng lớn hơn. Trên 0,6 thì theo sóng đến trước, khi ít nhất 80 % số nhịp có
+    cùng thứ tự (`order_min_share`): R trước S là `upright`, dạng lật ngược là `inverted`. Không đủ 80 % thì
+    `unclear`.
+  - *Vì sao cần 80 %*: nhiễu không có QRS cũng cho hai phía gần bằng nhau, nhưng thứ tự khác nhau giữa các
+    nhịp. Trên 1.500 cửa sổ nhiễu mô phỏng 30 s, 905 cửa sổ có tỷ số trên 0,6 và 3 cửa sổ được gán hướng theo
+    thứ tự; bỏ điều kiện này thì cả 905 được gán.
+  - *Trên bản ghi bring-up* (đạo trình I, không có huyết áp): cả 8 cửa sổ của `2026-12-08_body_trial` và cả 3
+    cửa sổ của `2026-12-02_ecg_wristboard_4` nay là `upright`, 100 % số nhịp có R trước. Các bản ghi nhiễu hay
+    có cử động vẫn có cửa sổ `unclear`.
+  - *Giới hạn*: Q sâu gần bằng R đứng sau nó cho cùng thứ tự với RS lật ngược, nên người có dạng QRS này bị
+    gắn `ecg:inverted` dù dây đúng; trước đây là `unclear`, cả hai đều không có PAT. Người có S sâu hơn hẳn R
+    vẫn bị gắn `ecg:inverted`.
+  - `hardware_quality.ecg_orientation_order_share` ghi tỷ lệ nhịp có cùng thứ tự; để trống khi hướng theo sóng
+    lớn hơn.
+
+- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v8;
   [bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 9.10).** STATUS bit 2 không
   còn là cờ: trên breakout v2 cờ lead-off của chip bật cả khi tiếp xúc tốt. `ecg_lead_off` gắn
   `ecg:lead_off` khi một mẫu ECG trong `[đầu cửa sổ − 30 s, t0)` có \|mã\| ≥ 35 / 50 × 2^17

@@ -72,7 +72,8 @@
         "ecg_baseline_window_s": [-0.2, -0.12],
         "ecg_beat_half_window_s": 0.06,
         "ecg_polarity_min_beats": 10,
-        "ecg_polarity_ratio_max": 0.6
+        "ecg_polarity_ratio_max": 0.6,
+        "ecg_polarity_order_min_share": 0.8
       },
       "P5": {
         "foot_rule": "rise-after-r-v1",

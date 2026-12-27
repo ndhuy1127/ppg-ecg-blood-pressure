@@ -1,9 +1,10 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: khóa, nội dung chốt 2026-12-27.** Khóa ở Cổng B bằng commit có ngày và đăng ký công
-> khai (OSF), **trước khi mở biến huyết áp** của bất kỳ bộ nào. Hash của commit khóa, SHA-256 và đường
-> dẫn OSF ghi ở [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5, vì từ commit khóa không sửa
-> file này nữa; mọi thay đổi theo mục 12.
+> **Trạng thái: chưa khóa.** Nội dung chốt 2026-12-27, trừ hướng ECG (P4) và sóng được đánh dấu là R
+> (mục 5): hai phần này sửa cùng ngày, chờ người thứ hai xem lại, dự kiến khóa 2026-12-28. Khóa ở Cổng B
+> bằng commit có ngày và đăng ký công khai (OSF), **trước khi mở biến huyết áp** của bất kỳ bộ nào. Hash
+> của commit khóa, SHA-256 và đường dẫn OSF ghi ở [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
+> mục 5, vì từ commit khóa không sửa file này nữa; mọi thay đổi theo mục 12.
 >
 > - **Bốn loại mục.** "Chốt 2026-12-02" là quyết định ở kế hoạch bài 1 mục 7, chép vào đây để khóa.
 >   "Chốt 2026-12-10" là mục mới của bản khung 2026-12-08 (tóm tắt ở mục 14). "Điền trước Cổng
@@ -58,6 +59,9 @@
 >   Quy tắc tuyên bố của phân tích chính không đổi.
 > - **Sửa 2026-12-27 (chốt):** mục 5 (P1, P2: kênh không đổi trong đoạn lọc thì đầu ra bằng 0; ghi rõ cách
 >   xử lý kênh có mẫu trống).
+> - **Sửa 2026-12-27 (chờ xem lại):** mục 5 (P4 và "Hướng ECG theo bản ghi": hai sóng của QRS cao gần bằng
+>   nhau thì hướng theo sóng đến trước, thêm q_pol; "Đánh dấu": sóng nào của QRS được đánh dấu là R; điểm 4:
+>   báo số bản ghi theo cách quyết hướng), mục 1 (dẫn tới quy ước về R ở mục 5).
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -74,7 +78,8 @@
 - **Nguyên tắc (chốt 2026-12-02):**
   - mỗi bộ phân tích riêng bằng cùng một code; không gộp, không liên kết bản ghi, không áp mô hình
     học từ bộ này sang bộ kia (DUA của cả hai bộ cấm kết hợp nguồn);
-  - PAT = PEP + PTT, mốc R; không gọi PAT là PTT. "rPAT" là tên cột của Aurora-BP, không dùng;
+  - PAT = PEP + PTT, mốc R theo quy ước ở mục 5 ("Sóng được đánh dấu là R"; ghi rõ 2026-12-27); không gọi
+    PAT là PTT. "rPAT" là tên cột của Aurora-BP, không dùng;
   - chia theo người; một lần cuff (hay một nhãn ghép từ các lần cuff theo mục 3) là một nhãn;
     đơn vị suy luận là người; bootstrap lấy mẫu lại người;
   - không chọn gì trên dữ liệu đem chấm: mọi lựa chọn có dùng nhãn đều nằm trong vòng trong của
@@ -834,7 +839,7 @@ phát, không phải giá trị khóa.
   | P1 | Băng lọc ECG | Butterworth bậc 2 zero-phase 0,5–40 Hz, không notch; lọc trên [45; 110) s (từ đầu file nếu không đủ 5 s trước 50 s) rồi cắt về cửa sổ P10, không dùng mẫu từ 110 s trở đi (sửa 2026-12-20) | cố định | thông thấp 40 Hz đã dưới 50/60 Hz; đệm 5 s như foot v1 mục 3 |
   | P2 | Băng lọc PPG | 0,5–8 Hz, như trên, cùng đoạn đệm | cố định | người đánh dấu và bộ tìm nhìn cùng dạng sóng |
   | P3 | Mốc R | `r_method` "derivative_energy" (quyết định mới; code mặc định "prominence"; sửa tên 2026-12-22), ngưỡng "quantile", trơ 0,4 s, độ nổi 0,2; cửa sổ đường bao 100 ms, R là cực đại trong ±100 ms quanh ứng viên (W = độ rộng cửa sổ, như `fiducials.r_peaks`) | cửa sổ 60 ms (W = 60 ms) | |
-  | P4 | Hướng ECG | đoạn nền [−200; −120] ms trước ứng viên QRS; m_pol 10; r_pol 0,6 | cố định | bản ghi "không rõ hướng" vẫn ở trong mẫu kiểm |
+  | P4 | Hướng ECG | đoạn nền [−200; −120] ms trước ứng viên QRS; m_pol 10; r_pol 0,6; q_pol 0,8 (thêm 2026-12-27) | cố định | bản ghi "không rõ hướng" vẫn ở trong mẫu kiểm |
   | P5 | Chân sóng: ngưỡng sườn lên, ngưỡng mơ hồ | 30 %, 15 % thang | (25 %, 12,5 %); (35 %, 17,5 %) | nối 10 ms / 2 %, khoảng tìm 0,9 s cố định |
   | P6 | Khoảng PAT hợp lệ | [80; 400] ms | cố định | báo số nhịp đổi trạng thái nếu dùng [100; 450] ms, chỉ mô tả |
   | P7 | MAD | k = 3, sàn 10 ms, m_MAD = 5 | cố định | |
@@ -932,8 +937,10 @@ phát, không phải giá trị khóa.
      (không ghép được với R chuẩn nào, trừ R cách một dấu không phân định được ≤ 15 ms) từ R chuẩn đầu
      tới R chuẩn cuối của mỗi bản ghi; tỷ lệ người có cả mốc lẫn hàng chấm đủ N_min nhịp, trên mọi
      người của mẫu (đủ là có ít nhất N_min PAT sau MAD và đủ bốn đặc trưng PPG; làm rõ 2026-12-23);
-     tỷ lệ người có bản ghi đúng hướng ở cả hai lần khám, trên những người có bản ghi ở cả hai lần
-     khám trong mẫu (thêm 2026-12-23).
+     tỷ lệ người có ít nhất một bản ghi đúng hướng ở mỗi lần khám, trên những người có bản ghi ở cả hai
+     lần khám trong mẫu (thêm 2026-12-23; ghi rõ 2026-12-27); số bản ghi, và số bản ghi đúng hướng, theo
+     hướng ECG (lên, xuống, không có) và cách quyết hướng (sóng lớn hơn hay thứ tự hai sóng) (thêm
+     2026-12-27).
 
   *Mẫu nhịp và đánh dấu (viết lại 2026-12-22).* Mẫu khóa trước khi chạy bộ tìm và không lọc theo `ok`
   hay chất lượng bản ghi. Làm trên phần chỉnh trước, rồi phần giữ lại.
@@ -956,6 +963,18 @@ phát, không phải giá trị khóa.
     1 ms mỗi điểm ảnh theo chiều ngang và không tự kéo vạch về đỉnh. Trang chỉ hiện số thứ tự của bản
     ghi, xếp theo t₀, không hiện mã người hay lần khám (thêm 2026-12-23). Đánh dấu một lần; P2 cố định
     nên đổi cấu hình không đánh dấu lại.
+  - *Sóng được đánh dấu là R (thêm 2026-12-27):* nhìn dạng QRS thường gặp của bản ghi, so đỉnh cao nhất phía
+    trên đường nền với đáy sâu nhất phía dưới. Đánh sóng lớn hơn trong hai sóng này, hướng lên hay xuống đều
+    được; sóng nhỏ hơn vượt khoảng 60 % sóng lớn hơn (ước lượng bằng mắt) thì đánh sóng đến trước. Mọi nhịp
+    của một bản ghi đánh cùng một sóng. Hai người chọn sóng bằng mắt, không thấy hướng code đã chọn.
+
+    Vậy "R" trong SAP này là một mốc QRS theo quy ước, có khi là sóng S hay Q của điện tâm đồ. Với điện cực
+    không theo đạo trình chuẩn, QRS có thể chủ yếu hướng xuống; đòi đánh sóng dương nhỏ trước một sóng S sâu
+    thì một mốc vẫn dùng được sẽ bị tính là sai hướng. Quy ước cùng nguyên tắc với P4, nên tiêu chí 1 cho biết
+    code có tìm đúng sóng mốc trên tín hiệu thật hay không, không cho biết sóng đó là R theo điện tâm đồ. ΔPAT
+    cần hai lần khám dùng cùng một sóng, nhưng cùng sóng chưa đủ: mốc là S hay Q mà khoảng từ sóng đó tới R
+    đổi giữa hai lần khám thì phần đổi đi thẳng vào ΔPAT, và không tiêu chí nào ở đây thấy được. Bài nêu cả
+    hai giới hạn này.
   - *R chuẩn* (cho cả ba tiêu chí; mỗi nhịp tim nhiều nhất một R chuẩn): khóa hai bản đánh độc lập
     (SHA-256 vào nhật ký chỉnh), rồi ghép một–một các R của hai người cách nhau ≤ 15 ms: nhiều cặp
     nhất, rồi tổng độ lệch nhỏ nhất, còn hòa thì ưu tiên cặp sớm hơn. Mỗi cặp cho một R ở trung
@@ -993,22 +1012,42 @@ phát, không phải giá trị khóa.
   thuộc dấu); R là cực đại của ECG đã lọc và đã đổi hướng (dưới đây) trong ±W ms quanh mỗi ứng viên.
   Bộ lọc và tiêu chí nhận ứng viên cố định theo P1 và P3; W chọn theo lưới của P3 (sửa 2026-12-17). `fiducials.r_peaks` hiện có tìm đỉnh dương
   trực tiếp, nên chỉ đúng khi hướng đã đúng.
-- **Hướng ECG theo bản ghi (chốt 2026-12-10):** Aurora-BP đặt điện cực không theo đạo
+- **Hướng ECG theo bản ghi (chốt 2026-12-10; sửa 2026-12-27):** Aurora-BP đặt điện cực không theo đạo
   trình chuẩn (hai điện cực trên cùng tay, một trên ngực), nên dấu của QRS có thể khác giữa người.
-  Mỗi bản ghi: nhịp trung vị trong ±60 ms quanh các ứng viên QRS (cần ít nhất m_pol ứng viên); hướng
-  là dấu của cực trị lệch xa nhất khỏi mức nền (trung vị của một đoạn định trước trước QRS). Tỉ số
-  cực trị nhỏ / cực trị lớn vượt r_pol, hay hai cực trị bằng nhau, thì bản ghi "không rõ hướng" và
-  không tính PAT. Cực trị lớn nhất có thể là sóng S; mốc lệch R ↔ S giữa hai lần khám tạo ΔPAT giả,
-  nên một cặp (bản ghi mốc, bản ghi chấm) khác hướng thì không tính ΔPAT cho hàng chấm đó; các hàng
+  Mỗi bản ghi: ở từng ứng viên QRS có đủ cả đoạn nền lẫn ±60 ms trong cửa sổ, trừ mức nền của chính nhịp đó
+  (trung vị của đoạn nền trước QRS); lấy nhịp trung vị trên các nhịp này, theo từng điểm thời gian; rồi đo độ
+  lệch lớn nhất của nó lên trên và xuống dưới mức nền (hai cực trị; phía không có độ lệch thì bằng 0). Ít hơn
+  m_pol nhịp như vậy thì bản ghi không có mốc R và không tính PAT, báo riêng (ghi rõ 2026-12-27).
+  1. Cực trị nhỏ / cực trị lớn ≤ r_pol: hướng là dấu của cực trị lớn.
+  2. Tỉ số > r_pol, kể cả hai cực trị bằng nhau: hướng là dấu của sóng đến trước (sửa 2026-12-27). Ở mỗi
+     nhịp đã dùng để lấy nhịp trung vị, xét điểm cao nhất và điểm thấp nhất trong ±60 ms: ít nhất q_pol số
+     nhịp có điểm cao nhất đến trước thì hướng lên; ít nhất q_pol số nhịp có điểm thấp nhất đến trước thì
+     hướng xuống.
+  3. Tỉ số > r_pol mà thứ tự không đạt q_pol ở cả hai chiều, hay cả hai cực trị bằng 0: "không rõ hướng",
+     bản ghi không tính PAT.
+
+  Lý do có bước 2: khi R và S cao gần bằng nhau (QRS dạng RS), một thay đổi nhỏ cũng làm đổi sóng lớn hơn,
+  còn R luôn đến trước S. Bản trước coi mọi bản ghi như vậy là "không rõ hướng", nên người có QRS dạng này
+  mất hết ΔPAT, và tiêu chí 1 có thể trượt chỉ vì dạng QRS. q_pol có vì nhiễu không có QRS cũng cho hai cực
+  trị gần bằng nhau, nhưng thứ tự của chúng khác nhau giữa các nhịp. q_pol là quy ước của nhóm, chọn trên
+  ECG công khai của bộ khác, nhiễu mô phỏng và bản ghi thử của nhóm, không dùng Aurora-BP hay huyết áp; tỷ lệ
+  QRS dạng RS với điện cực của Aurora-BP chưa biết.
+
+  Sóng lớn hơn có thể là S, và sóng đến trước có thể là Q: một Q sâu trước R cho cùng thứ tự với RS lật
+  ngược. Mốc ở S hay Q vẫn dùng được nếu hai lần khám cùng một sóng và khoảng từ sóng đó tới R không đổi
+  (điều thứ hai không kiểm được, xem "Sóng được đánh dấu là R"). Mốc lệch R ↔ S giữa hai lần khám tạo ΔPAT
+  giả, nên một cặp (bản ghi mốc, bản ghi chấm) khác hướng thì không tính ΔPAT cho hàng chấm đó; các hàng
   chấm khác của người đó vẫn dùng nếu cùng hướng với mốc. Endpoint đổi mốc (5, 12, 14) xét cặp với
   mốc của chính endpoint đó. Mốc tính từ nhiều bản ghi (endpoint 5 của CAS-BP: ba lượt của ngày D)
   chỉ dùng khi mọi bản ghi của nó cùng hướng, và hướng của mốc là hướng chung đó; mốc có bản ghi
   khác hướng hay không rõ hướng thì không có ΔPAT ở endpoint đó, không bỏ bớt lượt để giữ mốc (thêm
-  2026-12-10). Báo số cặp và số người bị ảnh hưởng (sửa 2026-12-10). Đoạn nền, m_pol và r_pol cố
-  định theo P4 ở Cổng B (sửa 2026-12-17); sau Cổng B, theo quy trình chỉnh, so mốc tự động với R chuẩn
+  2026-12-10). Báo số cặp và số người bị ảnh hưởng (sửa 2026-12-10), số bản ghi có hướng xuống và số bản
+  ghi có hướng theo bước 2 (thêm 2026-12-27). Đoạn nền, m_pol, r_pol và q_pol cố
+  định theo P4 ở Cổng B (sửa 2026-12-27); sau Cổng B, theo quy trình chỉnh, so mốc tự động với R chuẩn
   của hai người đánh dấu trên phần chỉnh rồi kiểm một lần trên phần giữ lại (không xem huyết áp hay
-  PAT), báo sai số thời gian và tỷ lệ người mà mốc rơi vào cùng một sóng ở hai lần khám. Cùng dấu cực
-  trị chưa chứng minh cả hai mốc là R, nên tiêu chí chấp nhận khóa trước khi đánh dấu (chốt
+  PAT), báo sai số thời gian và tỷ lệ người có ít nhất một bản ghi đúng hướng ở mỗi lần khám. Cùng hướng chưa
+  chứng minh hai mốc là cùng một sóng (S sâu ở lần này, Q sâu ở lần kia đều là hướng xuống; giới hạn này nêu
+  trong bài), nên tiêu chí chấp nhận khóa trước khi đánh dấu (chốt
   2026-12-10; sửa 2026-12-22 theo định nghĩa R chuẩn ở "Mẫu nhịp và đánh dấu"). Một nhịp cùng sóng khi
   mốc tự động cách R chuẩn ≤ 15 ms (ngắn hơn khoảng R–S), ghép một–một theo cùng cách ghép như khi lập
   R chuẩn; một bản ghi đúng hướng khi ≥ 8 trong 10 nhịp cùng sóng. Bản ghi chỉ có m R chuẩn, 1 ≤ m < 10
@@ -1597,7 +1636,7 @@ chốt qua phụ lục ở mục 2 (sửa 2026-12-22).
 | Bộ lọc, tham số mốc R, khoảng PAT hợp lệ, N_min. **Chốt 2026-12-13** (mục 5, bảng tham số): bộ lọc, khoảng PAT [80; 400] ms và N_min = 10 cố định; mốc R chọn giữa hai cửa sổ theo quy trình chỉnh sau Cổng B | Độ chính xác mốc trên nhóm phát triển | Mục 5 |
 | Cửa sổ Aurora-BP (thời điểm bắt đầu cuff) và cắt đầu cuối của CAS-BP. Aurora-BP: **chốt 2026-12-13** cửa sổ theo đầu file [50; 110) s, không gọi là "trước cuff" (P10); kiểm độ dài file và đổi tư thế bằng gia tốc trên phần chỉnh. CAS-BP: phụ lục | Cấu trúc file, tín hiệu nhóm phát triển | Mục 5 |
 | ~~Gộp MAE theo lượt → ngày → người; giá trị p (code hiện chưa có)~~ **Cài 2026-12-13:** `software/evaluation/paper1_inference.py` (MAE_s ba bước, trọng số hàng train, p một phía = max(p_t; p_bt) với mẫu suy biến p = 1, giao–hợp, Holm), test đáp án biết trước gồm ví dụ 3–1 (`tests/test_paper1_inference.py`); bootstrap-t dùng chung `mean_intervals.studentized_draws` với CI. Không cần bootstrap phân tầng (chốt 2026-12-08) | Code và test đáp án biết trước, trước Cổng C | Mục 4.1, 7 |
-| Mốc R, hướng ECG theo bản ghi: W, đoạn nền, m_pol, r_pol; tiêu chí chấp nhận khóa trước khi đánh dấu (10 nhịp mỗi bản ghi, cùng sóng ≤ 15 ms, ≥ 8/10 nhịp, ≥ 95 % bản ghi, sai số tuyệt đối trung vị ≤ 4 ms), rồi so với R đánh dấu trên một mẫu nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P3–P4): đoạn nền [−200; −120] ms, m_pol 10, r_pol 0,6 cố định; W bằng cửa sổ đường bao, 100 ms hay 60 ms theo quy trình chỉnh. **Sửa 2026-12-20:** thời điểm bắt đầu trong [50; 95) s; đoạn bị cắt ở 110 s còn m < 10 R thì cần ⌈0,8 m⌉ nhịp cùng sóng, m = 0 là không đúng hướng; mép cửa sổ `edge_s` = 0,1 s (P13). **Sửa 2026-12-22:** so với R chuẩn của hai người; tỷ lệ 95 % bản ghi tính đều theo người | Dạng sóng nhóm phát triển | Mục 5 |
+| Mốc R, hướng ECG theo bản ghi: W, đoạn nền, m_pol, r_pol; tiêu chí chấp nhận khóa trước khi đánh dấu (10 nhịp mỗi bản ghi, cùng sóng ≤ 15 ms, ≥ 8/10 nhịp, ≥ 95 % bản ghi, sai số tuyệt đối trung vị ≤ 4 ms), rồi so với R đánh dấu trên một mẫu nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P3–P4): đoạn nền [−200; −120] ms, m_pol 10, r_pol 0,6 cố định; W bằng cửa sổ đường bao, 100 ms hay 60 ms theo quy trình chỉnh. **Sửa 2026-12-20:** thời điểm bắt đầu trong [50; 95) s; đoạn bị cắt ở 110 s còn m < 10 R thì cần ⌈0,8 m⌉ nhịp cùng sóng, m = 0 là không đúng hướng; mép cửa sổ `edge_s` = 0,1 s (P13). **Sửa 2026-12-22:** so với R chuẩn của hai người; tỷ lệ 95 % bản ghi tính đều theo người. **Sửa 2026-12-27:** tỉ số > r_pol thì hướng theo sóng đến trước ở ≥ 80 % số nhịp (q_pol); sóng nào của QRS được đánh dấu là R | Dạng sóng nhóm phát triển | Mục 5 |
 | Chẩn đoán bất thường của cột `t` và của PAT trong bản ghi Aurora-BP; k nhịp mỗi khối, ngưỡng bước nhảy s, tỷ lệ bản ghi dưới 2k nhịp (thêm 2026-12-10). **Chốt 2026-12-13** (mục 5, P8 và P12): k = 10, s = 20 ms, bước `t` 2 ms ± 0,02 ms; tỷ lệ bản ghi dưới 2k nhịp đo trên phần chỉnh. **Sửa 2026-12-20:** dung sai số học 10⁻⁹ s (P12) và 10⁻⁶ ms (P8); PAT cần ít nhất 20 nhịp; P8 áp cả CAS-BP; "t bất thường" kiểm trên cả file và bỏ cả đặc trưng PPG | Dạng sóng nhóm phát triển | Mục 5 |
 | m_MAD; định nghĩa bốn đặc trưng thêm của endpoint 14 (thêm 2026-12-10). m_MAD: **chốt 2026-12-13** m_MAD = 5 (mục 5, P7). Bốn đặc trưng của endpoint 14 đã định nghĩa ở mục 4.3 | Dạng sóng nhóm phát triển | Mục 4.3, 5 |
 | Dấu hiệu nhận ra lần cuff đo lại của Aurora-BP, hay quyết định khả thi khi không có (thêm 2026-12-10). ~~Cách kiểm~~ **Xong 2026-12-17** (mục 3.2): không có nhóm trùng (`pid`, `phase`, `measurement`) ở cả hai giao thức; không nhận ra được lần đo lại, không loại hàng nào, nêu là giới hạn | Tài liệu, cấu trúc file; không dùng huyết áp hay `duration` | Mục 3.2 |

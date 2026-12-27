@@ -580,7 +580,23 @@ def test_detector_failures_count_against_coverage_and_not_as_missing(scored):
     # No usable ECG: every reference R stays in the denominators.
     score = _score(replace(recording, ekg=np.zeros_like(recording.ekg)), reference)
     assert not score.correct_polarity and score.median_abs_error_ms is None
+    assert score.ecg_direction == "none"
     assert (score.rises["agreed"], score.ok.total()) == (10, 0)
+
+
+def test_an_rs_complex_is_scored_at_its_r_and_says_what_gave_the_direction(scored):
+    recording, reference = scored
+    assert _score(recording, reference).ecg_direction == "up"
+    # The S of the file is a quarter of the R at most; make it a little larger than R.
+    t, deep = recording.t, np.zeros_like(recording.ekg)
+    for r_time in np.arange(0.8, 114.2, 60.0 / 70.0):
+        deep -= 1.3 * np.exp(-0.5 * ((t - r_time - 0.035) / 0.010) ** 2)
+    like_waves = recording.ekg + deep
+    for sign, direction in ((1, "up_by_order"), (-1, "down_by_order")):
+        score = _score(replace(recording, ekg=sign * like_waves), reference)
+        assert (score.ecg_direction, score.correct_polarity) == (direction, True)
+        assert score.median_abs_error_ms <= 4.0
+    assert _score(replace(recording, ekg=-recording.ekg), reference).ecg_direction == "down"
 
 
 def test_a_recording_without_reference_r_is_not_of_correct_polarity(scored):
@@ -620,6 +636,7 @@ def _made_score(pid, phase, **changes):
         "phase": phase,
         "reference_r": 10,
         "correct_polarity": True,
+        "ecg_direction": "up",
         "median_abs_error_ms": 1.0,
         "rises": {"agreed": 10},
         "ok": {"agreed": 10},
@@ -772,10 +789,24 @@ def test_reported_quantities(judge):
         "beats_changed_by_wider_range": 3,
     }
     few = {"enough_beats": False, "pat_status": "between_n_min_and_2k"}
+    like_waves = {"ecg_direction": "up_by_order"}
     found = judge(
-        {("o_00", "initial"): mixed, ("o_01", "return"): few},
+        {
+            ("o_00", "initial"): mixed,
+            ("o_01", "return"): few,
+            ("o_02", "initial"): like_waves,
+            ("o_02", "return"): like_waves | {"correct_polarity": False},
+            ("o_03", "return"): {"ecg_direction": "none", "correct_polarity": False},
+        },
         people=12,
     )
+    assert found.counts["recordings_by_ecg_direction"] == {
+        "up": {"recordings": 21, "correct": 21},
+        "down": {"recordings": 0, "correct": 0},
+        "up_by_order": {"recordings": 2, "correct": 1},
+        "down_by_order": {"recordings": 0, "correct": 0},
+        "none": {"recordings": 1, "correct": 0},
+    }
     metrics = found.metrics
     assert metrics["agreed_beat_rate"].value == pytest.approx((11 + 0.75) / 12)
     assert metrics["ok_rate_disagreed"].value == pytest.approx(2 / 3)

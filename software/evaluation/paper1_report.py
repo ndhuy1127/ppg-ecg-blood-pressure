@@ -91,6 +91,8 @@ SIGNAL_WORDS = {
     "ecg_no_signal": "ECG samples missing",
     "ecg_too_few_beats": "Too few heartbeats in the ECG",
     "ecg_orientation_unclear": "ECG orientation unclear",
+    "ecg_orientation_downward": "ECG timed on a downward wave",
+    "ecg_orientation_by_wave_order": "ECG timed on the first of two waves about as tall",
     "ppg_four_features": "Four PPG features",
     "pat_usable": "Usable PAT",
     "pat_below_n_min": "No PAT: below the fewest beats",

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -190,7 +192,35 @@ def test_signal_checks_count_every_seated_recording_once():
     assert (seated["beats"], scored["beats"]) == (240, 120)
     assert seated["beats_changed_by_other_bounds"] == 8
     assert seated["recordings_changed_by_other_bounds"] == 4
+    assert seated["ecg_orientation_by_wave_order"] == 0
+    assert seated["ecg_orientation_downward"] == 0
     assert scored["drift_ms_per_min"] == {"n": 2, "median": 0.5, "q1": 0.5, "q3": 0.5}
+
+
+def test_directions_from_the_order_of_two_waves_are_counted():
+    def ecg(status, order_share, polarity=1):
+        made = features(polarity=polarity)
+        found = replace(made.ecg_polarity, status=status, order_share=order_share)
+        return replace(made, ecg_polarity=found)
+
+    data = analysis_input(
+        [
+            lap(
+                "o00001",
+                row(LAP, 33.0, signal=ecg("ok", 0.95), phase="return"),
+                row(UP, 33.1, signal=ecg("ok", None, -1), phase="return"),
+            ),
+            lap(
+                "o00002",
+                row(LAP, 33.0, signal=ecg("ambiguous_polarity", 0.6, 0), phase="return"),
+            ),
+        ]
+    )
+    seated = signal_report(data, main_sets(data))["all_seated"]
+    assert seated["recordings"] == 5
+    assert seated["ecg_orientation_by_wave_order"] == 1
+    assert seated["ecg_orientation_downward"] == 1
+    assert seated["ecg_orientation_unclear"] == 1
 
 
 def test_people_are_described_by_group_and_missing_answers_counted():

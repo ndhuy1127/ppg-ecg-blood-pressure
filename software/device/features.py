@@ -71,7 +71,11 @@ from software.signal_processing.pat_validity import (
 # (ecg_amplitude_mv), its ECG counts as missing: no R, so no PAT, HR or RMSSD, and no
 # direction. With too few beats to measure, the direction is unclear, so no PAT either.
 # The PPG features are computed as on every cuff.
-VERSION = "device-features-v7"
+# v8 (2026-12-27): a QRS with an R and an S about as tall (RS) has a direction too.
+# Above ecg_orientation.max_ratio every such window was unclear, so the person had no PAT
+# at all; now the wave that comes first gives the direction when order_min_share of the
+# beats agree on the order (ecg_orientation), as in P4 of the paper 1 SAP of that date.
+VERSION = "device-features-v8"
 # Seconds of gap-free signal before the window that the zero-phase filter may use
 # (2026-12-10): its start transient then falls before the window. SYNTHETIC check
 # of that date (200 sps, 0.5-8 Hz order 2): filtering the cut window alone moved
@@ -105,9 +109,9 @@ ECG_GAIN_SHIFT, ECG_GAIN_20 = 16, 0
 ECG_VALID_ETAGS = (0, 2)
 LEAD_OFF_KEYS = ("ecg_lead_off_abs_mv", "ecg_lead_off_hold_s", "ecg_full_scale_mv")
 PAT_FOOT_KEYS = ("method", "rise_min_fraction", "ambiguous_fraction", "search_s")
-ORIENTATION_KEYS = ("method", "min_beats", "max_ratio", "beat_half_window_s",
-                    "baseline_window_s")
-ORIENTATION_METHOD = "median-beat-v1"
+ORIENTATION_KEYS = ("method", "min_beats", "max_ratio", "order_min_share",
+                    "beat_half_window_s", "baseline_window_s")
+ORIENTATION_METHOD = "median-beat-order-v2"
 AMPLITUDE_KEYS = ("method", "min_mv", "min_beats", "notch_hz", "notch_q", "trim_s",
                   "beat_half_window_s", "baseline_window_s")
 AMPLITUDE_METHOD = "median-beat-notch-v1"
@@ -229,8 +233,9 @@ def load_config(config):
     """(SignalConfig, PatRules) from a device session config (the current one is
     ``configs/data/device_session_v2.json``; v1 has the same signal keys); refuses a
     config without the lead-off keys of device-features-v3, the ``pat_foot`` block
-    of device-features-v4, the ``ecg_orientation`` and ``checked_time_span`` blocks of
-    device-features-v6 or the ``ecg_amplitude`` block of device-features-v7."""
+    of device-features-v4, the ``checked_time_span`` block of device-features-v6, the
+    ``ecg_amplitude`` block of device-features-v7 or the ``ecg_orientation`` block of
+    device-features-v8."""
     missing = [k for k in LEAD_OFF_KEYS if k not in config.get("sqi_hardware", {})]
     if missing:
         raise ValueError(f"sqi_hardware lacks {missing} (device-features-v3, "
@@ -244,7 +249,7 @@ def load_config(config):
     missing = [k for k in ORIENTATION_KEYS if k not in direction]
     if missing or direction.get("method") != ORIENTATION_METHOD:
         raise ValueError(f"ecg_orientation needs {list(ORIENTATION_KEYS)} with method "
-                         f"{ORIENTATION_METHOD} (device-features-v6, 2026-12-23)")
+                         f"{ORIENTATION_METHOD} (device-features-v8, 2026-12-27)")
     if not {"start_us", "end_us"} <= set(config.get("checked_time_span", {})):
         raise ValueError("checked_time_span needs start_us and end_us "
                          "(device-features-v6, 2026-12-23)")
@@ -256,29 +261,25 @@ def load_config(config):
     return SignalConfig(**config["signal"]), PatRules(**config["pat_validity"])
 
 
-def _median_beat(x, fs_hz, signal, rules):
-    """``(median beat, beats)`` of a prepared ECG ``x``. QRS candidates are peaks of the
-    energy of the derivative, which does not see the sign; each beat runs
-    ``beat_half_window_s`` to both sides of its candidate, measured from the median level
-    of ``baseline_window_s`` before it. The beat is None with fewer than ``min_beats``
-    whole beats."""
+def _whole_beats(x, fs_hz, signal, rules):
+    """The whole beats of a prepared ECG ``x``. QRS candidates are peaks of the energy of
+    the derivative, which does not see the sign; each beat runs ``beat_half_window_s`` to
+    both sides of its candidate, measured from the median level of ``baseline_window_s``
+    before it."""
     width = max(1, int(round(signal.r_energy_window_s * fs_hz)))
     if len(x) <= width:
-        return None, 0
+        return []
     energy = np.convolve((np.diff(x, prepend=x[0]) * fs_hz) ** 2,
                          np.ones(width) / width, mode="same")
     scale = np.quantile(energy, 0.95) - np.quantile(energy, 0.05)
     if scale <= 0:
-        return None, 0
+        return []
     found, _ = find_peaks(energy, prominence=signal.prominence_fraction * scale,
                           distance=max(1, int(np.ceil(signal.refractory_s * fs_hz))))
     low, high = (int(round(s * fs_hz)) for s in rules["baseline_window_s"])
     half = int(round(rules["beat_half_window_s"] * fs_hz))
-    beats = [x[i - half:i + half + 1] - np.median(x[i + low:i + high + 1])
-             for i in found if i + low >= 0 and i + half < len(x)]
-    if len(beats) < rules["min_beats"]:
-        return None, len(beats)
-    return np.median(beats, axis=0), len(beats)
+    return [x[i - half:i + half + 1] - np.median(x[i + low:i + high + 1])
+            for i in found if i + low >= 0 and i + half < len(x)]
 
 
 def ecg_amplitude_mv(values_mv, fs_hz, signal, rules):
@@ -298,33 +299,47 @@ def ecg_amplitude_mv(values_mv, fs_hz, signal, rules):
     if len(x) <= 2 * trim + fs_hz * signal.r_energy_window_s:
         return None, 0
     x = filtfilt(*iirnotch(rules["notch_hz"], rules["notch_q"], fs=fs_hz), x)
-    beat, count = _median_beat(x[trim:len(x) - trim], fs_hz, signal, rules)
-    return (None if beat is None else float(np.max(np.abs(beat)))), count
+    beats = _whole_beats(x[trim:len(x) - trim], fs_hz, signal, rules)
+    if len(beats) < rules["min_beats"]:
+        return None, len(beats)
+    return float(np.max(np.abs(np.median(beats, axis=0)))), len(beats)
 
 
 def ecg_orientation(values, fs_hz, signal, rules):
-    """``(state, ratio, beats)`` of the QRS in a prepared ECG window (v6): state
+    """``(state, ratio, order_share, beats)`` of the QRS in a prepared ECG window: state
     ``upright``, ``inverted`` or ``unclear``.
 
     The rule is P4 of docs/protocol/sap_paper1_v0.md, written apart so that a change
-    in paper 1 never changes a device table (tests compare the two): the median beat
-    (``_median_beat``) points where its larger excursion goes.
-    ``unclear``: fewer than ``min_beats`` whole beats, or a smaller excursion above
-    ``max_ratio`` of the larger. Swapped arm leads turn the ECG over, and the search
-    for a maximum then takes S or Q for R (about 30 ms late on SYNTHETIC beats)
-    without any other sign. The signal is never turned here: with the leads on the
-    right arms a QRS that points down is an ECG where the largest upward peak need
-    not be R."""
-    beat, count = _median_beat(np.asarray(values, dtype=float), fs_hz, signal, rules)
-    if beat is None:
-        return "unclear", None, count
+    in paper 1 never changes a device table (tests compare the two). The median beat
+    points where its larger excursion goes, when the smaller one is at most ``max_ratio``
+    of it. Above that (an RS complex, v8) either could be a little larger, but R comes
+    before S in every beat: the direction is that of the excursion that comes first, if
+    ``order_min_share`` of the beats agree on the order. ``order_share`` is the share of
+    beats with the more common order, None when the order is not looked at.
+    ``unclear``: no such agreement, as in noise, or fewer than ``min_beats`` whole beats.
+
+    Swapped arm leads turn the ECG over, and the search for a maximum then takes S or Q
+    for R (about 30 ms late on SYNTHETIC beats) without any other sign. The signal is
+    never turned here: with the leads on the right arms a QRS that points down is an ECG
+    where the largest upward peak need not be R. A Q nearly as deep as the R after it
+    has the order of an RS turned over, and reads ``inverted``."""
+    beats = _whole_beats(np.asarray(values, dtype=float), fs_hz, signal, rules)
+    count = len(beats)
+    if count < rules["min_beats"]:
+        return "unclear", None, None, count
+    beat = np.median(beats, axis=0)
     up, down = max(0.0, float(beat.max())), max(0.0, float(-beat.min()))
-    if up == down:
-        return "unclear", 1.0, count
+    if up == down == 0:
+        return "unclear", 1.0, None, count
     ratio = min(up, down) / max(up, down)
-    if ratio > rules["max_ratio"]:
-        return "unclear", ratio, count
-    return ("upright" if up > down else "inverted"), ratio, count
+    if ratio <= rules["max_ratio"]:
+        return ("upright" if up > down else "inverted"), ratio, None, count
+    lead = np.argmin(beats, axis=1) - np.argmax(beats, axis=1)
+    up_first, down_first = float(np.mean(lead > 0)), float(np.mean(lead < 0))
+    share = max(up_first, down_first)
+    if share < rules["order_min_share"]:
+        return "unclear", ratio, share, count
+    return ("upright" if up_first > down_first else "inverted"), ratio, share, count
 
 
 def latency_setup_problems(session, metadata, config):
@@ -696,15 +711,16 @@ def window_features(cuff, series, packets, session, config, identity):
                 signal, config["ecg_amplitude"])
             hw_quality.update(ecg_amplitude_mv=size_mv, ecg_amplitude_beats=beats)
             if size_mv is None:
-                state, ratio = "unclear", None
+                state, ratio, share, beats = "unclear", None, None, None
             elif size_mv < config["ecg_amplitude"]["min_mv"]:
-                state, ratio, beats = None, None, None
+                state, ratio, share, beats = None, None, None, None
                 ecg_issues = [LOW_AMPLITUDE]
                 hw_flags = sorted({*hw_flags, LOW_AMPLITUDE_FLAG})
             else:
-                state, ratio, beats = ecg_orientation(values, fs_hz, signal,
-                                                      config["ecg_orientation"])
+                state, ratio, share, beats = ecg_orientation(
+                    values, fs_hz, signal, config["ecg_orientation"])
             hw_quality.update(ecg_orientation=state, ecg_orientation_ratio=ratio,
+                              ecg_orientation_order_share=share,
                               ecg_orientation_beats=beats)
             if state in ORIENTATION_FLAGS:
                 hw_flags = sorted({*hw_flags, ORIENTATION_FLAGS[state]})

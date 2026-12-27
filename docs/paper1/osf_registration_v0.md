@@ -44,10 +44,11 @@ liệu DUA. Không sửa gì trong dự án khi OSF đang lưu bản đăng ký,
 
 ## 3. Trình tự ngày khóa
 
-1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 mục 3.3 và 5.4.
-2. Dòng trạng thái của SAP là `> **Trạng thái: khóa, nội dung chốt 2026-12-27.**` (đã sửa 2026-12-27; không
-   ghi ngày đăng ký, vì lúc khóa chưa biết), và `python scripts/paper1_gate_b.py check` không còn báo điểm
-   nào mở.
+1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 mục 3.3, 5.4 và 5.5 (hướng ECG).
+2. Có xác nhận ở mục 5.5 thì sửa đầu SAP: dòng trạng thái thành
+   `> **Trạng thái: khóa, nội dung chốt 2026-12-28.**` (không ghi ngày đăng ký, vì lúc khóa chưa biết), dòng
+   "Sửa 2026-12-27 (chờ xem lại)" thành "(chốt 2026-12-28)". `python scripts/paper1_gate_b.py check` không
+   còn báo điểm nào mở.
 3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu nào (squash hay merge commit) thì
    commit khóa cũng là hash đầy đủ trên `develop` **sau** merge.
 4. `git fetch origin`, đưa bản làm việc về đúng nội dung đã merge (SAP và config trong bản làm việc phải
@@ -214,7 +215,11 @@ the PPG (beats per minute). They are computed from the PPG alone, so the model w
 
 ΔPAT (ms): change in PAT compared with the calibration recording. PAT of a beat is the time from the ECG R-peak to
 the PPG foot. The foot is where the tangent at the steepest point of the systolic rise meets the horizontal line
-through the start of that rise. PAT includes the pre-ejection period and is not called pulse transit time.
+through the start of that rise. PAT includes the pre-ejection period and is not called pulse transit time. The
+electrodes are not in a standard lead, so "R-peak" is a conventional QRS timing point: the peak of the largest QRS
+wave, upward or downward, or of the first of two waves about as tall. A pair of recordings timed on waves of opposite
+direction gives no ΔPAT. When that wave is not the clinical R wave, a change in its delay after R between visits would
+enter ΔPAT; this is not checked and will be reported as a limitation.
 
 Value of a recording. Median over its valid beats, in a window from 50 s to 110 s after the start of the file for
 Aurora-BP, and between the two cuff readings for CAS-BP. Filters: second-order zero-phase Butterworth, 0.5–40 Hz
@@ -391,9 +396,9 @@ If all d_s are equal or fewer than three people remain, there is no inference (p
 
 If the signal processing misses its acceptance criteria on the development group, or if the type I error check fails,
 the dataset is described with 95 % intervals and no claim is made. This status cannot be changed later. The criteria
-are: correct ECG polarity in at least 95 % of recordings and a median absolute R-peak error of at most 4 ms; among
-the beats on which both markers agree, a foot accepted by the detector in at least 80 %; and among those accepted
-beats, the correct systolic rise in at least 95 %.
+are: the QRS wave marked by two people found in at least 95 % of recordings and a median absolute R-peak error of at
+most 4 ms; among the beats on which both people agree, a foot accepted by the detector in at least 80 %; and among
+those accepted beats, the correct systolic rise in at least 95 %.
 
 CAS-BP leaves this study only for one of four reasons, none of which uses BP values or results: access is denied; the
 cuff readings turn out to belong to a person or a day and not to a session; the committee does not accept reporting the
@@ -439,7 +444,7 @@ committee first.
 ## 5. Kiểm trước khi bấm nộp
 
 - [ ] Không còn ngoặc vuông nào trong các ô; năm dòng SAP, commit và SHA-256 khớp kết quả của `build`.
-- [ ] Đường dẫn SAP mở được bằng cửa sổ ẩn danh và là bản ghi "khóa, nội dung chốt 2026-12-27".
+- [ ] Đường dẫn SAP mở được bằng cửa sổ ẩn danh và là bản ghi "khóa, nội dung chốt 2026-12-28".
 - [ ] SHA-256 của `sap_paper1_v0.md` và `paper1_analysis_v1.json` trong dự án OSF khớp bản kê.
 - [ ] Từng người đóng góp xác nhận hai câu ở "Prior Publication" và "Prior knowledge" đúng với mình. Ai đã
       mở dạng sóng của nhóm phát triển thì sửa câu "No waveform had been processed" cho đúng.

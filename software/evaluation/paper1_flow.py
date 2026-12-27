@@ -227,6 +227,12 @@ def _signal_counts(results: Iterable[WindowFeatureResult | None]) -> dict:
         "ecg_no_signal": ecg["no_signal"],
         "ecg_too_few_beats": ecg["too_few_candidates"],
         "ecg_orientation_unclear": ecg["ambiguous_polarity"],
+        "ecg_orientation_downward": sum(
+            r.ecg_polarity is not None and r.ecg_polarity.polarity < 0 for r in judged
+        ),
+        "ecg_orientation_by_wave_order": sum(
+            r.ecg_polarity is not None and r.ecg_polarity.by_wave_order for r in judged
+        ),
         "ppg_four_features": sum(
             r.ppg is not None and r.ppg.has_core_four for r in read
         ),

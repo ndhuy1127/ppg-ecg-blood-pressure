@@ -1,7 +1,7 @@
 # Đặc tả SQI v1: chất lượng tín hiệu của một lần đo cuff
 
 > **Trạng thái: cấu trúc cờ và cách dùng chốt 2026-11-12; danh sách cờ theo
-> `device-features-v7`, sửa 2026-12-27; ngưỡng chưa khóa, khóa theo mục 6.** Gộp các quyết định
+> `device-features-v8`, sửa 2026-12-27; ngưỡng chưa khóa, khóa theo mục 6.** Gộp các quyết định
 > đã chốt ở
 > [protocol v0.3](protocol_outline_v0.2.md) mục 7.3, cờ `features-sqi-v2`
 > ([week04.py](../../software/feature_extraction/week04.py)) và `motion-sqi-v0`
@@ -21,7 +21,8 @@
 >   8 theo code.
 > - **Sửa 2026-12-27 (chốt):** mục 3.3 thêm `ecg:low_amplitude` (ECG không thấy QRS) của
 >   `device-features-v7`; mục 5 ghi vì sao cờ này không vào tập loại; mục 6 thêm phép kiểm để khóa
->   ngưỡng của nó.
+>   ngưỡng của nó. Cùng ngày, `device-features-v8`: hướng ECG khi R và S cao gần bằng nhau (mục 3.3,
+>   bước 4 của mục 6).
 
 ## 1. Vai trò của SQI trong phân tích
 
@@ -112,8 +113,8 @@ Lấy từ STATUS và nội dung packet của Packet Schema V0.2 trong cửa s�
 | `ecg:absent` | Không có mẫu ECG nào trong cửa sổ | Bất kỳ; không có PAT, HR và RMSSD từ ECG; đặc trưng PPG vẫn tính |
 | `ecg:low_amplitude` (thêm 2026-12-27, `device-features-v7`) | ECG quá nhỏ để thấy QRS: nhịp trung vị của cửa sổ, sau khi chặn 50 Hz, lệch khỏi mức nền dưới 0,15 mV theo cả hai phía. Nhắm vào ECG phẳng mà không kịch biên, như lượt ghi 2026-12-24 ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23; lượt đó chưa chạy lại bằng quy tắc này). Cách tính, căn cứ và giới hạn: [pipeline](device_session_pipeline.md) mục 3.4. Dưới 5 nhịp thì không đo được: gắn `ecg:orientation_unclear`, nên cũng không có PAT. Số đo ở `hardware_quality.ecg_amplitude_mv` | 0,15 mV, bản nháp; coi như **không có ECG**: không có đỉnh R, PAT, HR và RMSSD từ ECG, không xét hướng; đặc trưng PPG vẫn tính |
 | `ecg:fast_recovery` (2026-12-10, `device-features-v5`) | Trong cửa sổ, hay trong đoạn đệm mà bộ lọc dùng, có mẫu ECG mang ETAG hồi phục nhanh (001, 011): điện áp của mẫu đó không hợp lệ và được nội suy | Bất kỳ; **không tính PAT** |
-| `ecg:inverted` (thêm 2026-12-23, `device-features-v6`) | QRS hướng xuống, tức nhiều khả năng dán nhầm dây tay trái với tay phải. Quy tắc như P4 của [SAP bài 1](sap_paper1_v0.md): nhịp trung vị trong ±60 ms quanh QRS, so với mức nền trước nhịp | Bất kỳ; **không tính PAT**, không tự đảo tín hiệu. HR, RMSSD và đặc trưng PPG vẫn tính |
-| `ecg:orientation_unclear` (thêm 2026-12-23, `device-features-v6`) | Không xác định được hướng QRS: ít nhịp đủ để xét, hoặc biên độ phía nhỏ quá gần phía lớn. Ngưỡng ở khối `ecg_orientation` của config | Bất kỳ; **không tính PAT** |
+| `ecg:inverted` (thêm 2026-12-23, `device-features-v6`) | QRS hướng xuống: phải kiểm lại vị trí dây tay trái và tay phải. Cờ không khẳng định dây bị đảo, vì Q hay S sâu tự nhiên cũng bật cờ này dù dây đúng (ghi rõ 2026-12-27). Quy tắc như P4 của [SAP bài 1](sap_paper1_v0.md): nhịp trung vị trong ±60 ms quanh QRS, so với mức nền trước nhịp; hướng theo sóng lớn hơn, hoặc theo sóng đến trước khi hai sóng cao gần bằng nhau (sửa 2026-12-27, `device-features-v8`) | Bất kỳ; **không tính PAT**, không tự đảo tín hiệu. HR, RMSSD và đặc trưng PPG vẫn tính |
+| `ecg:orientation_unclear` (thêm 2026-12-23, `device-features-v6`) | Không xác định được hướng QRS: ít nhịp đủ để xét, hoặc hai sóng cao gần bằng nhau (sóng nhỏ trên 60 % sóng lớn) mà dưới 80 % số nhịp có cùng thứ tự. Trước `device-features-v8` (2026-12-27), mọi cửa sổ có hai sóng gần bằng nhau đều bị gắn cờ này. Ngưỡng ở khối `ecg_orientation` của config | Bất kỳ; **không tính PAT** |
 | `pat:latency_setup_differs` (thêm 2026-12-23, `device-features-v6`) | Khác bộ đã đo độ trễ L (Packet Schema V0.2 mục 7). Xét cho cả bản ghi: bo, bản firmware, mô hình trục thời gian, chính giá trị L. Xét cho từng cửa sổ: trạng thái hai AFE có hiệu lực trong cửa sổ (chip đã cấu hình, đúng thanh ghi), nguồn mốc thời gian (đọc FIFO), và trục thời gian không phải lùi về một đường thẳng | Bất kỳ; **không tính PAT**, và L **không được trừ** trong cửa sổ đó. L sai mà vẫn trừ thì có thể kéo mẫu sau `t0` vào cửa sổ |
 | `time:outside_checked_span` (thêm 2026-12-23, `device-features-v6`) | Cửa sổ chính không nằm trọn trong [602,04; 4 202,04) s của đồng hồ MCU, là đoạn đã kiểm độ lệch ECG–PPG | Bất kỳ; chỉ dùng cho endpoint phụ 15 của [SAP v1](sap_v1.md), không chặn gì |
 | `recording:interrupted` (thêm 2026-12-23) | Bản ghi bị ngắt (logger dừng đột ngột, không có manifest): nhãn cuff được giữ, tín hiệu không dùng | Bất kỳ; không có đặc trưng nào, kèm `ppg:led_not_locked` vì không kiểm được mã LED |
@@ -168,7 +169,8 @@ Trong đợt đó:
 2. Đặt ngưỡng cử động sao cho lúc ngồi yên gần như không bị gắn cờ.
 3. Kiểm `shape_min_correlation` và `min_beats` trên đoạn ngồi yên.
 4. Kiểm hướng ECG: một đoạn dán đúng (không được có cờ hướng) và một đoạn đổi chỗ dây LA với RA
-   (phải có `ecg:inverted`).
+   (phải có `ecg:inverted`). Trong số thành viên có người mang QRS dạng RS (hai sóng cao gần bằng nhau) thì
+   kiểm cả người đó, và ghi `ecg_orientation_order_share` nhỏ nhất (thêm 2026-12-27).
 5. Khóa ngưỡng của `ecg:low_amplitude` (thêm 2026-12-27). Cần: một đoạn dán đúng của mỗi người (không
    được có cờ; ghi số đo nhỏ nhất); ít nhất một đoạn tiếp xúc kém mà tín hiệu không kịch biên (phải có
    cờ; đoạn chỉ có `ecg:lead_off` không tính là đã kiểm ngưỡng này); một đoạn gồng tay để biết nhiễu cơ

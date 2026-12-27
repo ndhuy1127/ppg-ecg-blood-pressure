@@ -636,7 +636,10 @@ $("who").textContent = `Phần: ${payload.split === "tuning" ? "chỉnh" : "gi�
 $("howto").textContent = marking
   ? "Đánh mọi R từ vạch t₀ tới R thứ 10, hay tới 110 s: nhấp trên ECG để thêm R, rồi nhấp đầu và cuối "
     + "sườn tâm thu sau R đó trên PPG. Không rõ sườn thì chọn \"không xác định\". Kéo hình bằng ← →, "
-    + "Page Up, Page Down hay con lăn; chọn R bằng [ ] hay bảng. Đóng trang là mất phần chưa lưu."
+    + "Page Up, Page Down hay con lăn; chọn R bằng [ ] hay bảng. Đóng trang là mất phần chưa lưu. "
+    + "Chọn R trên dạng QRS thường gặp của bản ghi: so đỉnh cao nhất phía trên đường nền với đáy sâu nhất "
+    + "phía dưới rồi đánh sóng lớn hơn, hướng lên hay xuống đều được; sóng nhỏ hơn vượt khoảng 60 % sóng "
+    + "lớn hơn thì đánh sóng đến trước. Mọi nhịp của một bản ghi đánh cùng một sóng."
   : "Chọn từng R trong bảng, nhấp trên ECG vào vị trí thống nhất của R thật, hay dùng một nút dưới hình. "
     + "Không bỏ một R chỉ vì một người đánh. Vạch đứt là dấu của từng người, vạch đỏ là R đã thống nhất.";
 $("doneText").textContent = "Đã đánh mọi R từ t₀ tới R thứ 10 (hay tới 110 s) của bản ghi này";

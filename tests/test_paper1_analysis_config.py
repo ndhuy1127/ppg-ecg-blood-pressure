@@ -116,9 +116,11 @@ SAP = {
             "ecg_beat_half_window_s": 0.06,
             "ecg_polarity_min_beats": 10,
             "ecg_polarity_ratio_max": 0.6,
+            "ecg_polarity_order_min_share": 0.8,
         },
-        "đoạn nền [−200; −120] ms trước ứng viên QRS; m_pol 10; r_pol 0,6",
-        "nhịp trung vị trong ±60 ms quanh các ứng viên QRS",
+        "đoạn nền [−200; −120] ms trước ứng viên QRS; m_pol 10; r_pol 0,6; q_pol 0,8",
+        "ở từng ứng viên QRS có đủ cả đoạn nền lẫn ±60 ms trong cửa sổ, trừ mức nền",
+        "Ít hơn m_pol nhịp như vậy thì bản ghi không có mốc R",
     ),
     "signal.C0.P5": (
         {

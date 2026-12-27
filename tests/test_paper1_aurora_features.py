@@ -302,6 +302,126 @@ def test_the_refractory_time_holds_again_after_the_r_are_refined():
     assert found.r_times[found.r_times < 9.0] == pytest.approx([first, second])
 
 
+def _two_waves(first, second, *, beats=50, swapped=0):
+    """``beats`` QRS of two waves 40 ms apart with these signed heights; in the first
+    ``swapped`` beats the second wave comes first. Also returns where the waves are."""
+    t = np.arange(int((beats + 2) * 500)) / 500.0
+    centres = np.arange(1.0, beats + 1.0)
+    ecg = np.zeros_like(t)
+    for k, centre in enumerate(centres):
+        early, late = (second, first) if k < swapped else (first, second)
+        ecg += early * _qrs(t, centre, 0.02, 0.02)
+        ecg += late * _qrs(t, centre + 0.04, 0.02, 0.02)
+    return t, ecg, centres
+
+
+@pytest.mark.parametrize(
+    "first, second, polarity, by_order",
+    [
+        (1.0, -0.5, 1, False),  # R with a small S: the larger wave, as before
+        (0.55, -1.0, -1, False),  # a deep S with a small R before it: still the S
+        (1.0, -0.65, 1, True),
+        (1.0, -0.98, 1, True),
+        (1.0, -1.0, 1, True),  # equal waves have an order too
+        (0.98, -1.0, 1, True),  # the S is a little larger: the R all the same
+        (0.65, -1.0, 1, True),
+        (-0.98, 1.0, -1, True),  # RS upside down
+        (-1.0, 0.98, -1, True),
+        (-0.65, 1.0, -1, True),  # a Q this deep before R looks the same (SAP)
+    ],
+)
+def test_like_waves_take_the_direction_of_the_first(first, second, polarity, by_order):
+    t, ecg, centres = _two_waves(first, second)
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, PAPER1_CONFIGS[0])
+    assert (found.status, found.polarity) == ("ok", polarity)
+    assert found.by_wave_order is by_order
+    assert found.order_share == (1.0 if by_order else None)
+    heights = (first, second)
+    assert found.ratio == pytest.approx(
+        min(map(abs, heights)) / max(map(abs, heights)), abs=1e-6
+    )
+    wave = centres if np.sign(first) == polarity else centres + 0.04
+    assert found.r_times == pytest.approx(wave, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "swapped, polarity", [(0, 1), (10, 1), (11, 0), (39, 0), (40, -1), (50, -1)]
+)
+def test_the_order_counts_when_four_beats_in_five_have_it(swapped, polarity):
+    t, ecg, _ = _two_waves(1.0, -0.9, swapped=swapped)
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, PAPER1_CONFIGS[0])
+    assert found.order_share == pytest.approx(max(swapped, 50 - swapped) / 50)
+    assert found.polarity == polarity
+    assert found.status == ("ok" if polarity else "ambiguous_polarity")
+    assert found.by_wave_order is bool(polarity)
+    assert (found.r_times.size > 0) is bool(polarity)
+
+
+def test_the_order_is_looked_at_only_above_the_ratio_limit():
+    t, ecg, _ = _two_waves(0.6, -1.0)
+    ratio = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, PAPER1_CONFIGS[0]).ratio
+    for limit, polarity in ((ratio, -1), (ratio * (1 - 1e-9), 1)):
+        config = dataclasses.replace(PAPER1_CONFIGS[0], ecg_polarity_ratio_max=limit)
+        found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, config)
+        assert (found.polarity, found.by_wave_order) == (polarity, polarity == 1)
+
+
+def test_beats_that_cancel_out_give_no_direction():
+    t = np.arange(26_000) / 500.0
+    ecg = sum((-1) ** k * _qrs(t, k + 1.0, 0.02, 0.02) for k in range(50))
+    found = detect_ecg_polarity_and_r_peaks(t, ecg, 500.0, PAPER1_CONFIGS[0])
+    assert (found.status, found.n_candidates) == ("ambiguous_polarity", 50)
+    assert found.r_times.size == 0 and found.order_share is None
+
+
+def test_noise_gets_no_direction_from_the_order():
+    t = np.arange(30_000) / 500.0
+    by_order, looked = 0, 0
+    for seed in range(60):
+        noise = np.random.default_rng(seed).normal(size=t.size)
+        ecg = filter_window_zero_phase(
+            t,
+            noise,
+            band_hz=(0.5, 40.0),
+            order=2,
+            fs_hz=500.0,
+            window_start_s=5.0,
+            window_end_s=55.0,
+            prepad_s=5.0,
+        )
+        found = detect_ecg_polarity_and_r_peaks(*ecg, 500.0, PAPER1_CONFIGS[0])
+        looked += found.order_share is not None
+        by_order += found.by_wave_order
+    assert looked >= 20 and by_order == 0
+
+
+def test_delta_pat_keeps_one_wave_when_the_larger_one_changes():
+    """The two visits differ only in which wave is a little larger. The marker stays on
+    the R, so the change in PAT is the true one; the old rule had no PAT here. A visit
+    whose S dominates is marked on the S and is not paired with one marked on the R."""
+
+    def visit(r, s, pat_ms):
+        rec = _make_synthetic_recording(pat_ms=pat_ms)
+        t, beats = rec["t"], np.arange(0.5, 119.5, 0.8)
+        ecg = np.zeros_like(t)
+        for beat in beats:
+            ecg += r * _qrs(t, beat, 0.02, 0.02) + s * _qrs(t, beat + 0.04, 0.02, 0.02)
+        return extract_aurora_window_features(
+            **{**rec, "ekg": ecg}, fixed_ppg_polarity=1
+        )
+
+    base, back = visit(1.0, -0.97, 200.0), visit(0.97, -1.0, 180.0)
+    assert base.ecg_polarity.by_wave_order and back.ecg_polarity.by_wave_order
+    delta = compute_delta_features(base, back)
+    assert not delta.ecg_polarity_mismatch
+    assert delta.delta_pat_ms == pytest.approx(-20.0, abs=1.0)
+
+    deep_s = visit(0.3, -1.0, 180.0)
+    assert (deep_s.ecg_polarity.polarity, deep_s.ecg_polarity.by_wave_order) == (-1, False)
+    delta = compute_delta_features(base, deep_s)
+    assert delta.ecg_polarity_mismatch and delta.delta_pat_ms is None
+
+
 def test_p11_dataset_decision_with_c0_min_10_and_ppg_only_fallback():
     # Need >= 10 clear recordings for dataset consensus!
     nine_clear = [PpgPolarityResult(-1, 0.2, 30, "r_aligned", "ok")] * 9

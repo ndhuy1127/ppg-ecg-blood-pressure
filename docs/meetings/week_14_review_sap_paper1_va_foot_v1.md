@@ -166,6 +166,49 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
   [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP. Test
   `tests/test_paper1_analysis_config.py` đặt mỗi giá trị cạnh đúng câu của SAP và so với hằng số trong code.
 
-**Linh xác nhận SAP:** 2026-12-27, chốt cùng Huy (Huy ghi lại).
+**Linh xác nhận SAP:** 2026-12-27, chốt cùng Huy (Huy ghi lại). Xác nhận này có trước khi sửa hướng ECG ở mục
+5.5.
 
 **Linh đối chiếu config:** [ngày].
+
+### 5.5. Hướng ECG (P4) sửa sau khi chốt nội dung, 27/12
+
+Huy quyết định sửa trước khi khóa và để Linh xem lại. SAP về trạng thái "chưa khóa" cho tới khi có ngày xác nhận
+ở cuối mục này. Ngoài các chỗ dưới đây, nội dung SAP không đổi.
+
+| Chỗ trong SAP mục 5 | Trước | Sau |
+| --- | --- | --- |
+| "Hướng ECG theo bản ghi", P4 | Sóng nhỏ cao hơn 60 % sóng lớn, hay hai sóng bằng nhau: "không rõ hướng", không có PAT | Hướng theo sóng đến trước, khi ít nhất 80 % số nhịp có cùng thứ tự (`q_pol` 0,8); không đủ 80 % thì vẫn "không rõ hướng". Sóng nhỏ từ 60 % trở xuống: không đổi, theo sóng lớn |
+| "Đánh dấu" | Chưa ghi đánh sóng nào khi QRS không có dạng thường gặp | So đỉnh cao nhất phía trên đường nền với đáy sâu nhất phía dưới: đánh sóng lớn hơn, lên hay xuống đều được; hai sóng gần bằng nhau thì sóng đến trước; cả bản ghi đánh cùng một sóng. Câu này cũng hiện trên trang đánh dấu. Mục 1 dẫn tới quy ước này |
+| Tiêu chí, điểm 4 và phần báo số | Báo số bản ghi "không rõ hướng" | Báo thêm số bản ghi có hướng xuống, số bản ghi có hướng theo thứ tự sóng, và trong mẫu đánh dấu bao nhiêu bản ghi của mỗi loại đúng hướng |
+| "Hướng ECG theo bản ghi" và điểm 4 (chỉ ghi rõ, code không đổi) | "Lấy nhịp trung vị rồi trừ mức nền"; "đúng hướng ở cả hai lần khám" | Trừ mức nền của từng nhịp rồi mới lấy trung vị; ít hơn 10 nhịp có đủ đoạn nền thì không có mốc R; "ít nhất một bản ghi đúng hướng ở mỗi lần khám" |
+
+**Vì sao sửa.** QRS dạng RS có R và S cao gần bằng nhau. Quy tắc cũ bỏ mọi bản ghi như vậy. Tiêu chí 1 cần ít
+nhất 95 % bản ghi đúng hướng; với 14 người giữ lại, chỉ một người bị ở cả hai lần khám là trượt, và RQ-A của
+Aurora-BP chỉ còn được báo mô tả. Tỷ lệ bản ghi đúng hướng theo quy tắc mới không thể thấp hơn theo quy tắc cũ, vì
+các bản ghi nó thêm vào trước đây đều tính là không đúng hướng. Phần sai số R ≤ 4 ms của tiêu chí thì chưa biết trước
+được, vì các bản ghi thêm vào cũng được tính sai số.
+
+**Đã thử trên gì** (không dùng Aurora-BP, không đọc huyết áp):
+
+| Dữ liệu | Kết quả |
+| --- | --- |
+| ECG của VitalDB trong PulseDB, đạo trình II, nối tối đa 6 đoạn 10 s của mỗi người | 12/116 người có tỷ số > 0,6; 11 người nay có hướng, đều là hướng lên. Không ai đang có hướng mà bị đổi hướng. Tách đôi dữ liệu của 73 người đủ nhịp: hai nửa có hướng và giống nhau ở 65 người theo quy tắc cũ, 72 theo quy tắc mới; không ai khác hướng giữa hai nửa |
+| Nhiễu mô phỏng không có QRS, 1.500 cửa sổ 60 s | 930 cửa sổ có tỷ số > 0,6; không cửa sổ nào được gán hướng theo thứ tự. Nếu bỏ điều kiện 80 % thì cả 930 được gán |
+| Bản ghi thử của nhóm, đạo trình I, cửa sổ 60 s | `2026-12-08_body_trial` (R và S đều khoảng 0,6 mV): cả 4 cửa sổ trước đây "không rõ hướng", nay hướng lên, 100 % số nhịp có R trước, mốc ở đúng sóng dương |
+
+**Còn chưa biết hay chưa giải quyết:**
+
+- tỷ lệ QRS dạng RS với điện cực của Aurora-BP; chỉ biết khi mở tín hiệu nhóm phát triển ở Tuần 15–16;
+- Q sâu trước R cho cùng thứ tự với RS lật ngược, nên mốc ở bản ghi đó là Q;
+- S sâu ở lần khám này và Q sâu ở lần kia đều là "hướng xuống", nên cặp đó không bị bỏ dù hai mốc khác sóng;
+- mốc ở S hay Q thì khoảng từ sóng đó tới R phải không đổi giữa hai lần khám; khoảng này đổi 20 ms thì ΔPAT lệch
+  20 ms mà tiêu chí 1 vẫn đạt. Có thể xảy ra ở mọi bản ghi hướng xuống, cả theo quy tắc cũ;
+- hai người đánh dấu theo cùng quy ước với code, nên tiêu chí 1 cho biết code có tìm đúng sóng mốc hay không,
+  không cho biết sóng đó là R theo điện tâm đồ.
+
+Code: `detect_ecg_polarity_and_r_peaks` (`paper1-aurora-features-v5`); config: `ecg_polarity_order_min_share`;
+test: `test_like_waves_take_the_direction_of_the_first`, `test_the_order_counts_when_four_beats_in_five_have_it`,
+`test_noise_gets_no_direction_from_the_order`, `test_delta_pat_keeps_one_wave_when_the_larger_one_changes`.
+
+**Linh xem lại P4 và cách đánh dấu R:** [ngày].

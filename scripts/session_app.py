@@ -178,7 +178,8 @@ REMINDERS = {
     "cuff_in_s": "bấm t0 rồi bấm máy cuff sau {value} s",
     "rest_s_left": "nghỉ giữa hai lần bơm, còn {value} s",
     "m2_rest_s_left": "nghỉ giữa M1 và M2, còn {value} s",
-    "check_r_wave": "nhìn hình ECG rồi bấm Sóng R hướng LÊN hoặc XUỐNG",
+    "check_r_wave": "nhìn hình ECG rồi bấm Sóng R hướng LÊN hoặc XUỐNG (hai sóng cao gần bằng "
+                    "nhau thì xét sóng đến trước)",
     "m2_final_number": "hỏi số người tham gia tính ra rồi bấm Số cuối (M2)",
     "visit_time_warning": "buổi đo sắp chạm trần thời gian",
     "visit_cap_reached": "đã chạm trần thời gian: không mở lượt mới",
