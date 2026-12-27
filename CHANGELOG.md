@@ -20,16 +20,18 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
   tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
 - `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
 - Chưa vào `develop` (2026-12-21 → 2026-12-27), chi tiết ở lịch sử Git:
-  - bài 1: SAP sửa ngày 22–27/12, nội dung khóa chốt 2026-12-27, quy trình chỉnh bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm
-    sai lầm loại I và file mức quyết định, code phân tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
+  - bài 1: SAP sửa ngày 22–27/12, nội dung chốt 2026-12-27 trừ hướng ECG (P4) chờ xem lại; quy trình chỉnh
+    bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm sai lầm loại I và file mức quyết định, code phân
+    tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
     CAS-BP, bản nháp đăng ký OSF; kênh ECG hay PPG không đổi cho đầu ra bộ lọc bằng 0, không còn sinh
-    nhịp từ sai số làm tròn (`paper1-aurora-features-v4`, 2026-12-27);
+    nhịp từ sai số làm tròn (`paper1-aurora-features-v4`, 2026-12-27); khi R và S cao gần bằng nhau, hướng ECG
+    theo sóng đến trước thay vì bỏ bản ghi (`paper1-aurora-features-v5`, 2026-12-27);
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
     RQ1; so sánh ba máy đo huyết áp, đề xuất Microlife BP B3 AFIB (chưa chốt);
   - bài 2, ngày 2026-12-27: `device-features-v7`, cửa sổ có ECG không thấy QRS (nhịp trung vị dưới 0,15 mV,
     ngưỡng nháp) tính là mất ECG nên không có PAT; ứng dụng buổi đo báo đỏ theo cùng quy tắc; SAP v1 mục 10
-    và đặc tả SQI v1 ghi theo;
+    và đặc tả SQI v1 ghi theo; `device-features-v8`, quy tắc hướng ECG đổi như bài 1;
   - bring-up: mục 12.23 (PR #34; ghi lặp ở cùng vạch dây, không có PAT vì ECG phẳng); script
     `wrist-repeatability-v2` không tính PAT khi ECG không có QRS và không dùng đoạn PPG bị hở mẫu; trang
     xem trực tiếp báo khi ECG không có QRS (2026-12-27).
