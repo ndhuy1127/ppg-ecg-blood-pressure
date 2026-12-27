@@ -3,8 +3,8 @@
 - **Ngày rà soát:** 2026-12-19
 - **Người rà soát:** Linh
 - **Tài liệu được rà soát (nhánh `origin/dev/huy`, cập nhật 2026-12-17):**
-  - `docs/protocol/sap_paper1_v0.md` (commit `5a0a533`, `5b17ad0`, `5bdf8e5`)
-  - `docs/protocol/device_ppg_foot_definition_v1.md` (commit `5bdf8e5`)
+  - `docs/protocol/sap_paper1_v0.md` (commit `0a1f1ea`, `0c72e08`, `b2cc85f`)
+  - `docs/protocol/device_ppg_foot_definition_v1.md` (commit `b2cc85f`)
 - **Mục tiêu:** Chốt các điểm còn mơ hồ về mặt kỹ thuật trước hạn duyệt `foot v1` (**25/12/2026**) và khóa Cổng B / đăng ký OSF (**27/12/2026**). Không đọc giá trị huyết áp hay dạng sóng ngoài nhóm phát triển.
 
 ---

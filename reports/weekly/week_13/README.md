@@ -45,23 +45,23 @@ Không đo huyết áp, không mở nhãn. Chỉ đọc tài liệu và cấu tr
 
 ### Huy
 
-- **SAP bài 1, mục 5 và 7** (5bdf8e5, viết 2026-12-13): bảng tham số P1–P12 của quy trình chỉnh
+- **SAP bài 1, mục 5 và 7** (b2cc85f, viết 2026-12-13): bảng tham số P1–P12 của quy trình chỉnh
   (chỉ P3 mốc R và P5 ngưỡng chân sóng chỉnh được), sáu cấu hình theo thứ tự, tiêu chí chấp nhận,
   cách lấy mẫu nhịp và đánh dấu; cửa sổ Aurora-BP [50; 110) s theo đầu file; giá trị đăng ký của mô
   phỏng sai lầm loại I (seed, bộ sinh, γ theo cấu trúc nhãn, lưới c và k, quy tắc kẹp biên).
-- **Foot v1 cho bài 1** (5bdf8e5): đủ mục để duyệt. Danh sách phần chỉnh/phần giữ lại tạo và hash
-  2026-12-17 (5b17ad0): dao động kế 14/14 người, nghe tim 17/17 người; đầu vào khớp SHA-256 của nhóm
+- **Foot v1 cho bài 1** (b2cc85f): đủ mục để duyệt. Danh sách phần chỉnh/phần giữ lại tạo và hash
+  2026-12-17 (0c72e08): dao động kế 14/14 người, nghe tim 17/17 người; đầu vào khớp SHA-256 của nhóm
   phát triển.
-- **Lần cuff đo lại** (5b17ad0, 2026-12-17): không có nhóm hàng trùng (`pid`, `phase`,
+- **Lần cuff đo lại** (0c72e08, 2026-12-17): không có nhóm hàng trùng (`pid`, `phase`,
   `measurement`) ở cả hai giao thức (27 633 và 11 597 hàng); không loại hàng nào, nêu là giới hạn.
-- **Module dùng chung** (5bdf8e5): `paper1_models` (chia fold, Ridge, mô hình chỉ ΔPAT, học chéo
+- **Module dùng chung** (b2cc85f): `paper1_models` (chia fold, Ridge, mô hình chỉ ΔPAT, học chéo
   lồng, chặn nạp hai bộ trong một lần chạy), 15 test.
-- **SAP mục 2, 3.2, 5, 7, 8, 13** (5a0a533, 2026-12-17): định dạng file đếm và file mức quyết định
+- **SAP mục 2, 3.2, 5, 7, 8, 13** (0a1f1ea, 2026-12-17): định dạng file đếm và file mức quyết định
   của hai pha mở nhãn; cách kiểm lần cuff đo lại; sửa các câu cũ của mục 5 cho khớp P3–P11; tập
   nguồn của người mô phỏng xét chỉ theo tín hiệu, cấu trúc ở n thật lấy từ file đếm; bộ seed xác
   nhận luôn chạy ở n thật để họ lặp lại tính trên giá trị đã lưu; thiết kế khả năng phát hiện theo
   tỷ lệ giữ cặp (kết quả ở Cổng C); tách yêu cầu bộ đọc trước Cổng B và trước Cổng C.
-- Mô tả định dạng CAS-BP cần có (3db3f44, 2026-12-13).
+- Mô tả định dạng CAS-BP cần có (7be43b6, 2026-12-13).
 
 ## 4. Danh mục sản phẩm đầu ra và đường dẫn
 
@@ -108,7 +108,7 @@ tỷ lệ giữ 0,5–0,9; báo lực tại θ = −δ và −2δ.
 
 ## 6. Kết quả kiểm tra kỹ thuật
 
-Chạy ngày 2026-12-17 trên `5bdf8e5` (các commit sau chỉ sửa tài liệu):
+Chạy ngày 2026-12-17 trên `b2cc85f` (các commit sau chỉ sửa tài liệu):
 
 - `ruff check .`: sạch.
 - `pytest -q`: 1.623 đạt, 254 bỏ qua.
