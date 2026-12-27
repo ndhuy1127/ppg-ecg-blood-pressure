@@ -163,6 +163,9 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
   trong cả cửa sổ. Code đã làm như vậy từ trước (test `test_a_gap_in_one_signal_leaves_the_other`); SAP trước
   đây chưa ghi.
 - **Config phân tích:** đối chiếu từng giá trị của
-  [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP.
+  [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP. Test
+  `tests/test_paper1_analysis_config.py` đặt mỗi giá trị cạnh đúng câu của SAP và so với hằng số trong code.
 
-**Linh xác nhận:** [ngày].
+**Linh xác nhận SAP:** 2026-12-27, chốt cùng Huy (Huy ghi lại).
+
+**Linh đối chiếu config:** [ngày].

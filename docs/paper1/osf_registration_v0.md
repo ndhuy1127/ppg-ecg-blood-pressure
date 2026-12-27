@@ -1,8 +1,8 @@
 # Bản nháp đăng ký OSF của bài 1
 
-> **Trạng thái:** bản nháp 2026-12-24, chờ duyệt, chưa nộp. Nộp ngày 26/12/2026 sau commit khóa SAP;
-> bản đăng ký phải công khai trong ngày 27/12/2026 (Cổng B,
-> [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
+> **Trạng thái:** bản nháp 2026-12-24, cập nhật 2026-12-27, chờ duyệt, chưa nộp. Nộp ngay sau commit khóa
+> SAP. Cổng B chỉ đạt khi bản đăng ký đã công khai
+> ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
 > - Mục 4 tóm tắt [SAP bài 1](../protocol/sap_paper1_v0.md) để dán vào các ô của mẫu. Lệch nhau thì
 >   SAP ở commit khóa là đúng, và sửa bản nháp này trước khi nộp.
@@ -21,7 +21,7 @@
 | Cách tạo | Từ một dự án OSF đã có đủ file ở mục 2, không tạo bản đăng ký rời | File của dự án tự lưu kèm bản đăng ký. Sau khi nộp thì không thêm, bớt hay sửa file được nữa |
 | Ngôn ngữ | Các ô viết tiếng Anh; SAP đính kèm là bản tiếng Việt đã khóa | Người đọc bài là quốc tế; bản khóa phải là đúng file có SHA-256 trong bản kê Cổng B |
 | Công khai | Công khai ngay, không đặt embargo | Cổng B chỉ đạt khi bản đăng ký đã công khai; DOI chỉ cấp cho bản công khai |
-| Quản trị viên | Hai người, cùng trực được ngày 26/12; người khác là người đóng góp quyền đọc–ghi | Quản trị viên duyệt qua email; không ai bấm thì 48 giờ sau mới tự duyệt, tức quá hạn 27/12 |
+| Quản trị viên | Hai người, cùng trực được ngày nộp; người khác là người đóng góp quyền đọc–ghi | Quản trị viên duyệt qua email; không ai bấm thì 48 giờ sau mới tự duyệt |
 | Người duyệt thứ hai | Đối chiếu các hash trong bản đã nộp với kết quả của `scripts/paper1_gate_b.py build` rồi mới bấm duyệt | Còn từ chối được trước khi công khai; công khai rồi thì chỉ rút lại được, không sửa được bản gốc |
 | "Data availability" | "The dataset is available through protected access" | Mẫu chỉ cho một lựa chọn chung cho hai bộ: CAS-BP phải xin quyền, Aurora-BP tải mở nhưng ràng buộc DUA |
 | Giấy phép của bản đăng ký | CC-By Attribution 4.0 International | Chỉ áp cho phần chữ của nhóm; không có dữ liệu nào được đăng |
@@ -44,10 +44,10 @@ liệu DUA. Không sửa gì trong dự án khi OSF đang lưu bản đăng ký,
 
 ## 3. Trình tự ngày khóa
 
-1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 (hạn 25/12).
-2. Trong SAP: sửa dòng trạng thái thành `> **Trạng thái: khóa 2026-12-26, đăng ký 2026-12-27.**` (câu
-   duyệt foot v1 cho bài 1 đã ghi ở mục 5 ngày 2026-12-24). Chạy `python scripts/paper1_gate_b.py check`
-   tới khi không còn điểm nào mở.
+1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 mục 3.3 và 5.4.
+2. Dòng trạng thái của SAP là `> **Trạng thái: khóa, nội dung chốt 2026-12-27.**` (đã sửa 2026-12-27; không
+   ghi ngày đăng ký, vì lúc khóa chưa biết), và `python scripts/paper1_gate_b.py check` không còn báo điểm
+   nào mở.
 3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu nào (squash hay merge commit) thì
    commit khóa cũng là hash đầy đủ trên `develop` **sau** merge.
 4. `git fetch origin`, đưa bản làm việc về đúng nội dung đã merge (SAP và config trong bản làm việc phải
@@ -439,7 +439,7 @@ committee first.
 ## 5. Kiểm trước khi bấm nộp
 
 - [ ] Không còn ngoặc vuông nào trong các ô; năm dòng SAP, commit và SHA-256 khớp kết quả của `build`.
-- [ ] Đường dẫn SAP mở được bằng cửa sổ ẩn danh và là bản "khóa 2026-12-26".
+- [ ] Đường dẫn SAP mở được bằng cửa sổ ẩn danh và là bản ghi "khóa, nội dung chốt 2026-12-27".
 - [ ] SHA-256 của `sap_paper1_v0.md` và `paper1_analysis_v1.json` trong dự án OSF khớp bản kê.
 - [ ] Từng người đóng góp xác nhận hai câu ở "Prior Publication" và "Prior knowledge" đúng với mình. Ai đã
       mở dạng sóng của nhóm phát triển thì sửa câu "No waveform had been processed" cho đúng.

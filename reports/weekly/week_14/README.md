@@ -8,8 +8,8 @@ Theo [kế hoạch Tuần 14](../../../docs/plans/WEEK_14.md) (21/12–27/12/202
 2. Đưa bộ đọc Aurora-BP có che nhãn vào `develop` và config phân tích bài 1 vào Git.
 3. Bài 2: chọn máy đo huyết áp; ghi độ lặp lại khi tháo và đeo lại thiết bị cổ tay.
 
-Báo cáo tính tới 27/12. SAP bài 1 **chưa khóa** và chưa đăng ký OSF (mục 5.1). Tuần này không đo huyết áp và không
-mở nhãn.
+Báo cáo tính tới 27/12. Nội dung khóa của SAP bài 1 đã chốt; commit khóa trên `develop` và đăng ký OSF **chưa
+có** (mục 5.1). Tuần này không đo huyết áp và không mở nhãn.
 
 ## 2. Thành viên phụ trách và phân công công việc
 
@@ -40,7 +40,7 @@ mở nhãn.
   thử, test trên dữ liệu tổng hợp.
 - **Kiểm của người thứ hai trước Cổng B** (2026-12-21,
   [biên bản](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md) mục 3): bảy điểm đã nêu đều được xử
-  lý; đồng ý duyệt foot v1 cho bài 1 và SAP bản 20/12.
+  lý; đồng ý duyệt foot v1 cho bài 1 và SAP bản 20/12. Ngày 27/12 chốt SAP cùng Huy (biên bản mục 5.4).
 - **Danh sách việc của bộ đọc trước Cổng C** (biên bản mục 4; tóm tắt ở mục 5.5).
 
 ### Huy
@@ -49,7 +49,7 @@ mở nhãn.
   điểm của xử lý tín hiệu đều có test đúng hành vi; không còn điểm nào mở trước Cổng B.
 - **SAP bài 1** (a3b94a5, fef2a58, 2b183f5, 9a79f53, e9bb668, 180b65d; 2026-12-23 → 2026-12-24): điều kiện và
   thứ tự mở nhãn, tiêu chí kỹ thuật của quy trình chỉnh, mô phỏng sai lầm loại I, cách cài cho Aurora-BP, cách
-  báo các endpoint phụ, trường hợp CAS-BP cấp quyền trước ngày khóa.
+  báo các endpoint phụ, trường hợp CAS-BP cấp quyền trước ngày khóa. Nội dung khóa chốt ngày 2026-12-27.
 - **Duyệt foot v1 cho bài 1** (a50226a, 2026-12-24), ghi ở SAP mục 5.
 - **Phép kiểm bước nhảy PAT (P8)** (0d3e565, 2026-12-24): xét thêm một lần trước bước lọc nhịp lệch (mục 5.2).
 - **Kênh ECG hay PPG phẳng ở bài 1** (32710ac, 2026-12-27): đầu ra bộ lọc bằng 0, không còn sinh nhịp từ sai số
@@ -93,16 +93,16 @@ mở nhãn.
 
 ## 5. Tóm tắt các nội dung chuyên môn chính
 
-### 5.1. Cổng B: còn gì trước khi khóa
+### 5.1. Cổng B: còn gì trước khi đạt
 
-Tới 27/12 SAP chưa khóa. Foot v1 cho bài 1 đã duyệt ngày 24/12, và lệnh kiểm của Cổng B chỉ còn báo một điểm:
-dòng trạng thái của SAP chưa ghi "khóa". Phần còn thiếu là xác nhận của người thứ hai (biên bản mục 5.4). Ngày khóa
-mới chưa chốt; quy trình chỉnh ở Tuần 15–16 chỉ bắt đầu sau khi khóa. Trình tự còn lại:
+Foot v1 cho bài 1 duyệt ngày 24/12, SAP chốt ngày 27/12 (biên bản mục 5.4). Dòng trạng thái của SAP đã ghi "khóa"
+và lệnh kiểm của Cổng B không còn báo điểm nào. Cổng B chỉ đạt khi bản đăng ký OSF đã công khai; quy trình chỉnh ở
+Tuần 15–16 bắt đầu sau đó. Trình tự còn lại:
 
-1. Người thứ hai đối chiếu config với SAP, đọc các mục SAP sửa ngày 22–27/12, ghi ngày vào biên bản.
-2. Đổi dòng trạng thái, đưa SAP và config vào `develop` qua PR, lập bản kê từ commit trên `develop`, nộp đăng ký
-   OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
-3. Kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
+1. Ghi ngày người thứ hai đối chiếu config với SAP vào biên bản.
+2. Đưa SAP và config vào `develop` bằng PR #35 khi CI đạt; hash trên `develop` sau merge là commit khóa.
+3. Lập bản kê từ commit đó, nộp đăng ký OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
+4. Kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
 
 ### 5.2. Bước nhảy PAT (P8)
 
@@ -176,8 +176,8 @@ Chỉ merge vào `develop` khi CI của commit cuối đạt.
 | --- | --- | --- | --- |
 | Bộ đọc Aurora-BP có che nhãn trên `develop` | **Đạt** (PR #33, 2026-12-24) | Linh, Huy | — |
 | Config phân tích bài 1 có commit | **Đạt** trên `dev/huy`; PR #35 đã mở, chưa merge | Huy | Merge trước khi khóa |
-| Duyệt SAP và foot v1 cho bài 1 | **Đạt một phần**: foot v1 đã duyệt (24/12); Linh đồng ý với SAP bản 20/12; phần sửa 22–27/12 và config chưa có ngày xác nhận trong biên bản | Linh | Tuần 15, trước khi khóa |
-| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa đạt**; công cụ và bản nháp đã sẵn, chờ dòng trên | Huy | Chốt ngày khóa mới; quy trình chỉnh lùi theo |
+| Duyệt SAP và foot v1 cho bài 1 | **Đạt**: foot v1 duyệt 24/12, SAP chốt 27/12; ngày đối chiếu config chưa ghi trong biên bản | Linh | Ghi ngày đối chiếu config |
+| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa đạt**; nội dung khóa, công cụ và bản nháp đăng ký đã sẵn | Huy | Merge PR #35, lập bản kê, nộp OSF; quy trình chỉnh bắt đầu sau khi đăng ký công khai |
 | Công cụ đánh dấu chạy trên dữ liệu tổng hợp | **Đạt** | Linh, Huy | Dùng ở Tuần 15–16 |
 | Tên model máy đo huyết áp | **Chưa chốt**; đề xuất Microlife BP B3 AFIB | Huy, Đức Anh | Chốt, rồi mua hoặc mượn và kiểm vận hành ở Tuần 15 |
 | Độ lặp lại PAT khi tháo và đeo lại | **Chưa đạt**: ECG phẳng | Đức Anh | Tuần 15: ghi lại |

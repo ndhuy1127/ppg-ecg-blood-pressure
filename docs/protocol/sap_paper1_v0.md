@@ -1,8 +1,9 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: bản 2026-12-27, chưa khóa.** Khóa bằng một commit có ngày và đăng ký công khai
-> (OSF) ở Cổng B (27/12/2026), **trước khi mở biến huyết áp** của bất kỳ bộ nào
-> ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
+> **Trạng thái: khóa, nội dung chốt 2026-12-27.** Khóa ở Cổng B bằng commit có ngày và đăng ký công
+> khai (OSF), **trước khi mở biến huyết áp** của bất kỳ bộ nào. Hash của commit khóa, SHA-256 và đường
+> dẫn OSF ghi ở [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5, vì từ commit khóa không sửa
+> file này nữa; mọi thay đổi theo mục 12.
 >
 > - **Bốn loại mục.** "Chốt 2026-12-02" là quyết định ở kế hoạch bài 1 mục 7, chép vào đây để khóa.
 >   "Chốt 2026-12-10" là mục mới của bản khung 2026-12-08 (tóm tắt ở mục 14). "Điền trước Cổng
