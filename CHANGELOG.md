@@ -11,11 +11,11 @@ kiểm tra code. Ngày tính theo giờ Việt Nam (UTC+7).
 
 Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
 
-- PR #33 `6096c03` (2026-12-24): bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu sửa ngày 21/12 và 24/12;
+- PR #33 `e5d50f7` (2026-12-24): bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu sửa ngày 21/12 và 24/12;
   công cụ chỉnh hai người đánh dấu; nguồn số liệu của bảng máy đo huyết áp.
-- PR #30 `f292557` (2026-12-24): bring-up mục 12.21, 12.22 (ghi trên cổ tay với dây velcro) và script tính
+- PR #30 `57c21e5` (2026-12-24): bring-up mục 12.21, 12.22 (ghi trên cổ tay với dây velcro) và script tính
   lại; bảng so sánh ba model máy đo huyết áp.
-- PR #32 `f218c2f` (2026-12-20): SAP bài 1 chốt các mục mở trước Cổng B và Cổng C; kế hoạch Tuần 14.
+- PR #32 `6243342` (2026-12-20): SAP bài 1 chốt các mục mở trước Cổng B và Cổng C; kế hoạch Tuần 14.
 - `76f6039`, `57f1350` (2026-12-19): bộ đọc Aurora-BP che nhãn, kiểm kê SHA-256, cổng khóa; xử lý
   tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
 - `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
@@ -32,7 +32,7 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
 
 Chi tiết: [báo cáo Tuần 13](reports/weekly/week_13/README.md).
 
-- `beb5f77`: SAP bài 1 mục 2, 5, 7, 8, 13 trước Cổng B; foot v1 cho bài 1; `paper1_models` (fold, Ridge,
+- `5087ca2`: SAP bài 1 mục 2, 5, 7, 8, 13 trước Cổng B; foot v1 cho bài 1; `paper1_models` (fold, Ridge,
   học chéo lồng); hai danh sách phần chỉnh và phần giữ lại có hash.
 
 ## Tuần 10–13 (PR #29, vào `develop` 2026-12-13)

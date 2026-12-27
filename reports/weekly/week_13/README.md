@@ -38,7 +38,7 @@ Không đo huyết áp, không mở nhãn. Chỉ đọc tài liệu và cấu tr
 
 - **Bộ đọc Aurora-BP có che nhãn** (76f6039, 2026-12-19): đọc thẳng từ zip; cấu trúc người → lần khám
   → lần đo; kiểm kê có SHA-256; chặn người ngoài nhóm phát triển trước Cổng B; test chỉ dùng dữ liệu
-  tổng hợp. Sửa tiếp ở Tuần 14, ngày 21/12 và 24/12 (26ddbbf, ad2ab02).
+  tổng hợp. Sửa tiếp ở Tuần 14, ngày 21/12 và 24/12 (ef8ca2c, e7920b8).
 - **Xử lý tín hiệu và đặc trưng Aurora-BP theo P1–P12** (57f1350, 2026-12-19), có test.
 - **Rà soát độc lập SAP bài 1 và foot v1** (40c64c9, 2026-12-19): nêu 7 điểm, ghi ở
   [biên bản](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md); xử lý xong 2026-12-20.
@@ -114,7 +114,7 @@ Chạy ngày 2026-12-17 trên `b2cc85f` (các commit sau chỉ sửa tài liệu
 - `pytest -q`: 1.623 đạt, 254 bỏ qua.
 - `scripts/check_environment.py` và `pip check` đạt.
 
-Chạy lại ngày 2026-12-24 trên `6096c03` (`develop`, đã có phần của Đức Anh và Linh):
+Chạy lại ngày 2026-12-24 trên `e5d50f7` (`develop`, đã có phần của Đức Anh và Linh):
 
 - `ruff check .`: sạch.
 - `pytest -q`: 1.667 đạt, 254 bỏ qua vì chưa đặt trình biên dịch C; 19 file test firmware chạy riêng

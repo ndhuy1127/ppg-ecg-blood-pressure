@@ -64,11 +64,11 @@ Dưới đây là **7 điểm kỹ thuật** đề xuất làm rõ trước khi 
 
 ---
 
-## 3. Đối chiếu phản hồi 20/12 (commit `f218c2f`), bảng kiểm Cổng B và xác nhận duyệt (2026-12-21)
+## 3. Đối chiếu phản hồi 20/12 (commit `6243342`), bảng kiểm Cổng B và xác nhận duyệt (2026-12-21)
 
-### 3.1. Đối chiếu 7 điểm rà soát trên `origin/develop` (`f218c2f`, cập nhật 2026-12-20)
+### 3.1. Đối chiếu 7 điểm rà soát trên `origin/develop` (`6243342`, cập nhật 2026-12-20)
 
-| Điểm | Nội dung rà soát 19/12 | Kết quả kiểm tra trên bản 20/12 (`f218c2f`) | Trạng thái |
+| Điểm | Nội dung rà soát 19/12 | Kết quả kiểm tra trên bản 20/12 (`6243342`) | Trạng thái |
 | --- | --- | --- | --- |
 | 2.1 | P11 bước dự phòng căn theo R làm PPG-only phụ thuộc ECG | Đã chốt trong [SAP bài 1](../protocol/sap_paper1_v0.md) mục 5: quyết theo bộ một lần với C0 (cần ≥ 10 bản ghi rõ hướng, ≥ 90 % đồng thuận); bước dự phòng chỉ dùng PPG (phân vị 99 và 1 của đạo hàm sai phân trung tâm PPG, không dùng R). Đã cài trong `paper1_aurora.py` | **Đạt** |
 | 2.2 | P8 (`2k = 20`) lấn át P9 (`N_min = 10`) và phạm vi CAS-BP | Đã ghi rõ ngưỡng tối thiểu thực tế của PAT là `max(N_min; 2k) = 20`, báo tách hai nhóm `< N_min` và `N_min..19`, và chốt P8 áp cho cả CAS-BP với cùng `k = 10, s = 20 ms` | **Đạt** |
@@ -89,7 +89,7 @@ Dưới đây là **7 điểm kỹ thuật** đề xuất làm rõ trước khi 
 ### 3.3. Kết luận rà soát và xác nhận duyệt của Linh
 
 - **Duyệt `foot v1` cho Bài 1 (mục 3 và lưới P5):** **Linh xác nhận đồng ý duyệt** cho Cổng B Bài 1 (ngày 2026-12-21), phạm vi độc lập với trạng thái nháp của Bài 2.
-- **Duyệt SAP bài 1 (bản chốt 2026-12-20, commit `f218c2f`):** **Linh xác nhận đồng ý** toàn bộ 7 điểm đã xử lý và các mục 2, 3, 5, 7 của SAP; chỉ còn bước đối chiếu cuối với `configs/analysis/paper1_analysis_v1.json` ngay khi Huy đẩy file trước 24/12.
+- **Duyệt SAP bài 1 (bản chốt 2026-12-20, commit `6243342`):** **Linh xác nhận đồng ý** toàn bộ 7 điểm đã xử lý và các mục 2, 3, 5, 7 của SAP; chỉ còn bước đối chiếu cuối với `configs/analysis/paper1_analysis_v1.json` ngay khi Huy đẩy file trước 24/12.
 - **Bộ đọc Aurora-BP, xử lý tín hiệu và công cụ chỉnh Tuần 15–16:** đã sửa xong toàn bộ nhận xét review ngày 20/12 (cả phần Trước Cổng B và Trước Cổng C) cùng công cụ đánh dấu 2 người + nhật ký cấu hình C0–C5 trên dữ liệu tổng hợp, kiểm xanh `ruff`, `pytest -q`, `check_environment.py`, `pip check` trên nhánh `dev/ngoclinh` (đưa vào `develop` qua PR).
 
 ---
@@ -114,7 +114,7 @@ Tổng hợp các hạng mục theo review ngày 20/12 và SAP mục 2 (chốt 2
 ## 5. Đối chiếu nhận xét ngày 20/12 với code và test (2026-12-24)
 
 Hai việc "Review lại bộ đọc Aurora-BP" và "Review lại xử lý tín hiệu" của
-[kế hoạch Tuần 14](../plans/WEEK_14.md). Code đối chiếu là bản trên `develop` (`6096c03`, sau PR #30 và
+[kế hoạch Tuần 14](../plans/WEEK_14.md). Code đối chiếu là bản trên `develop` (`e5d50f7`, sau PR #30 và
 #33); trên GitHub hai PR này không có nhận xét nào, nên kết quả ghi ở đây. Nội dung từng test dưới đây đã
 được đọc để kiểm nó thử đúng hành vi, và các test đạt khi chạy lại trên `dev/huy` ngày 2026-12-24.
 **Huy xác nhận:** [ngày].
@@ -146,7 +146,7 @@ Hai việc "Review lại bộ đọc Aurora-BP" và "Review lại xử lý tín 
 Không còn điểm nào của nhận xét ngày 20/12 mở trước Cổng B. Mọi test chạy trên dữ liệu tổng hợp; hành vi trên
 tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
 
-### 5.4. Thay đổi sau bản người thứ hai đã đọc (`f218c2f`, 20/12)
+### 5.4. Thay đổi sau bản người thứ hai đã đọc (`6243342`, 20/12)
 
 - **Foot v1 cho bài 1:** Huy duyệt ngày 2026-12-24 (Linh đồng ý ngày 2026-12-21, mục 3.3), ghi ở SAP mục 5.
   Mục 3 của foot v1 và lưới P5 không đổi từ bản Linh đã đọc.

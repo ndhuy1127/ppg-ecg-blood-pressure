@@ -29,13 +29,13 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
   [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34) chưa merge; bring-up mục 12.23): làm đủ
   các bước đã định (chỉnh LED sáu vòng rồi khóa, log pin mỗi 30 giây, qua mốc 10 phút, tám mốc), không có
   khoảng hở. ECG phẳng suốt lượt nên **không có số PAT**; phải ghi lại (mục 5.4).
-- Bring-up mục 12.21, 12.22 và script tính lại vào `develop` ngày 2026-12-24 (PR #30, `f292557`).
+- Bring-up mục 12.21, 12.22 và script tính lại vào `develop` ngày 2026-12-24 (PR #30, `57c21e5`).
 
 ### Linh
 
-- **Sửa bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu theo nhận xét ngày 20/12** (26ddbbf, 2026-12-21); vào
-  `develop` ngày 2026-12-24 (PR #33, `6096c03`).
-- **Công cụ chỉnh cho hai người đánh dấu** (ad56333, 2026-12-21): rút mẫu nhịp theo seed, nhật ký cấu hình đã
+- **Sửa bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu theo nhận xét ngày 20/12** (ef8ca2c, 2026-12-21); vào
+  `develop` ngày 2026-12-24 (PR #33, `e5d50f7`).
+- **Công cụ chỉnh cho hai người đánh dấu** (887b1c1, 2026-12-21): rút mẫu nhịp theo seed, nhật ký cấu hình đã
   thử, test trên dữ liệu tổng hợp.
 - **Kiểm của người thứ hai trước Cổng B** (2026-12-21,
   [biên bản](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md) mục 3): bảy điểm đã nêu đều được xử
@@ -46,24 +46,24 @@ Báo cáo tính tới 24/12, trước ngày khóa. Kết quả khóa và đăng 
 
 - **Review lại bộ đọc và xử lý tín hiệu Aurora-BP** (2026-12-24, biên bản mục 5): bảy điểm của bộ đọc và năm
   điểm của xử lý tín hiệu đều có test đúng hành vi; không còn điểm nào mở trước Cổng B.
-- **SAP bài 1** (7b1cd42, d6fefe7, b3d722e, 3efe819, f409f40, ae848f8; 2026-12-23 → 2026-12-24): điều kiện và
+- **SAP bài 1** (a3b94a5, fef2a58, 2b183f5, 9a79f53, e9bb668, 180b65d; 2026-12-23 → 2026-12-24): điều kiện và
   thứ tự mở nhãn, tiêu chí kỹ thuật của quy trình chỉnh, mô phỏng sai lầm loại I, cách cài cho Aurora-BP, cách
   báo các endpoint phụ, trường hợp CAS-BP cấp quyền trước ngày khóa.
-- **Duyệt foot v1 cho bài 1** (0319e37, 2026-12-24), ghi ở SAP mục 5.
-- **Phép kiểm bước nhảy PAT (P8)** (880b19d, 2026-12-24): xét thêm một lần trước bước lọc nhịp lệch (mục 5.2).
+- **Duyệt foot v1 cho bài 1** (a50226a, 2026-12-24), ghi ở SAP mục 5.
+- **Phép kiểm bước nhảy PAT (P8)** (0d3e565, 2026-12-24): xét thêm một lần trước bước lọc nhịp lệch (mục 5.2).
 - **Config phân tích bài 1** (4771221, 2026-12-23): từng giá trị có test so với code và SAP.
-- **Quy trình chỉnh và trang đánh dấu** (ea697fa, c7a0a94, 2026-12-23): hai người đánh dấu độc lập, xem lại
+- **Quy trình chỉnh và trang đánh dấu** (5420a6e, e29104d, 2026-12-23): hai người đánh dấu độc lập, xem lại
   chung, khóa đỉnh R chuẩn; phần giữ lại chỉ mở một lần.
-- **Mô phỏng sai lầm loại I và code phân tích Aurora-BP** (1a31be0, 6157a51, edf3adc; 2026-12-23 →
+- **Mô phỏng sai lầm loại I và code phân tích Aurora-BP** (651db18, 3f82f42, 9c5f56d; 2026-12-23 →
   2026-12-24): mới chạy trên dữ liệu tổng hợp.
-- **Công cụ Cổng B** (56fb124, 2026-12-24): kiểm SAP đã đủ điều kiện khóa, lập bản kê có SHA-256, kiểm lại bản
+- **Công cụ Cổng B** (ed563ab, 2026-12-24): kiểm SAP đã đủ điều kiện khóa, lập bản kê có SHA-256, kiểm lại bản
   kê.
-- **Bản nháp đăng ký OSF** (87d1085, 2026-12-24): nội dung mọi ô, file phải có trước khi nộp, trình tự ngày khóa.
-- **CAS-BP** (09f7729, 87d1085; 2026-12-24): khung bộ đọc che nhãn viết theo mô tả công khai, có test; thư nhắc
+- **Bản nháp đăng ký OSF** (529bb46, 2026-12-24): nội dung mọi ô, file phải có trước khi nộp, trình tự ngày khóa.
+- **CAS-BP** (b7f1f23, 529bb46; 2026-12-24): khung bộ đọc che nhãn viết theo mô tả công khai, có test; thư nhắc
   đã soạn, chưa gửi.
-- **Máy đo huyết áp** (4dd6559, 55d882c; 2026-12-24): so ba model theo dao động giữa các lần đo và vòng bít đã
+- **Máy đo huyết áp** (11f3e57, b940b6a; 2026-12-24): so ba model theo dao động giữa các lần đo và vòng bít đã
   thẩm định; đề xuất Microlife BP B3 AFIB, **chưa chốt** (mục 5.3).
-- **Bài 2** (becc48a, dc0d45a, 0c2863f, 2bf23fa, 3284e14, 41d2a46, 2ba9197; 2026-12-23 → 2026-12-24): ứng dụng
+- **Bài 2** (0ccf896, bca3395, cd643b1, 180c8d9, a9ad818, 277bab0, 7a535ea; 2026-12-23 → 2026-12-24): ứng dụng
   buổi đo bản 2 (lệnh an toàn một chiều, đo hai tay, sửa nhật ký có dấu vết); kiểm hướng ECG và cờ cử động khi
   nhập dữ liệu; các endpoint còn thiếu, hình và lần chạy thử che nhãn của RQ1.
 
@@ -148,7 +148,7 @@ Phần đã cài và có test ghi ở biên bản mục 4.
 
 ## 6. Kết quả kiểm tra kỹ thuật
 
-Chạy ngày 2026-12-24 trên `55d882c`, có trình biên dịch C cho test firmware:
+Chạy ngày 2026-12-24 trên `b940b6a`, có trình biên dịch C cho test firmware:
 
 - `ruff check .`: sạch.
 - `pytest -q`: 2.908 đạt, 1 bỏ qua, 0 hỏng.
