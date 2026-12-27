@@ -159,6 +159,9 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
   lớn các mức đã thử, nên lý do loại bị đếm sai và CI lúc đạt lúc hỏng với cùng một code. Sửa ở
   `filter_window_zero_phase`; test `test_a_constant_channel_gives_no_beats_whatever_its_level` và
   `test_a_small_signal_on_a_large_offset_is_not_taken_for_a_constant`.
+- **Kênh có mẫu trống (SAP mục 5, đoạn P1, P2; ghi rõ 27/12):** không lọc, không nội suy, coi như thiếu kênh đó
+  trong cả cửa sổ. Code đã làm như vậy từ trước (test `test_a_gap_in_one_signal_leaves_the_other`); SAP trước
+  đây chưa ghi.
 - **Config phân tích:** đối chiếu từng giá trị của
   [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP.
 

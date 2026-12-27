@@ -55,7 +55,8 @@
 >   duyệt foot v1 cho bài 1), 7 (dung sai của hòa ở p_bt; mẫu hai người), 8 (mức CI khi hai p_IU bằng
 >   nhau), 10 (cách đếm mất mẫu), 11 (bảng mô tả, hình, bảng sai lệch, đầu ra).
 >   Quy tắc tuyên bố của phân tích chính không đổi.
-> - **Sửa 2026-12-27 (chốt):** mục 5 (P1, P2: kênh không đổi trong đoạn lọc thì đầu ra bằng 0).
+> - **Sửa 2026-12-27 (chốt):** mục 5 (P1, P2: kênh không đổi trong đoạn lọc thì đầu ra bằng 0; ghi rõ cách
+>   xử lý kênh có mẫu trống).
 
 ## 1. Câu hỏi và nguyên tắc
 
@@ -848,6 +849,10 @@ phát, không phải giá trị khóa.
   là sai số làm tròn, nhưng ngưỡng tìm đỉnh tính theo biên độ của chính cửa sổ nên đọc sai số đó thành
   nhịp, và kết quả khác nhau giữa các máy. Với quy tắc này, ECG không đổi thì không có R, PPG không đổi
   thì không có nhịp và thiếu đặc trưng PPG. Kênh có dao động trên ngưỡng đó được lọc như cũ.
+
+  Kênh có mẫu trống hay không hữu hạn trong đoạn đưa vào lọc thì không lọc và không nội suy, mà coi như thiếu
+  trong cả cửa sổ: thiếu ECG thì không có PAT; thiếu PPG thì không có PAT và đặc trưng PPG. Mẫu trống ngoài
+  đoạn đó không ảnh hưởng. Báo riêng số bản ghi của từng kênh (ghi rõ 2026-12-27, code không đổi).
 
   *P10.* Tài liệu Aurora-BP ghi bản ghi bắt đầu *khoảng* 2 phút trước lần đo, nhưng chưa rõ điều đó áp
   cho các lần khám trong phòng hay không, và không có cột nào cho thời điểm bơm cuff ngoài cột

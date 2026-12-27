@@ -48,8 +48,8 @@ liệu DUA. Không sửa gì trong dự án khi OSF đang lưu bản đăng ký,
 2. Trong SAP: sửa dòng trạng thái thành `> **Trạng thái: khóa 2026-12-26, đăng ký 2026-12-27.**` (câu
    duyệt foot v1 cho bài 1 đã ghi ở mục 5 ngày 2026-12-24). Chạy `python scripts/paper1_gate_b.py check`
    tới khi không còn điểm nào mở.
-3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu squash nên commit khóa là hash đầy
-   đủ trên `develop` **sau** merge.
+3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu nào (squash hay merge commit) thì
+   commit khóa cũng là hash đầy đủ trên `develop` **sau** merge.
 4. `git fetch origin`, đưa bản làm việc về đúng nội dung đã merge (SAP và config trong bản làm việc phải
    giống commit khóa), rồi chạy
    `python scripts/paper1_gate_b.py build --sap-commit <hash> --output <file ngoài Git>`. Script tự kiểm bản
