@@ -72,6 +72,8 @@ có** (mục 5.1). Tuần này không đo huyết áp và không mở nhãn.
 - **Bài 2** (0ccf896, bca3395, cd643b1, 180c8d9, a9ad818, 277bab0, 7a535ea; 2026-12-23 → 2026-12-24): ứng dụng
   buổi đo bản 2 (lệnh an toàn một chiều, đo hai tay, sửa nhật ký có dấu vết); kiểm hướng ECG và cờ cử động khi
   nhập dữ liệu; các endpoint còn thiếu, hình và lần chạy thử che nhãn của RQ1.
+- **Bài 2, ECG không thấy QRS** (7b3eaf6, 128fb4a; 2026-12-27): phân tích không tính PAT ở cửa sổ đó và ứng
+  dụng buổi đo báo đỏ theo cùng quy tắc (mục 5.4); ghi vào SAP v1 mục 10 và đặc tả SQI v1.
 
 ## 4. Danh mục sản phẩm đầu ra và đường dẫn
 
@@ -89,7 +91,8 @@ có** (mục 5.1). Tuần này không đo huyết áp và không mở nhãn.
 | 10 | Bản nháp đăng ký OSF | Huy | [osf_registration_v0.md](../../../docs/paper1/osf_registration_v0.md) |
 | 11 | Khung bộ đọc CAS-BP và thư nhắc | Huy | [cas_bp.py](../../../software/data_io/cas_bp.py), [cas_bp_access_request.md](../../../docs/literature/cas_bp_access_request.md) mục 8 |
 | 12 | Ứng dụng buổi đo bản 2 | Huy | [đặc tả](../../../docs/protocol/session_app_spec_v0.md), [config](../../../configs/session_app/session_app_v2.json) |
-| 13 | Báo cáo Tuần 14 | Huy | [week_14](README.md) |
+| 13 | Quy tắc ECG không thấy QRS của bài 2 | Huy | [SAP v1](../../../docs/protocol/sap_v1.md) mục 10, [SQI v1](../../../docs/protocol/sqi_specification_v1.md) mục 3.3, [features.py](../../../software/device/features.py) |
+| 14 | Báo cáo Tuần 14 | Huy | [week_14](README.md) |
 
 ## 5. Tóm tắt các nội dung chuyên môn chính
 
@@ -145,6 +148,13 @@ Script phân tích lúc đó vẫn cho ra số PAT (IQR 126–187 ms), vì tính
 tính PAT khi phân vị 99 của |ECG| đã lọc dưới 0,3 mV (lượt 17/12: 1,1 mV; lượt 24/12: 0,04–0,08 mV), và trang xem
 trực tiếp báo đỏ ở cùng mức này. Từ lượt sau phải nhìn thấy đỉnh QRS và số này đạt rồi mới bắt đầu ghi.
 
+Buổi đo của bài 2 có thể gặp đúng lỗi này, nên từ 27/12 phần phân tích thiết bị và ứng dụng buổi đo cũng kiểm. Hai
+nơi dùng chung một số đo khác, chịu được nhiễu lưới mạnh: độ cao của nhịp trung vị sau khi chặn 50 Hz. Dưới 0,15 mV
+thì cửa sổ 30 s tính là mất ECG (không có PAT, HR và RMSSD từ ECG; đặc trưng PPG giữ nguyên), còn ứng dụng báo đỏ
+trên 10 s gần nhất nhưng không chặn thao tác. Trên bản ghi bring-up của nhóm, mọi cửa sổ thấy rõ QRS đều trên ngưỡng
+(30 s: từ 0,36 mV; 10 s: từ 0,23 mV). Ngưỡng là bản nháp, khóa trên bản ghi thành viên nhóm trước buổi pilot đầu tiên;
+cử động hay nhiễu cơ mạnh vẫn có thể lọt qua. Dòng báo đỏ mới thử bằng tín hiệu tổng hợp, chưa thử với bo mạch.
+
 ### 5.5. Việc của bộ đọc Aurora-BP trước Cổng C (29/01/2027)
 
 | Việc | Tuần |
@@ -158,13 +168,13 @@ Phần đã cài và có test ghi ở biên bản mục 4.
 
 ## 6. Kết quả kiểm tra kỹ thuật
 
-Chạy ngày 2026-12-27 trên `d7ca365` (Windows, có trình biên dịch C cho test firmware):
+Chạy ngày 2026-12-27 trên `128fb4a` (Windows, có trình biên dịch C cho test firmware):
 
 - `ruff check .`: sạch.
-- `pytest`, cả 89 file: 2.921 đạt, 1 bỏ qua (tạo symlink cần quyền trên Windows), 0 hỏng.
+- `pytest`, cả 89 file: 2.935 đạt, 1 bỏ qua (tạo symlink cần quyền trên Windows), 0 hỏng.
 - `scripts/check_environment.py` và `pip check` đạt.
 
-CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `f53fa18` (2026-12-27).
+CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `ccc04e7` (2026-12-27).
 Chỉ merge vào `develop` khi CI của commit cuối đạt.
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15

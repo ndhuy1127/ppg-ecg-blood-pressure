@@ -27,6 +27,9 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
   - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
     ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
     RQ1; so sánh ba máy đo huyết áp, đề xuất Microlife BP B3 AFIB (chưa chốt);
+  - bài 2, ngày 2026-12-27: `device-features-v7`, cửa sổ có ECG không thấy QRS (nhịp trung vị dưới 0,15 mV,
+    ngưỡng nháp) tính là mất ECG nên không có PAT; ứng dụng buổi đo báo đỏ theo cùng quy tắc; SAP v1 mục 10
+    và đặc tả SQI v1 ghi theo;
   - bring-up: mục 12.23 (PR #34; ghi lặp ở cùng vạch dây, không có PAT vì ECG phẳng); script
     `wrist-repeatability-v2` không tính PAT khi ECG không có QRS và không dùng đoạn PPG bị hở mẫu; trang
     xem trực tiếp báo khi ECG không có QRS (2026-12-27).
