@@ -200,7 +200,10 @@ Chạy ngày 2026-12-27 trên `78daff5` (Windows, có trình biên dịch C cho 
 - `scripts/check_environment.py` và `pip check` đạt.
 
 CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `965493e` (2026-12-27),
-trước khi sửa hướng ECG. Chỉ merge vào `develop` khi CI của commit cuối đạt.
+trước khi sửa hướng ECG. Sau khi sửa, CI ở `2c416e6` hỏng một test mới,
+`test_beats_that_cancel_out_give_no_direction`: các nhịp trong tín hiệu thử không triệt tiêu đúng bằng 0, nên kết quả
+tùy cách làm tròn của máy. Ngày 28/12 dựng lại tín hiệu thử; code tính hướng không đổi. Chỉ merge vào `develop` khi CI
+của commit cuối đạt.
 
 ## 7. Mốc đóng Tuần 14 và việc chuyển sang Tuần 15
 

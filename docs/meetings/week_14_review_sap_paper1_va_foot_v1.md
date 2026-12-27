@@ -174,7 +174,7 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
 ### 5.5. Hướng ECG (P4) sửa sau khi chốt nội dung, 27/12
 
 Huy quyết định sửa trước khi khóa và để Linh xem lại. SAP về trạng thái "chưa khóa" cho tới khi có ngày xác nhận
-ở cuối mục này. Ngoài các chỗ dưới đây, nội dung SAP không đổi.
+của Linh ở cuối mục này. Ngoài các chỗ dưới đây, nội dung SAP không đổi.
 
 | Chỗ trong SAP mục 5 | Trước | Sau |
 | --- | --- | --- |
@@ -210,5 +210,7 @@ các bản ghi nó thêm vào trước đây đều tính là không đúng hư�
 Code: `detect_ecg_polarity_and_r_peaks` (`paper1-aurora-features-v5`); config: `ecg_polarity_order_min_share`;
 test: `test_like_waves_take_the_direction_of_the_first`, `test_the_order_counts_when_four_beats_in_five_have_it`,
 `test_noise_gets_no_direction_from_the_order`, `test_delta_pat_keeps_one_wave_when_the_larger_one_changes`.
+
+**Huy duyệt điều kiện 80 % số nhịp và cách đánh dấu R:** 2026-12-28.
 
 **Linh xem lại P4 và cách đánh dấu R:** [ngày].
