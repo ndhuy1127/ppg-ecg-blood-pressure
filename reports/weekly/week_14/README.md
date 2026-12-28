@@ -9,7 +9,7 @@ Theo [kế hoạch Tuần 14](../../../docs/plans/WEEK_14.md) (21/12–27/12/202
 3. Bài 2: chọn máy đo huyết áp; ghi độ lặp lại khi tháo và đeo lại thiết bị cổ tay.
 
 Báo cáo tính tới 28/12. SAP bài 1 đã ghi "khóa": nội dung chốt ngày 27/12, riêng hướng ECG sửa tối cùng ngày và chốt
-ngày 28/12. Commit khóa trên `develop` và đăng ký OSF **chưa có** (mục 5.1), trễ hạn 27/12 của Cổng B. Tuần này không
+ngày 28/12. Commit khóa và bản kê Cổng B có ngày 28/12; đăng ký OSF **chưa có** (mục 5.1), trễ hạn 27/12 của Cổng B. Tuần này không
 đo huyết áp và không mở nhãn.
 
 ## 2. Thành viên phụ trách và phân công công việc
@@ -28,7 +28,7 @@ ngày 28/12. Commit khóa trên `develop` và đăng ký OSF **chưa có** (mụ
   giá, nơi mua hoặc mượn.
 - **Ghi độ lặp lại khi tháo và đeo lại ở cùng vạch dây** (ghi 2026-12-24; 94388c6,
   [PR #34](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/34), cũng nằm trong
-  [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35), chưa merge; bring-up mục 12.23): làm đủ
+  [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35), merge ngày 28/12; bring-up mục 12.23): làm đủ
   các bước đã định (chỉnh LED sáu vòng rồi khóa, log pin mỗi 30 giây, qua mốc 10 phút, tám mốc), không có
   khoảng hở. ECG phẳng suốt lượt nên **không có số PAT**; phải ghi lại (mục 5.4).
 - Bring-up mục 12.21, 12.22 và script tính lại vào `develop` ngày 2026-12-24 (PR #30, `57c21e5`).
@@ -107,9 +107,11 @@ Foot v1 cho bài 1 duyệt ngày 24/12. SAP chốt ngày 27/12 (biên bản mụ
 chốt ngày 28/12 (biên bản mục 5.5). Dòng trạng thái của SAP đã ghi "khóa" và lệnh kiểm của Cổng B không còn báo điểm
 nào. Cổng B chỉ đạt khi bản đăng ký OSF đã công khai; quy trình chỉnh ở Tuần 15–16 bắt đầu sau đó. Trình tự còn lại:
 
-1. Đưa SAP và config vào `develop` bằng PR #35 khi CI đạt; hash trên `develop` sau merge là commit khóa.
-2. Lập bản kê từ commit đó, nộp đăng ký OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
-3. Kiểm bản đăng ký đã công khai; ghi đường dẫn và SHA-256 vào kế hoạch bài 1 và báo cáo này.
+1. **Xong 28/12:** PR #35 merge khi CI đạt; commit khóa trên `develop` là `1590d23`.
+2. **Xong 28/12:** bản kê lập từ commit đó, kiểm đạt. Hash đầy đủ của commit, SAP, config và bản kê ở
+   [kế hoạch bài 1](../../../docs/plans/PAPER1_PUBLIC_DATA_16W.md) mục 5.
+3. Nộp đăng ký OSF; các quản trị viên của dự án OSF duyệt ngay trong ngày.
+4. Kiểm bản đăng ký đã công khai; ghi đường dẫn vào kế hoạch bài 1 và báo cáo này.
 
 ### 5.2. Bước nhảy PAT (P8)
 
@@ -199,7 +201,7 @@ Chạy ngày 2026-12-28 trên `287ef62` (Windows, có trình biên dịch C cho 
 - `scripts/check_environment.py` và `pip check` đạt.
 - `scripts/paper1_gate_b.py check`: không còn điểm nào mở.
 
-CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `c204bc7` (2026-12-28).
+CI trên Linux của [PR #35](https://github.com/ndhuy1127/ppg-ecg-blood-pressure/pull/35) đạt ở `0afaa0b`, commit cuối trước khi merge (2026-12-28).
 Lượt trước đó, ở `2c416e6`, hỏng một test mới, `test_beats_that_cancel_out_give_no_direction`: các nhịp trong tín hiệu
 thử không triệt tiêu đúng bằng 0, nên kết quả tùy cách làm tròn của máy. Đã dựng lại tín hiệu thử; code tính hướng
 không đổi. Chỉ merge vào `develop` khi CI của commit cuối đạt.
@@ -212,9 +214,9 @@ không đổi. Chỉ merge vào `develop` khi CI của commit cuối đạt.
 | Mốc | Trạng thái | Người xử lý | Việc tiếp theo |
 | --- | --- | --- | --- |
 | Bộ đọc Aurora-BP có che nhãn trên `develop` | **Đạt** (PR #33, 2026-12-24) | Linh, Huy | — |
-| Config phân tích bài 1 có commit | **Đạt** trên `dev/huy`; PR #35 đã mở, chưa merge | Huy | Merge trước khi khóa |
+| Config phân tích bài 1 có commit | **Đạt** (PR #35, 2026-12-28) | Huy | — |
 | Duyệt SAP và foot v1 cho bài 1 | **Đạt**: foot v1 duyệt 24/12; SAP chốt 27/12, hướng ECG và config chốt 28/12 | Linh, Huy | — |
-| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa đạt**; SAP đã ghi "khóa", công cụ và bản nháp đăng ký đã sẵn | Huy | Merge PR #35, lập bản kê, nộp OSF; quy trình chỉnh bắt đầu sau khi đăng ký công khai |
+| Commit khóa, bản kê Cổng B, đăng ký OSF công khai | **Chưa đạt**: commit khóa và bản kê có 28/12, còn thiếu đăng ký OSF | Huy | Nộp OSF; quy trình chỉnh bắt đầu sau khi đăng ký công khai |
 | Công cụ đánh dấu chạy trên dữ liệu tổng hợp | **Đạt** | Linh, Huy | Dùng ở Tuần 15–16 |
 | Tên model máy đo huyết áp | **Chưa chốt**; đề xuất Microlife BP B3 AFIB | Huy, Đức Anh | Chốt, rồi mua hoặc mượn và kiểm vận hành ở Tuần 15 |
 | Độ lặp lại PAT khi tháo và đeo lại | **Chưa đạt**: ECG phẳng | Đức Anh | Tuần 15: ghi lại |
