@@ -1,6 +1,6 @@
 # Bản nháp đăng ký OSF của bài 1
 
-> **Trạng thái:** bản nháp 2026-12-24, cập nhật 2026-12-27, chờ duyệt, chưa nộp. Nộp ngay sau commit khóa
+> **Trạng thái:** bản nháp 2026-12-24, cập nhật 2026-12-28, chờ duyệt, chưa nộp. Nộp ngay sau commit khóa
 > SAP. Cổng B chỉ đạt khi bản đăng ký đã công khai
 > ([kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5).
 >
@@ -44,11 +44,11 @@ liệu DUA. Không sửa gì trong dự án khi OSF đang lưu bản đăng ký,
 
 ## 3. Trình tự ngày khóa
 
-1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 mục 3.3, 5.4 và 5.5 (hướng ECG).
-2. Có xác nhận ở mục 5.5 thì sửa đầu SAP: dòng trạng thái thành
-   `> **Trạng thái: khóa, nội dung chốt 2026-12-28.**` (không ghi ngày đăng ký, vì lúc khóa chưa biết), dòng
-   "Sửa 2026-12-27 (chờ xem lại)" thành "(chốt 2026-12-28)". `python scripts/paper1_gate_b.py check` không
-   còn báo điểm nào mở.
+1. Người thứ hai xác nhận SAP, config và foot v1 trong biên bản Tuần 14 mục 3.3, 5.4 và 5.5 (xong
+   2026-12-28).
+2. Dòng trạng thái của SAP là `> **Trạng thái: khóa, nội dung chốt 2026-12-28.**` (đã sửa 2026-12-28; không
+   ghi ngày đăng ký, vì lúc khóa chưa biết), và `python scripts/paper1_gate_b.py check` không còn báo điểm
+   nào mở.
 3. Đưa vào `develop` qua pull request, CI xanh rồi merge. Merge kiểu nào (squash hay merge commit) thì
    commit khóa cũng là hash đầy đủ trên `develop` **sau** merge.
 4. `git fetch origin`, đưa bản làm việc về đúng nội dung đã merge (SAP và config trong bản làm việc phải

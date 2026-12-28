@@ -19,8 +19,8 @@ Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
 - `76f6039`, `57f1350` (2026-12-19): bộ đọc Aurora-BP che nhãn, kiểm kê SHA-256, cổng khóa; xử lý
   tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
 - `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
-- Chưa vào `develop` (2026-12-21 → 2026-12-27), chi tiết ở lịch sử Git:
-  - bài 1: SAP sửa ngày 22–27/12, nội dung chốt 2026-12-27 trừ hướng ECG (P4) chờ xem lại; quy trình chỉnh
+- Chưa vào `develop` (2026-12-21 → 2026-12-28), chi tiết ở lịch sử Git:
+  - bài 1: SAP sửa ngày 22–27/12, nội dung khóa chốt 2026-12-28; quy trình chỉnh
     bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm sai lầm loại I và file mức quyết định, code phân
     tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
     CAS-BP, bản nháp đăng ký OSF; kênh ECG hay PPG không đổi cho đầu ra bộ lọc bằng 0, không còn sinh

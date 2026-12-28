@@ -43,8 +43,8 @@ ra, mốc ECG/PPG, PAT, SQI, tiêu chí loại dữ liệu và kế hoạch phâ
   thiếu, baseline không dùng tín hiệu; đề xuất 2026-11-07, mọi mục chốt 2026-11-12, khóa bằng
   commit trước pilot
 - [SAP bài 1 (Aurora-BP, CAS-BP)](sap_paper1_v0.md): ΔPAT sau một lần hiệu chuẩn trên dữ liệu
-  công khai, hai bộ phân tích riêng; nội dung chốt 2026-12-27, trừ hướng ECG (P4) chờ xem lại; dự
-  kiến khóa ở Cổng B 2026-12-28, trước khi mở biến huyết áp; sửa sau khóa là file riêng (mục 12)
+  công khai, hai bộ phân tích riêng; nội dung khóa ở Cổng B chốt 2026-12-28, trước khi mở biến
+  huyết áp; sửa sau khóa là file riêng (mục 12)
 - [Đặc tả SQI v1](sqi_specification_v1.md): cờ chất lượng của một lần đo cuff, vai trò trong
   phân tích; đề xuất 2026-11-07, cấu trúc chốt 2026-11-12, ngưỡng khóa trên bản ghi G2
 - [Pipeline dữ liệu thiết bị](device_session_pipeline.md): ingest bản ghi logger, mốc và PAT ở

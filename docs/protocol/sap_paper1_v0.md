@@ -1,10 +1,9 @@
 # Kế hoạch phân tích thống kê (SAP) bài 1: ΔPAT sau một lần hiệu chuẩn trên Aurora-BP và CAS-BP
 
-> **Trạng thái: chưa khóa.** Nội dung chốt 2026-12-27, trừ hướng ECG (P4) và sóng được đánh dấu là R
-> (mục 5): hai phần này sửa cùng ngày, chờ người thứ hai xem lại, dự kiến khóa 2026-12-28. Khóa ở Cổng B
-> bằng commit có ngày và đăng ký công khai (OSF), **trước khi mở biến huyết áp** của bất kỳ bộ nào. Hash
-> của commit khóa, SHA-256 và đường dẫn OSF ghi ở [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md)
-> mục 5, vì từ commit khóa không sửa file này nữa; mọi thay đổi theo mục 12.
+> **Trạng thái: khóa, nội dung chốt 2026-12-28.** Khóa ở Cổng B bằng commit có ngày và đăng ký công
+> khai (OSF), **trước khi mở biến huyết áp** của bất kỳ bộ nào. Hash của commit khóa, SHA-256 và đường
+> dẫn OSF ghi ở [kế hoạch bài 1](../plans/PAPER1_PUBLIC_DATA_16W.md) mục 5, vì từ commit khóa không sửa
+> file này nữa; mọi thay đổi theo mục 12.
 >
 > - **Bốn loại mục.** "Chốt 2026-12-02" là quyết định ở kế hoạch bài 1 mục 7, chép vào đây để khóa.
 >   "Chốt 2026-12-10" là mục mới của bản khung 2026-12-08 (tóm tắt ở mục 14). "Điền trước Cổng
@@ -59,7 +58,7 @@
 >   Quy tắc tuyên bố của phân tích chính không đổi.
 > - **Sửa 2026-12-27 (chốt):** mục 5 (P1, P2: kênh không đổi trong đoạn lọc thì đầu ra bằng 0; ghi rõ cách
 >   xử lý kênh có mẫu trống).
-> - **Sửa 2026-12-27 (chờ xem lại):** mục 5 (P4 và "Hướng ECG theo bản ghi": hai sóng của QRS cao gần bằng
+> - **Sửa 2026-12-27 (chốt 2026-12-28):** mục 5 (P4 và "Hướng ECG theo bản ghi": hai sóng của QRS cao gần bằng
 >   nhau thì hướng theo sóng đến trước, thêm q_pol; "Đánh dấu": sóng nào của QRS được đánh dấu là R; điểm 4:
 >   báo số bản ghi theo cách quyết hướng), mục 1 (dẫn tới quy ước về R ở mục 5).
 

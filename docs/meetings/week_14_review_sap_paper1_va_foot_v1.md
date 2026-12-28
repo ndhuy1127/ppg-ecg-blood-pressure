@@ -167,14 +167,14 @@ tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
   `tests/test_paper1_analysis_config.py` đặt mỗi giá trị cạnh đúng câu của SAP và so với hằng số trong code.
 
 **Linh xác nhận SAP:** 2026-12-27, chốt cùng Huy (Huy ghi lại). Xác nhận này có trước khi sửa hướng ECG ở mục
-5.5.
+5.5. Hai đoạn về kênh không đổi và kênh có mẫu trống ở trên: đồng ý 2026-12-28 (Huy ghi lại).
 
-**Linh đối chiếu config:** [ngày].
+**Linh đối chiếu config:** 2026-12-28 (Huy ghi lại).
 
 ### 5.5. Hướng ECG (P4) sửa sau khi chốt nội dung, 27/12
 
-Huy quyết định sửa trước khi khóa và để Linh xem lại. SAP về trạng thái "chưa khóa" cho tới khi có ngày xác nhận
-của Linh ở cuối mục này. Ngoài các chỗ dưới đây, nội dung SAP không đổi.
+Huy quyết định sửa trước khi khóa và để Linh xem lại. SAP về trạng thái "chưa khóa" từ tối 27/12 tới khi Linh
+xác nhận ngày 28/12 (cuối mục này). Ngoài các chỗ dưới đây, nội dung SAP không đổi.
 
 | Chỗ trong SAP mục 5 | Trước | Sau |
 | --- | --- | --- |
@@ -213,4 +213,4 @@ test: `test_like_waves_take_the_direction_of_the_first`, `test_the_order_counts_
 
 **Huy duyệt điều kiện 80 % số nhịp và cách đánh dấu R:** 2026-12-28.
 
-**Linh xem lại P4 và cách đánh dấu R:** [ngày].
+**Linh xem lại P4 và cách đánh dấu R:** đồng ý 2026-12-28 (Huy ghi lại).
