@@ -89,7 +89,7 @@ ngày 28/12. Commit khóa trên `develop` và đăng ký OSF **chưa có** (mụ
 | 3 | Bộ đọc Aurora-BP, cổng khóa, xử lý tín hiệu và test | Linh, Huy | [aurora_bp.py](../../../software/data_io/aurora_bp.py), [paper1_guard.py](../../../software/data_io/paper1_guard.py), [paper1_aurora.py](../../../software/feature_extraction/paper1_aurora.py) |
 | 4 | Công cụ chỉnh cho hai người đánh dấu | Linh, Huy | [paper1_tuning_tool.py](../../../scripts/paper1_tuning_tool.py), [paper1_tuning.py](../../../software/evaluation/paper1_tuning.py) |
 | 5 | Biên bản rà soát và đối chiếu trước Cổng B | Linh, Huy | [week_14_review_sap_paper1_va_foot_v1.md](../../../docs/meetings/week_14_review_sap_paper1_va_foot_v1.md) |
-| 6 | SAP bài 1, bản 27/12 | Huy | [sap_paper1_v0.md](../../../docs/protocol/sap_paper1_v0.md) |
+| 6 | SAP bài 1, nội dung khóa chốt 28/12 | Huy | [sap_paper1_v0.md](../../../docs/protocol/sap_paper1_v0.md) |
 | 7 | Config phân tích bài 1 | Huy | [paper1_analysis_v1.json](../../../configs/analysis/paper1_analysis_v1.json) |
 | 8 | Mô phỏng sai lầm loại I và code phân tích Aurora-BP | Huy | [paper1_size_check.py](../../../scripts/paper1_size_check.py), [paper1_analysis.py](../../../scripts/paper1_analysis.py) |
 | 9 | Công cụ Cổng B | Huy | [paper1_gate_b.py](../../../scripts/paper1_gate_b.py) |
