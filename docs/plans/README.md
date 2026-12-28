@@ -17,6 +17,7 @@ trách, đầu ra bắt buộc, tiêu chí hoàn thành và phụ thuộc.
 - [Kế hoạch Tuần 12](WEEK_12.md)
 - [Kế hoạch Tuần 13](WEEK_13.md)
 - [Kế hoạch Tuần 14](WEEK_14.md)
+- [Kế hoạch Tuần 15](WEEK_15.md)
 
 Theo mốc:
 
