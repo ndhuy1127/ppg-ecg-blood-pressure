@@ -19,6 +19,45 @@ Ngưỡng nằm trong khối `acceptance` của `configs/data/week05_fiducials.j
 [week05_fiducials_pat_validity.md](../../docs/protocol/week05_fiducials_pat_validity.md),
 mục 9.
 
+## Bài 1 (Aurora-BP, CAS-BP)
+
+Theo [SAP bài 1](../../docs/protocol/sap_paper1_v0.md); thêm và sửa 2026-12-24.
+
+| File | Vai trò |
+| --- | --- |
+| [paper1_config.py](paper1_config.py) | So config phân tích với hằng số của code, từng giá trị một |
+| [paper1_tuning.py](paper1_tuning.py) | Quy trình chỉnh trên nhóm phát triển (mục 5): năm bước, mỗi bước ghi một file có SHA-256 của file trước nó |
+| [paper1_marking_page.py](paper1_marking_page.py), [paper1_marking_page.html](paper1_marking_page.html) | Trang đánh dấu cho từng người và trang xem lại chung |
+| [paper1_models.py](paper1_models.py) | Chia fold, Ridge, dự đoán ngoài fold (mục 3.1, 6) |
+| [paper1_inference.py](paper1_inference.py) | MAE theo người, trọng số, giá trị p, Holm (mục 4.1, 7, 8) |
+| [paper1_simulation.py](paper1_simulation.py) | Kiểm sai lầm loại I và bảng khả năng phát hiện trên huyết áp mô phỏng (mục 7), chia ra nhiều tiến trình |
+| [paper1_boundary.py](paper1_boundary.py) | Các bước tìm biên của c và k; bộ đọc dùng lại để kiểm file mức quyết định |
+| [paper1_size_runs.py](paper1_size_runs.py) | Tập nguồn, báo cáo Cổng C, file mức quyết định (mục 2, 7) |
+| [paper1_rows.py](paper1_rows.py) | Nhãn ΔBP và hàng chấm của phân tích chính và của từng endpoint tự chọn hàng (mục 3, 4.3, 4.4) |
+| [paper1_analysis.py](paper1_analysis.py) | Phân tích chính, quyết định, endpoint 2, 3, 5, 7–14 của Aurora-BP (mục 4, 8, 9); phần của CAS-BP chờ bộ đọc |
+| [paper1_flow.py](paper1_flow.py) | Mất mẫu từng bước, kiểm tín hiệu, bảng mô tả người, σ_rep (mục 5, 9–11) |
+| [paper1_analysis_runs.py](paper1_analysis_runs.py) | Lần chạy pha phân tích, lần chạy thử, bảng sai lệch, provenance (mục 2, 11) |
+| [paper1_report.py](paper1_report.py) | Bảng và hình vẽ từ `report.json` (mục 11) |
+| [paper1_trial.py](paper1_trial.py) | Người SYNTHETIC sinh từ seed, có sẵn các lỗi hay gặp để thử từng bước mất mẫu |
+
+Thứ tự của quy trình chỉnh, làm trên phần chỉnh trước rồi phần giữ lại:
+
+1. Lập mẫu đánh dấu từ cấu trúc file (`write_sample_file`), trước khi chạy bộ tìm.
+2. Mỗi người mở trang của mình, đánh mọi R và sườn PPG, lưu một file nhãn. Trang không lưu gì trong
+   trình duyệt: phải bấm lưu nháp trước khi đóng.
+3. Hai người cùng xem lại, chỉ trên ECG, các R chưa ghép được hay cách nhau dưới 0,4 s.
+4. Khóa R chuẩn và sườn đồng thuận (`write_reference_file`), rồi mới chạy bộ tìm trên phần đó.
+5. Chọn cấu hình (`run_tuning_selection`): cấu hình đầu tiên đạt trên phần chỉnh được kiểm đúng một
+   lần trên phần giữ lại; file `paper1_holdout_checked.json` cạnh danh sách người của phần giữ lại ghi
+   lại lần kiểm đó, nên một lần kiểm khác bị từ chối, kể cả ở thư mục khác. File cấu hình tín hiệu
+   luôn được ghi, kể cả khi trượt.
+
+Thử cả năm bước bằng tín hiệu tổng hợp:
+`python scripts/paper1_tuning_tool.py synthetic-demo --output-dir tmp/marking_demo`. Trang đánh dấu
+của bản ghi thật chứa dạng sóng của người tham gia: để cùng chỗ với dữ liệu, ngoài Git.
+
+## Chỉ số huyết áp
+
 [bp_metrics.py](bp_metrics.py) chứa hàm đánh giá và các lớp chứa kết quả.
 Demo/pipeline gọi hàm với nhãn và dự đoán; chạy riêng file không tự tạo dữ liệu
 hay in báo cáo.
@@ -84,4 +123,4 @@ Công thức đầy đủ và cách xử lý đo lặp nằm trong
 [quy ước phương pháp](../../docs/protocol/week_03_baselines_metrics.md).
 SD mô tả không phải CI; module này không tính bootstrap (xem
 [subject_bootstrap.py](subject_bootstrap.py)), beta, Pearson ΔBP,
-Bland–Altman hay coverage.
+Bland–Altman (cho đo lặp: [repeated_agreement.py](repeated_agreement.py)) hay coverage.

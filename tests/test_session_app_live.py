@@ -1,11 +1,20 @@
 """Live stream reader and demo device of the session app (SYNTHETIC)."""
 
+import json
+from collections import deque
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from software.data_io.packet_wire import StreamDecoder
+from software.device.features import load_config
+from software.session_app import prep
 from software.session_app.fake_device import FakeDevice
-from software.session_app.live import LiveStream, ecg_display
+from software.session_app.live import ECG_MV_PER_CODE, LiveStream, ecg_display
+
+INGEST = json.loads((Path(__file__).parents[1] / prep.INGEST_CONFIG).read_text("utf-8"))
+SIGNAL, ECG_RULE = load_config(INGEST)[0], INGEST["ecg_amplitude"]
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +57,60 @@ def test_chunking_does_not_change_the_buffers(device_bytes):
     assert whole.trace(0xE1)[1].size == 2560 and whole.trace(0xF1)[1].size == 1000
     assert whole.trace(0xF1)[0][-1] == pytest.approx(-1 / 200)
     assert whole.led == {"red": 40, "ir": 44, "green_led3": 18, "green_led4": 18}
+    assert whole.device_us == pieces.device_us
+
+
+def test_the_device_clock_starts_again_with_the_mcu():
+    from dataclasses import replace
+
+    from software.data_io.packet_wire import encode_packet
+
+    device = FakeDevice(duration_s=5.0)
+    packets = [i.packet for i in StreamDecoder(supported_versions=(2,)).feed(device.read(6.0))]
+    live = LiveStream()
+    assert live.device_us is None
+    live.feed(b"".join(map(encode_packet, packets)))
+    before = live.device_us
+    assert before == max(p.t_anchor_us for p in packets)
+    first = min(packets, key=lambda p: p.t_anchor_us)
+    live.feed(encode_packet(replace(first, session_id=first.session_id + 1)))
+    assert live.device_us == first.t_anchor_us < before
+
+
+def test_measured_rates_come_from_the_device_clock():
+    """The demo stream has the rates of its spec, lost packets change nothing, a new
+    sample chain starts the window again."""
+    from dataclasses import replace
+
+    from software.data_io.packet_wire import encode_packet
+
+    device = FakeDevice(duration_s=45.0)
+    items = StreamDecoder(supported_versions=(2,)).feed(device.read(46.0))
+    packets = [i.packet for i in items]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in packets
+                       if p.t_anchor_us < device.start_us + 15e6))
+    assert live.rates() == {}                          # under two thirds of the window
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for n, p in enumerate(packets) if n % 7))
+    rates = live.rates()
+    assert set(rates) == {0xE1, 0xF1, 0xF2, 0xF3}
+    assert rates[0xE1] == pytest.approx(512.0, rel=1e-3)
+    assert rates[0xF1] == pytest.approx(200.0, rel=2e-2)
+    # The ECG clock 0.5 % fast on the device clock: seen in the rate.
+    start = device.start_us
+    fast = [replace(p, t_anchor_us=int(start + (p.t_anchor_us - start) / 1.005))
+            if p.channel_id == 0xE1 else p for p in packets]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in fast))
+    assert live.rates()[0xE1] == pytest.approx(rates[0xE1] * 1.005, rel=1e-4)
+    # Bit 5 (re-anchored index) 10 s before the end: no rate until it covers 20 s.
+    late = next(p for p in packets
+                if p.channel_id == 0xE1 and p.t_anchor_us > start + 35e6)
+    chained = [replace(p, status=p.status | 1 << 5) if p is late else p for p in packets]
+    live = LiveStream(rate_window_s=30.0)
+    live.feed(b"".join(encode_packet(p) for p in chained))
+    assert 0xE1 not in live.rates() and 0xF1 in live.rates()
 
 
 def test_lost_packets_are_counted(device_bytes):
@@ -133,3 +196,44 @@ def test_readjust_evidence_counts_samples_in_the_device_time_window():
     # A state change inside the window makes the decision indeterminate.
     live.ppg_log.append((1, t0 - 1_000, 0xF2, 200.0, (False,) * 8, 4))
     assert live.readjust_evidence(t0, 1)["decision"] == "indeterminate"
+
+
+def _ecg_only(mv, fs_hz=512.0):
+    live = LiveStream()
+    live.fs_hz[0xE1] = fs_hz
+    live.buffers[0xE1] = deque(np.asarray(mv, dtype=float) / ECG_MV_PER_CODE)
+    return live
+
+
+def _ecg_mv(r_mv, noise_mv=0.04, seconds=10.0, dc_mv=6.3):
+    """R waves of ``r_mv`` every 0.8 s on the DC and noise of bring-up report 12.23."""
+    t = np.arange(0, seconds, 1 / 512.0)
+    beats = sum(np.exp(-0.5 * ((t - r) / 0.009) ** 2) for r in np.arange(0.4, seconds, 0.8))
+    return dc_mv + r_mv * beats + np.random.default_rng(1227).normal(0, noise_mv, t.size)
+
+
+def test_size_of_the_ecg_in_the_last_10_s(device_bytes):
+    first, rest, _, _ = device_bytes
+    live = LiveStream()
+    assert live.ecg_size_mv(SIGNAL, ECG_RULE) is None          # nothing received yet
+    live.feed(first + rest)
+    assert live.ecg_size_mv(SIGNAL, ECG_RULE) > 5              # the demo has an R of 11 mV
+    limit = ECG_RULE["min_mv"]
+    assert _ecg_only(_ecg_mv(0.0)).ecg_size_mv(SIGNAL, ECG_RULE) < limit / 5
+    assert _ecg_only(_ecg_mv(0.1)).ecg_size_mv(SIGNAL, ECG_RULE) < limit
+    assert _ecg_only(_ecg_mv(0.25)).ecg_size_mv(SIGNAL, ECG_RULE) > limit
+    assert _ecg_only(np.full(5120, 6.3)).ecg_size_mv(SIGNAL, ECG_RULE) == 0.0
+
+
+def test_size_of_the_ecg_needs_a_full_window():
+    mv = _ecg_mv(0.5)
+    whole = _ecg_only(mv).ecg_size_mv(SIGNAL, ECG_RULE)
+    assert 0.3 < whole < 0.5                                    # of the filtered QRS
+    # Not full yet, or too few valid samples: nothing is said.
+    assert _ecg_only(mv[:4607]).ecg_size_mv(SIGNAL, ECG_RULE) is None
+    assert _ecg_only(mv[:4608]).ecg_size_mv(SIGNAL, ECG_RULE) is not None
+    holes = mv.copy()
+    holes[1000:1040] = np.nan                                   # bridged, as in the analysis
+    assert _ecg_only(holes).ecg_size_mv(SIGNAL, ECG_RULE) == pytest.approx(whole, abs=0.03)
+    holes[1000:1600] = np.nan
+    assert _ecg_only(holes).ecg_size_mv(SIGNAL, ECG_RULE) is None

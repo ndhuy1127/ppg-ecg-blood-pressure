@@ -14,7 +14,9 @@ Unlike ``packet_simulation_v3`` (random payloads), this builds waveforms:
   of the last sample + latency + a uniform delay in [0, jitter), on the MCU clock;
 - the three PPG slots share ``FIRST_SAMPLE_INDEX`` and ``T_ANCHOR_US``, and slot j is
   emitted (j - 1) x the LED spacing of ``LED_PW`` later (schema section 7);
-- one MAX30101 ``0xD2`` state gives the LED pulse width, slots and LED codes.
+- one MAX30101 ``0xD2`` state gives the LED pulse width, slots and LED codes;
+- with ``imu_fs_hz`` set, the six BMI270 axes: gravity, noise, a gyro bias and spans of
+  shaking (added 2026-12-23).
 
 Pure code: returns bytes and metadata, no file I/O. Results only verify code.
 """
@@ -26,8 +28,8 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from software.data_io.packet_wire import (
-    AFE_CONFIG_CHANNEL, AFES, ECG_CHANNEL, EVENT_CHANNEL, WIRE_VERSION_V02, Packet,
-    encode_packet,
+    AFE_CONFIG_CHANNEL, AFES, ECG_CHANNEL, EVENT_CHANNEL, IMU_CHANNELS, WIRE_VERSION_V02,
+    Packet, encode_packet,
 )
 from software.device.max30101 import SLOT_SPACING_US
 
@@ -110,6 +112,11 @@ class SessionSpec:
     # drifts while the sampling clock does not. With bend = -ecg_clock_ppm_per_min
     # / 120 the anchors match those of that clock drift (added 2026-11-21).
     ecg_anchor_bend_us_per_s2: float = 0.0
+    # Wrist IMU (added 2026-12-23): 0 Hz sends no IMU channel, as before. imu_motion:
+    # ((start_s, end_s, acc_g, gyro_dps), ...), 3 Hz shaking of those amplitudes.
+    imu_fs_hz: float = 0.0
+    imu_motion: tuple = ()
+    imu_gyro_bias_dps: tuple = (1.5, -0.8, 0.4)
 
 
 def pat_at(spec, t_s):
@@ -232,6 +239,18 @@ def _data_packets(rng, channel_ids, values, times_s, fs_hz, spec, latency_us, pe
     return out
 
 
+def _imu(t, rng, spec):
+    """Counts of the six axes (Packet Schema V0.2 section 2: +/- 4 g, +/- 500 deg/s)."""
+    acc = np.array([0.1, 0.0, 1.0]) + rng.normal(0, 0.002, (len(t), 3))
+    gyro = np.array(spec.imu_gyro_bias_dps) + rng.normal(0, 0.1, (len(t), 3))
+    for start, end, acc_g, gyro_dps in spec.imu_motion:
+        shake = np.sin(2 * np.pi * 3 * t) * ((t >= start) & (t < end))
+        acc[:, 0] += acc_g * shake
+        gyro[:, 1] += gyro_dps * shake
+    counts = np.column_stack([acc / 4, gyro / 500]) * 32768
+    return np.clip(np.round(counts), -32768, 32767).astype(int).T
+
+
 def _max30101_state(spec, anchor):
     """MAX30101 0xD2 (section 12): multi-LED, ADC 16384 nA, 200 sps, LED_PW."""
     values = {0x08: 0x10, 0x0A: (3 << 5) | (2 << 2) | spec.led_pw_code,
@@ -273,6 +292,12 @@ def generate(spec: SessionSpec):
     rows += _data_packets(rng, tuple(PPG_SLOTS), ppg, t_ppg, spec.ppg_fs_hz, spec,
                           spec.ppg_latency_us, spec.ppg_packet_samples,
                           spec.ppg_anchor_steps)
+    if spec.imu_fs_hz:
+        # Its own random numbers: the other channels stay those of a spec without IMU.
+        imu_rng = np.random.default_rng([spec.seed, 1])
+        t_imu = _sample_times(int(spec.duration_s * spec.imu_fs_hz), spec.imu_fs_hz, 0.0, 0.0)
+        rows += _data_packets(imu_rng, IMU_CHANNELS, _imu(t_imu, imu_rng, spec), t_imu,
+                              spec.imu_fs_hz, spec, 0, 10)
     rows.append((spec.start_us - 1, _max30101_state(spec, spec.start_us - 1)))
     events = sorted([*spec.events, *((3, t) for t in spec.stim_s)], key=lambda e: e[1])
     for ordinal, (code, time_s) in enumerate(events):
@@ -329,6 +354,12 @@ def metadata(spec):
             reasons[f"channels.{key}.latency_source"] = "sync run: L is what it measures"
         reasons[f"channels.{key}.unit_conversion"] = "synthetic integers"
         reasons[f"channels.{key}.afe_config"] = "no AFE in simulation"
+    for key in [f"0x{c:02X}" for c in IMU_CHANNELS] if spec.imu_fs_hz else []:
+        channels[key] = {"sensor": "SYNTHETIC", "fs_nominal_mhz": int(spec.imu_fs_hz * 1000),
+                         "latency_l_us": None, "latency_source": None,
+                         "unit_conversion": None, "afe_config": None}
+        for name in ("latency_l_us", "latency_source", "unit_conversion", "afe_config"):
+            reasons[f"channels.{key}.{name}"] = "not measured on the device either"
     channels["0xC1"] = {"sensor": "SYNTHETIC_EVENT", "fs_nominal_mhz": None,
                         "latency_l_us": None, "latency_source": None,
                         "unit_conversion": None, "afe_config": None}

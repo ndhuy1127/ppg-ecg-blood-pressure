@@ -13,17 +13,23 @@ subject; CAS-BP has D+7, D+14, D+21).
   number of rows.
 - ``row_weights``: the training weights of section 6, built the same way: each
   subject sums to 1, split equally over its days, then over the rows of a day.
+- ``bootstrap_counts``: the one set of person draws for n people (section 7).
+- ``is_degenerate``: samples of d_s from which nothing is inferred (section 7).
 - ``one_sided_p``: p for H0: theta >= 0 against H1: theta < 0, the larger of the
   Student t and the bootstrap-t p (section 7); a degenerate sample gives p = 1.
+  ``one_sided_tests`` does several samples of the same people in one pass over the
+  bootstrap draws (2026-12-23, for the simulation of section 7).
 - ``intersection_union`` and ``holm_two``: the decision rule of section 8.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 from scipy import stats
 
 from software.evaluation.mean_intervals import studentized_draws
+from software.evaluation.rq1_sensitivity import draw_counts
 
 
 def _groups(subject, day):
@@ -37,24 +43,29 @@ def _groups(subject, day):
     return subjects, subject_index, days[:, 0], day_index.reshape(-1)
 
 
+def _group_means(values, group):
+    """Mean over the rows of each group; ``group`` is sorted, 0, 1, 2, ..."""
+    starts = np.flatnonzero(np.diff(group, prepend=-1))
+    return (np.add.reduceat(values, starts, axis=0).T / np.bincount(group)).T
+
+
 def subject_mae(error, subject, day):
     """(subjects, mae): MAE_s per subject, rows -> days -> subject.
 
-    ``error`` is prediction minus reference of each row; a NaN error is a
+    ``error`` is prediction minus reference of each row, ``(rows,)`` or
+    ``(rows, columns)`` with ``mae`` ``(subjects, columns)``; a NaN error is a
     programming error here (rows that cannot be scored are dropped before), so it
     raises. Subjects come out sorted as ``numpy.unique`` sorts them.
     """
     error = np.asarray(error, dtype=float)
     subjects, _, day_subject, day_index = _groups(subject, day)
-    if error.shape != day_index.shape:
-        raise ValueError("error must have one value per row")
+    if error.ndim not in (1, 2) or error.shape[:1] != day_index.shape:
+        raise ValueError("error must have one value per row (and column)")
     if not np.isfinite(error).all():
         raise ValueError("error has a non-finite value; drop unscored rows first")
-    day_rows = np.bincount(day_index)
-    day_mae = np.bincount(day_index, weights=np.abs(error)) / day_rows
-    subject_days = np.bincount(day_subject, minlength=subjects.size)
-    mae = np.bincount(day_subject, weights=day_mae, minlength=subjects.size) / subject_days
-    return subjects, mae
+    order = np.argsort(day_index, kind="stable")
+    day_mae = _group_means(np.abs(error)[order], day_index[order])
+    return subjects, _group_means(day_mae, day_subject)
 
 
 def row_weights(subject, day):
@@ -66,6 +77,35 @@ def row_weights(subject, day):
     day_rows = np.bincount(day_index)
     subject_days = np.bincount(day_subject, minlength=subjects.size)
     return 1.0 / (subject_days[day_subject[day_index]] * day_rows[day_index])
+
+
+@lru_cache(maxsize=1)
+def bootstrap_counts(n, draws, seed):
+    """(draws, n) times each of n people, sorted by id, is drawn (section 7). Every
+    comparison on the same people shares them; the analysis and the simulation of the
+    type I error take them from here."""
+    return draw_counts(draws, n, np.random.Generator(np.random.PCG64(seed)))
+
+
+# t and t* of the same value come out of two computations and can differ in the last
+# digit; so close, they are a tie, which counts as t* <= t (SAP section 7).
+T_TIE = 1e-9
+
+
+def is_degenerate(values):
+    """Whether nothing is inferred from a sample of d_s (SAP section 7): fewer than
+    three people (the bootstrap-t of two is not defined), all values equal, or SE 0.
+
+    "All values equal" is read from the values, not from the computed SE: ten values
+    of -0.1 have a mean that rounds off -0.1, so their SE comes out near 1e-18 instead
+    of 0 and t near -1e16 (the rounding that ``mean_intervals.constant_draws`` handles
+    for the draws; fixed 2026-12-13).
+    """
+    return (
+        len(values) < 3
+        or values.min() == values.max()
+        or not values.std(ddof=1) > 0
+    )
 
 
 @dataclass(frozen=True)
@@ -91,34 +131,45 @@ def one_sided_p(values, counts):
     - p_t = F_t(t; n - 1) with t = mean / SE;
     - p_bt = (1 + #{t*_b <= t}) / (B + 1), t*_b from ``studentized_draws``, which
       gives a draw of SE 0 the sign of its shift at the largest |t*| of the other
-      draws, the rule of the CI;
+      draws, the rule of the CI; t*_b within ``T_TIE`` of t is a tie;
     - p = max(p_t, p_bt).
 
-    A degenerate sample (n < 2, all values equal, SE 0, or a bootstrap-t that is
-    not defined) has no inference. "All values equal" is read from the values, not
-    from the computed SE: ten values of -0.1 have a mean that rounds off -0.1, so
-    their SE comes out near 1e-18 instead of 0 and t near -1e16 (the rounding that
-    ``mean_intervals.constant_draws`` handles for the draws). Such a sample has
-    status "degenerate", p = 1 so that Holm can still run, and the reading by
-    delta is "inconclusive" (fixed 2026-12-13).
+    A sample that ``is_degenerate``, or whose bootstrap-t is not defined, has status
+    "degenerate", p = 1 so that Holm can still run, and the reading by delta is
+    "inconclusive".
     """
-    values = np.asarray(values, dtype=float).reshape(-1)
+    return one_sided_tests(np.asarray(values, dtype=float).reshape(1, -1), counts)[0]
+
+
+def one_sided_tests(samples, counts):
+    """``one_sided_p`` of every row of ``samples`` (samples, subjects)."""
+    samples = np.asarray(samples, dtype=float)
     counts = np.asarray(counts)
-    n = values.size
+    n = samples.shape[1]
     if counts.ndim != 2 or counts.shape[1] != n:
         raise ValueError("counts must be (draws, subjects) with one column per value")
-    mean = float(values.mean()) if n else float("nan")
+    nan = float("nan")
     if n < 2:
-        return OneSidedTest(n, mean, float("nan"), float("nan"), 1.0, 1.0, 1.0, "degenerate")
-    se = float(values.std(ddof=1) / np.sqrt(n))
-    t_draw, undefined = studentized_draws(values[None, :], counts)
-    if values.min() == values.max() or not se > 0 or undefined[0]:
-        return OneSidedTest(n, mean, se, float("nan"), 1.0, 1.0, 1.0, "degenerate")
-    t = mean / se
-    p_t = float(stats.t.cdf(t, n - 1))
-    draws = t_draw.shape[1]
-    p_bt = float((1 + np.count_nonzero(t_draw[0] <= t)) / (draws + 1))
-    return OneSidedTest(n, mean, se, float(t), p_t, p_bt, max(p_t, p_bt), "ok")
+        means = [float(row.mean()) if n else nan for row in samples]
+        return [
+            OneSidedTest(n, m, nan, nan, 1.0, 1.0, 1.0, "degenerate") for m in means
+        ]
+    t_draw, undefined = studentized_draws(samples, counts)
+    tests = []
+    for values, drawn, no_bootstrap in zip(samples, t_draw, undefined):
+        mean = float(values.mean())
+        se = float(values.std(ddof=1) / np.sqrt(n))
+        if is_degenerate(values) or no_bootstrap:
+            tests.append(OneSidedTest(n, mean, se, nan, 1.0, 1.0, 1.0, "degenerate"))
+            continue
+        t = mean / se
+        p_t = float(stats.t.cdf(t, n - 1))
+        limit = t + T_TIE * max(1.0, abs(t))
+        p_bt = float((1 + np.count_nonzero(drawn <= limit)) / (drawn.size + 1))
+        tests.append(
+            OneSidedTest(n, mean, se, float(t), p_t, p_bt, max(p_t, p_bt), "ok")
+        )
+    return tests
 
 
 def intersection_union(p_ppg, p_zero):

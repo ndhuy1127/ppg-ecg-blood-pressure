@@ -1,12 +1,13 @@
 """Blinded signal processing and feature extraction for Paper 1 Aurora-BP
 (SAP paper 1 sections 4.3 and 5, parameters P1-P13, candidate configs C0-C5,
-updated 2026-12-20).
+updated 2026-12-23).
 
 Pure signal/array code: NEVER reads BP labels or files. Uses ``fiducials`` and
 ``pat_validity`` where shared with Paper 2, and implements Paper 1 rules:
 - P1/P2: zero-phase Butterworth bandpass filters (ECG 0.5-40 Hz, PPG 0.5-8 Hz),
   filtered on ``[45, 110) s`` (or from file start) then sliced to ``[50, 110) s``
-  so no sample at or after 110 s enters the filter.
+  so no sample at or after 110 s enters the filter. A constant channel comes out
+  as exact zeros (2026-12-27), so its rounding noise never gives an R or a beat.
 - P3/P4/P13: sign-independent derivative-energy QRS candidates, per-recording
   ECG polarity from median beat vs pre-QRS baseline ``[-200, -120] ms``, R
   refined in ``+-W`` around candidates, refractory period (400 ms) enforced
@@ -17,8 +18,8 @@ Pure signal/array code: NEVER reads BP labels or files. Uses ``fiducials`` and
 - P6: PAT range ``[80, 400] ms`` plus descriptive sensitivity re-evaluating
   beat statuses under ``[100, 450] ms`` across ALL beats (not only ``ok`` beats).
 - P7/P8/P9: MAD outlier filter (``m_MAD = 5``, ``k = 3``, floor ``10 ms``),
-  two-block PAT jump check (``k = 10``, ``s = 20 ms``, jump when
-  ``> 20 + 1e-6 ms``), explicit split of ``< 20`` losses into ``below_n_min``
+  two-block PAT jump check after MAD and before it (``k = 10``, ``s = 20 ms``, jump
+  when ``> 20 + 1e-6 ms``), explicit split of ``< 20`` losses into ``below_n_min``
   (``< 10``) and ``between_n_min_and_2k`` (``10..19``), Theil-Sen drift, and
   per-quantity ``N_min = 10``.
 - P10: ``[50, 110) s`` window from file start + 1-s accelerometer posture-change
@@ -33,34 +34,59 @@ Pure signal/array code: NEVER reads BP labels or files. Uses ``fiducials`` and
   up-crossings searched starting from the foot (not ``valley_idx``), PPG HR =
   ``60 / median(diff(foot_times))`` over ALL inter-foot intervals without range
   filtering (needs ``>= N_min`` intervals, i.e. ``>= 11`` feet).
-- Annotation sampling & one-to-one R matching (SAP section 5, 2026-12-20):
+- Annotation sampling & one-to-one R matching (SAP section 5, 2026-12-22):
   ``t_start`` drawn uniformly in ``[50, 95) s``, one-to-one matching within
-  ``15 ms``, and ``>= ceil(0.8 * m)`` criterion when truncated ``1 <= m < 10``.
+  ``15 ms`` (most pairs, then least total deviation, then the earliest pairs),
+  and ``>= ceil(0.8 * m)`` criterion when truncated ``1 <= m < 10``.
+- One rule drops a whole recording (``check_recording``: P12, file shorter than
+  the window, P10 posture), shared by the features and by the marking sample.
+- ``detect_window_beats`` is the only place R peaks and feet are found; features,
+  the count phase and the tuning criteria all read its output.
+- Signal config files (``paper1-signal-config-v1``): every value P1-P13, the PPG
+  sign rule and the outcome of the technical acceptance, checked on loading.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import math
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 from scipy.signal import butter, find_peaks, sosfiltfilt
 from scipy.stats import theilslopes
 
 from software.signal_processing.fiducials import (
+    RISE_AFTER_R_V1,
+    RUN_BRIDGE_DROP,
+    RUN_BRIDGE_S,
     SignalConfig,
     feet_after_r,
+    feet_and_steepest_after_r,
     peaks as detect_ppg_peaks,
     ppg_fiducials,
 )
 from software.signal_processing.pat_validity import PatRules, classify_pat
 
-VERSION = "paper1-aurora-features-v2"
+VERSION = "paper1-aurora-features-v5"
 SIGNAL_CONFIG_SCHEMA = "paper1-signal-config-v1"
+SEED_TUNE = 20261213
 P8_JUMP_TOL_MS = 1e-6
+# P1, P2: a channel whose range over the filtered span is within this share of its
+# largest absolute value is constant, and its band-pass is exactly zero.
+CONSTANT_CHANNEL_TOL = 1e-12
+# P11: median beat and slope search relative to R (s), and the percentiles of the
+# derivative in the PPG-only fallback.
+P11_BEAT_WINDOW_S = (-0.100, 0.700)
+P11_SLOPE_WINDOW_S = (0.080, 0.500)
+P11_PPG_ONLY_PERCENTILES = (99.0, 1.0)
+# Marking sample: start time drawn in [50, 95) s, up to ten R per recording; two R
+# are the same wave when they are at most 15 ms apart (SAP section 5).
+ANNOTATION_START_RANGE_S = (50.0, 95.0)
+ANNOTATION_BEATS = 10
+R_MATCH_MAX_ERROR_S = 0.015
+R_MATCH_MIN_FRACTION = 0.8
 
 
 @dataclass(frozen=True)
@@ -81,6 +107,7 @@ class Paper1SignalConfig:
     ecg_beat_half_window_s: float = 0.060
     ecg_polarity_min_beats: int = 10
     ecg_polarity_ratio_max: float = 0.60
+    ecg_polarity_order_min_share: float = 0.80
     # P5: Foot v1 (rise-after-r-v1) tunable thresholds + fixed search.
     foot_rise_min_fraction: float = 0.30
     foot_ambiguous_fraction: float = 0.15
@@ -98,6 +125,7 @@ class Paper1SignalConfig:
     # P8: PAT step-jump check.
     jump_block_beats: int = 10
     jump_threshold_ms: float = 20.0
+    jump_steady_beats: int = 7
     # P9: per-quantity minimum valid beats.
     n_min: int = 10
     # P10: Aurora-BP window and accelerometer posture check.
@@ -187,6 +215,221 @@ PAPER1_CONFIGS: tuple[Paper1SignalConfig, ...] = (
 
 
 # ---------------------------------------------------------------------------
+# Signal configuration file (SAP section 5, tuning procedure steps 4 and 5)
+# ---------------------------------------------------------------------------
+
+TECHNICAL_ACCEPTANCE = (
+    "passed",
+    "no_tuning_candidate_passed",
+    "holdout_check_failed",
+)
+_SIGNAL_CONFIG_KEYS = {
+    "schema_version",
+    "dataset",
+    "config_id",
+    "technical_acceptance",
+    "ppg_polarity",
+    "parameters",
+    "seed_tune",
+}
+
+
+class SignalConfigError(ValueError):
+    """A signal configuration file is incomplete or differs from the locked grid."""
+
+
+@dataclass(frozen=True)
+class LockedSignalConfig:
+    """One signal configuration file: what runs, and whether it passed the
+    technical acceptance (``fixed_ppg_polarity`` None: P11 PPG-only fallback)."""
+
+    dataset: str
+    config: Paper1SignalConfig
+    fixed_ppg_polarity: int | None
+    technical_acceptance: str
+
+    @property
+    def config_id(self) -> str:
+        return self.config.config_id
+
+
+def signal_config_parameters(config: Paper1SignalConfig) -> dict[str, dict]:
+    """Every value P1-P13 of ``config``, keyed as the SAP table, in JSON types.
+
+    The analysis config, the chosen signal config and the tests all use this one
+    layout. P3 has one width: the envelope window is also the half-width W of the
+    search for R around a candidate.
+    """
+    signal = config.to_signal_config()
+    padding = {
+        "filter_order": config.filter_order,
+        "filter_prepad_s": config.filter_prepad_s,
+    }
+    return {
+        "P1": {"ecg_band_hz": list(config.ecg_band_hz), **padding},
+        "P2": {"ppg_band_hz": list(config.ppg_band_hz), **padding},
+        "P3": {
+            "r_method": signal.r_method,
+            "r_energy_threshold": signal.r_energy_threshold,
+            "r_energy_window_s": config.r_energy_window_s,
+            "r_refractory_s": config.r_refractory_s,
+            "r_prominence_fraction": config.r_prominence_fraction,
+        },
+        "P4": {
+            "ecg_baseline_window_s": list(config.ecg_baseline_window_s),
+            "ecg_beat_half_window_s": config.ecg_beat_half_window_s,
+            "ecg_polarity_min_beats": config.ecg_polarity_min_beats,
+            "ecg_polarity_ratio_max": config.ecg_polarity_ratio_max,
+            "ecg_polarity_order_min_share": config.ecg_polarity_order_min_share,
+        },
+        "P5": {
+            "foot_rule": RISE_AFTER_R_V1,
+            "foot_rise_min_fraction": config.foot_rise_min_fraction,
+            "foot_ambiguous_fraction": config.foot_ambiguous_fraction,
+            "foot_search_s": config.foot_search_s,
+            "run_bridge_s": RUN_BRIDGE_S,
+            "run_bridge_drop": RUN_BRIDGE_DROP,
+        },
+        "P6": {
+            "pat_min_ms": config.pat_min_ms,
+            "pat_max_ms": config.pat_max_ms,
+            "pat_sensitivity_bounds_ms": list(config.pat_sensitivity_bounds_ms),
+        },
+        "P7": {
+            "mad_k": config.mad_k,
+            "mad_floor_ms": config.mad_floor_ms,
+            "m_mad": config.m_mad,
+        },
+        "P8": {
+            "jump_block_beats": config.jump_block_beats,
+            "jump_threshold_ms": config.jump_threshold_ms,
+            "jump_steady_beats": config.jump_steady_beats,
+            "jump_tolerance_ms": P8_JUMP_TOL_MS,
+        },
+        "P9": {"n_min": config.n_min},
+        "P10": {
+            "window_start_s": config.window_start_s,
+            "window_end_s": config.window_end_s,
+            "accel_posture_max_deg": config.accel_posture_max_deg,
+            "accel_min_valid_seconds": config.accel_min_valid_seconds,
+        },
+        "P11": {
+            "beat_window_s": list(P11_BEAT_WINDOW_S),
+            "slope_window_s": list(P11_SLOPE_WINDOW_S),
+            "ppg_polarity_ratio_max": config.ppg_polarity_ratio_max,
+            "ppg_dataset_consensus_min": config.ppg_dataset_consensus_min,
+            "ppg_dataset_min_clear": config.ppg_dataset_min_clear,
+            "ppg_only_percentiles": list(P11_PPG_ONLY_PERCENTILES),
+        },
+        "P12": {
+            "t_step_min_s": config.t_step_min_s,
+            "t_step_max_s": config.t_step_max_s,
+            "t_step_tol_s": config.t_step_tol_s,
+        },
+        "P13": {"edge_s": config.edge_s},
+    }
+
+
+def signal_config_payload(
+    config: Paper1SignalConfig,
+    *,
+    dataset: str,
+    fixed_ppg_polarity: int | None,
+    technical_acceptance: str,
+) -> dict:
+    """Content of the signal configuration file, always written, also when the
+    technical acceptance failed (SAP section 5, steps 4 and 5)."""
+    payload = {
+        "schema_version": SIGNAL_CONFIG_SCHEMA,
+        "dataset": dataset,
+        "config_id": config.config_id,
+        "technical_acceptance": technical_acceptance,
+        "ppg_polarity": (
+            {"mode": "per_recording_ppg_only", "value": None}
+            if fixed_ppg_polarity is None
+            else {"mode": "dataset", "value": fixed_ppg_polarity}
+        ),
+        "parameters": signal_config_parameters(config),
+        "seed_tune": SEED_TUNE,
+    }
+    parse_signal_config(payload, dataset=dataset)
+    return payload
+
+
+def parse_signal_config(payload: object, *, dataset: str) -> LockedSignalConfig:
+    """Check a signal configuration file against the locked grid C0-C5.
+
+    Every value must equal the one the code runs with, so a file that names C3
+    with an edited threshold is refused. The windows of CAS-BP (P10) come from its
+    addendum, which is not written yet, so its files are refused here until its
+    reader exists.
+    """
+    if dataset != "aurora_bp":
+        raise SignalConfigError(
+            f"No signal parameters are implemented for dataset {dataset!r}; the "
+            "CAS-BP window comes from its addendum (SAP paper 1 section 2)"
+        )
+    if not isinstance(payload, Mapping) or set(payload) != _SIGNAL_CONFIG_KEYS:
+        raise SignalConfigError(
+            f"Signal config must have exactly the keys {sorted(_SIGNAL_CONFIG_KEYS)}"
+        )
+    if payload["schema_version"] != SIGNAL_CONFIG_SCHEMA:
+        raise SignalConfigError(
+            f"Signal config schema_version must be {SIGNAL_CONFIG_SCHEMA!r}"
+        )
+    if payload["dataset"] != dataset:
+        raise SignalConfigError(
+            f"Signal config belongs to dataset {payload['dataset']!r}, not {dataset!r}"
+        )
+    by_id = {cfg.config_id: cfg for cfg in PAPER1_CONFIGS}
+    config = by_id.get(payload["config_id"])
+    if config is None:
+        raise SignalConfigError(
+            f"Signal config_id {payload['config_id']!r} is not one of {list(by_id)}"
+        )
+    acceptance = payload["technical_acceptance"]
+    if acceptance not in TECHNICAL_ACCEPTANCE:
+        raise SignalConfigError(
+            f"technical_acceptance must be one of {list(TECHNICAL_ACCEPTANCE)}"
+        )
+    if acceptance == "no_tuning_candidate_passed" and config.config_id != "C0":
+        raise SignalConfigError(
+            "When no candidate passes, C0 is the reported configuration "
+            "(SAP paper 1 section 5, step 5)"
+        )
+    polarity = payload["ppg_polarity"]
+    if polarity == {"mode": "per_recording_ppg_only", "value": None}:
+        fixed = None
+    elif (
+        isinstance(polarity, Mapping)
+        and set(polarity) == {"mode", "value"}
+        and polarity["mode"] == "dataset"
+        and isinstance(polarity["value"], int)
+        and not isinstance(polarity["value"], bool)
+        and polarity["value"] in (-1, 1)
+    ):
+        fixed = polarity["value"]
+    else:
+        raise SignalConfigError(
+            "ppg_polarity must be the dataset sign (+1 or -1) or the per-recording "
+            "PPG-only fallback"
+        )
+    if payload["parameters"] != signal_config_parameters(config):
+        raise SignalConfigError(
+            f"Signal config parameters differ from the locked values of "
+            f"{config.config_id}"
+        )
+    if payload["seed_tune"] != SEED_TUNE:
+        raise SignalConfigError(f"seed_tune must be {SEED_TUNE}")
+    return LockedSignalConfig(
+        dataset=dataset,
+        config=config,
+        fixed_ppg_polarity=fixed,
+        technical_acceptance=acceptance,
+    )
+
+
+# ---------------------------------------------------------------------------
 # P12: Timebase check & P10: Windowing + accelerometer posture check
 # ---------------------------------------------------------------------------
 
@@ -217,8 +460,17 @@ def check_timebase_p12(
     hi = config.t_step_max_s + config.t_step_tol_s
     if np.any((diffs < lo) | (diffs > hi)):
         return TimebaseCheckResult(False, None, duration_s, "t_step_out_of_bounds")
-    med_dt = float(np.median(diffs))
-    return TimebaseCheckResult(True, 1.0 / med_dt, duration_s, None)
+    # In whole ns (the tolerance above): a 2 ms grid is then exactly 500 Hz, and the
+    # 0.4 s refractory time 200 samples, not 201.
+    step_s = round(float(np.median(diffs)), 9)
+    return TimebaseCheckResult(True, 1.0 / step_s, duration_s, None)
+
+
+def seconds_from_start(t: np.ndarray) -> np.ndarray:
+    """Time since the first sample in whole ns, so that a window limit such as 110 s
+    falls on the same sample whatever the offset of the file."""
+    t_arr = np.asarray(t, dtype=np.float64)
+    return np.round(t_arr - t_arr[:1], 9)
 
 
 @dataclass(frozen=True)
@@ -244,12 +496,10 @@ def check_accel_posture_p10(
     """P10 posture-change check: 1-second mean accel vectors vs window component-wise
     median vector; p95 angle > ``max_deg`` marks posture change (row excluded).
     Missing accel (< ``min_valid_seconds`` valid seconds) keeps row with flag."""
-    t_arr = np.asarray(t, dtype=np.float64)
     ax = np.asarray(accel_x, dtype=np.float64)
     ay = np.asarray(accel_y, dtype=np.float64)
     az = np.asarray(accel_z, dtype=np.float64)
-    t0 = float(t_arr[0]) if t_arr.size else 0.0
-    rel_t = t_arr - t0
+    rel_t = seconds_from_start(t)
 
     n_bins = int(math.floor(window_end_s - window_start_s))
     sec_vecs: list[np.ndarray] = []
@@ -302,6 +552,61 @@ def check_accel_posture_p10(
     )
 
 
+# Reasons that drop a whole recording before any detection, in the order checked.
+RECORDING_EXCLUSIONS = ("bad_timebase", "short_file", "posture_changed")
+
+
+@dataclass(frozen=True)
+class RecordingCheck:
+    """P12 and P10 of one file; ``exclusion`` is None when the recording is kept."""
+
+    exclusion: str | None
+    timebase: TimebaseCheckResult
+    posture: AccelPostureResult | None
+
+
+def _reaches_window_end(last_rel_t: float, fs_hz: float, window_end_s: float) -> bool:
+    """The last sample of ``[.., window_end_s)`` is present (same absolute float
+    tolerance as P12, so a file of exactly 110 s is not called short)."""
+    return last_rel_t >= window_end_s - 1.0 / fs_hz - 1e-9
+
+
+def check_recording(
+    t: np.ndarray,
+    accel_x: np.ndarray,
+    accel_y: np.ndarray,
+    accel_z: np.ndarray,
+    config: Paper1SignalConfig,
+) -> RecordingCheck:
+    """The one rule that drops a recording: P12, then a file that ends before the
+    window, then the P10 posture change.
+
+    The feature pipeline and the marking sample both call it, so annotators never
+    mark a recording the analysis would drop (SAP section 5, 2026-12-22). A
+    recording fails for the first reason only; nothing else drops one here.
+    """
+    timebase = check_timebase_p12(t, config)
+    if not timebase.ok or timebase.fs_hz is None:
+        return RecordingCheck("bad_timebase", timebase, None)
+    if not _reaches_window_end(
+        float(seconds_from_start(t)[-1]), timebase.fs_hz, config.window_end_s
+    ):
+        return RecordingCheck("short_file", timebase, None)
+    posture = check_accel_posture_p10(
+        t,
+        accel_x,
+        accel_y,
+        accel_z,
+        window_start_s=config.window_start_s,
+        window_end_s=config.window_end_s,
+        max_deg=config.accel_posture_max_deg,
+        min_valid_seconds=config.accel_min_valid_seconds,
+    )
+    return RecordingCheck(
+        None if posture.usable else "posture_changed", timebase, posture
+    )
+
+
 def filter_window_zero_phase(
     t: np.ndarray,
     values: np.ndarray,
@@ -316,12 +621,13 @@ def filter_window_zero_phase(
     """Zero-phase Butterworth bandpass on ``[window_start_s - prepad_s, window_end_s)``
     relative to ``t[0]``, then sliced to ``[window_start_s, window_end_s)``.
 
-    Never uses any sample at or after ``window_end_s``.
+    Never uses any sample at or after ``window_end_s``. Returns ``None`` when the
+    file ends before the window or a value to be filtered is not finite; a constant
+    channel gives zeros, not the rounding noise of the filter.
     """
-    t_arr = np.asarray(t, dtype=np.float64)
     v_arr = np.asarray(values, dtype=np.float64)
-    rel_t = t_arr - t_arr[0]
-    if rel_t[-1] < window_end_s - 1.0 / fs_hz:
+    rel_t = seconds_from_start(t)
+    if not _reaches_window_end(float(rel_t[-1]), fs_hz, window_end_s):
         return None
     pad_lo = max(0.0, window_start_s - prepad_s)
     pad_mask = (rel_t >= pad_lo) & (rel_t < window_end_s)
@@ -334,7 +640,10 @@ def filter_window_zero_phase(
     sos = butter(
         order, [band_hz[0], band_hz[1]], btype="bandpass", fs=fs_hz, output="sos"
     )
-    filtered = sosfiltfilt(sos, pad_v)
+    if np.ptp(pad_v) <= CONSTANT_CHANNEL_TOL * np.max(np.abs(pad_v)):
+        filtered = np.zeros_like(pad_v)
+    else:
+        filtered = sosfiltfilt(sos, pad_v)
     win_mask = (pad_t >= window_start_s) & (pad_t < window_end_s)
     if not np.any(win_mask):
         return None
@@ -353,6 +662,14 @@ class EcgPolarityResult:
     n_candidates: int
     ratio: float | None
     status: str  # "ok", "too_few_candidates", "ambiguous_polarity"
+    # Share of beats with the more common order of the highest and the lowest point.
+    # None when the larger wave gives the direction, so the order is not looked at.
+    order_share: float | None = None
+
+    @property
+    def by_wave_order(self) -> bool:
+        """The direction comes from the order of two waves about as tall (P4)."""
+        return self.status == "ok" and self.order_share is not None
 
 
 def detect_ecg_polarity_and_r_peaks(
@@ -364,7 +681,13 @@ def detect_ecg_polarity_and_r_peaks(
     """P3 + P4 + P13: sign-independent QRS candidates via derivative-energy
     envelope, per-recording polarity from median beat vs pre-QRS baseline, R
     refinement within ``+-W``, refractory enforcement AFTER refinement, and edge
-    trimming ``edge_s = 0.1 s`` matching ``fiducials.r_peaks``."""
+    trimming ``edge_s = 0.1 s`` matching ``fiducials.r_peaks``.
+
+    The polarity is the sign of the larger wave of the median beat. When the smaller
+    one is more than ``ecg_polarity_ratio_max`` of it, as in an RS complex, a small
+    change could swap the two, so the sign is that of the wave that comes first, if
+    ``ecg_polarity_order_min_share`` of the beats agree on the order. Noise does not
+    agree, and stays ambiguous."""
     t_arr = np.asarray(t_win, dtype=np.float64)
     x = np.asarray(ecg_filt, dtype=np.float64)
     n = x.size
@@ -411,26 +734,34 @@ def detect_ecg_polarity_and_r_peaks(
             "too_few_candidates",
         )
 
-    med_beat = np.median(np.vstack(beats), axis=0)
+    stacked = np.vstack(beats)
+    med_beat = np.median(stacked, axis=0)
     pos_exc = float(max(0.0, np.max(med_beat)))
     neg_exc = float(max(0.0, np.max(-med_beat)))
     big = max(pos_exc, neg_exc)
     small = min(pos_exc, neg_exc)
-    if big <= 0.0 or pos_exc == neg_exc:
+    if big <= 0.0:
         return EcgPolarityResult(
             0, np.array([], dtype=float), int(cand_idx.size), 1.0, "ambiguous_polarity"
         )
     ratio = small / big
-    if ratio > config.ecg_polarity_ratio_max:
-        return EcgPolarityResult(
-            0,
-            np.array([], dtype=float),
-            int(cand_idx.size),
-            ratio,
-            "ambiguous_polarity",
-        )
-
-    polarity = 1 if pos_exc > neg_exc else -1
+    order_share: float | None = None
+    if ratio <= config.ecg_polarity_ratio_max:
+        polarity = 1 if pos_exc > neg_exc else -1
+    else:
+        lead = stacked.argmin(axis=1) - stacked.argmax(axis=1)
+        up_first, down_first = float(np.mean(lead > 0)), float(np.mean(lead < 0))
+        order_share = max(up_first, down_first)
+        if order_share < config.ecg_polarity_order_min_share:
+            return EcgPolarityResult(
+                0,
+                np.array([], dtype=float),
+                int(cand_idx.size),
+                ratio,
+                "ambiguous_polarity",
+                order_share,
+            )
+        polarity = 1 if up_first > down_first else -1
     oriented = polarity * x
 
     # Refine each candidate within +-W and enforce refractory period AFTER
@@ -460,6 +791,7 @@ def detect_ecg_polarity_and_r_peaks(
         n_candidates=int(cand_idx.size),
         ratio=ratio,
         status="ok",
+        order_share=order_share,
     )
 
 
@@ -487,6 +819,7 @@ class DatasetPpgPolarityDecision:
     n_positive: int
     n_negative: int
     n_disagree_r_vs_ppg_only: int
+    signs: tuple[int, ...]  # one per recording given, 0 when not clear
 
 
 def detect_ppg_polarity_r_aligned_p11(
@@ -505,8 +838,8 @@ def detect_ppg_polarity_r_aligned_p11(
     if r_arr.size < config.n_min or t_arr.size < 10:
         return PpgPolarityResult(0, None, 0, "r_aligned", "too_few_r")
 
-    pre_n = int(round(0.100 * fs_hz))
-    post_n = int(round(0.700 * fs_hz))
+    pre_n = int(round(-P11_BEAT_WINDOW_S[0] * fs_hz))
+    post_n = int(round(P11_BEAT_WINDOW_S[1] * fs_hz))
     r_indices = np.searchsorted(t_arr, r_arr)
     beats: list[np.ndarray] = []
     for idx in r_indices:
@@ -518,8 +851,8 @@ def detect_ppg_polarity_r_aligned_p11(
 
     med_beat = np.median(np.vstack(beats), axis=0)
     deriv = np.gradient(med_beat, 1.0 / fs_hz)
-    s_lo = pre_n + int(round(0.080 * fs_hz))
-    s_hi = pre_n + int(round(0.500 * fs_hz)) + 1
+    s_lo = pre_n + int(round(P11_SLOPE_WINDOW_S[0] * fs_hz))
+    s_hi = pre_n + int(round(P11_SLOPE_WINDOW_S[1] * fs_hz)) + 1
     seg = deriv[s_lo:s_hi]
     up = float(max(0.0, np.max(seg)))
     down = float(max(0.0, np.max(-seg)))
@@ -558,8 +891,8 @@ def detect_ppg_polarity_ppg_only_p11(
         return PpgPolarityResult(0, None, 0, "ppg_only", "too_few_samples")
     dt = 1.0 / fs_hz
     deriv_inner = (y[2:] - y[:-2]) / (2.0 * dt)
-    p99 = float(np.percentile(deriv_inner, 99))
-    p01 = float(np.percentile(deriv_inner, 1))
+    p99 = float(np.percentile(deriv_inner, P11_PPG_ONLY_PERCENTILES[0]))
+    p01 = float(np.percentile(deriv_inner, P11_PPG_ONLY_PERCENTILES[1]))
     up = max(0.0, p99)
     down = max(0.0, -p01)
     big = max(up, down)
@@ -612,8 +945,10 @@ def decide_dataset_ppg_polarity_p11(
         raise ValueError("P11 dataset polarity decision must use config C0")
 
     r_results: list[PpgPolarityResult] = []
+    signs: list[int] = []
     n_disagree = 0
     for t, ekg, optical in recordings:
+        signs.append(0)
         tb = check_timebase_p12(t, config_c0)
         if not tb.ok or tb.fs_hz is None:
             continue
@@ -647,6 +982,7 @@ def decide_dataset_ppg_polarity_p11(
             ppg_win[0], ppg_win[1], r_for_pol, tb.fs_hz, config_c0
         )
         r_results.append(r_pol)
+        signs[-1] = r_pol.polarity
         ppg_only_pol = detect_ppg_polarity_ppg_only_p11(ppg_win[1], tb.fs_hz, config_c0)
         if (
             r_pol.polarity in (-1, 1)
@@ -655,7 +991,6 @@ def decide_dataset_ppg_polarity_p11(
         ):
             n_disagree += 1
 
-    clear = [r.polarity for r in r_results if r.polarity in (-1, 1)]
     locked = resolve_dataset_ppg_polarity(
         r_results,
         consensus_min=config_c0.ppg_dataset_consensus_min,
@@ -664,10 +999,11 @@ def decide_dataset_ppg_polarity_p11(
     return DatasetPpgPolarityDecision(
         locked_polarity=locked,
         n_total_recordings=len(recordings),
-        n_clear_r_aligned=len(clear),
-        n_positive=sum(1 for s in clear if s == 1),
-        n_negative=sum(1 for s in clear if s == -1),
+        n_clear_r_aligned=len(signs) - signs.count(0),
+        n_positive=signs.count(1),
+        n_negative=signs.count(-1),
         n_disagree_r_vs_ppg_only=n_disagree,
+        signs=tuple(signs),
     )
 
 
@@ -693,6 +1029,29 @@ class PatDiagnosticsResult:
     @property
     def lost_below_2k(self) -> bool:
         return self.jump_status in ("below_n_min", "between_n_min_and_2k")
+
+
+def largest_pat_jump(
+    pats_ms: np.ndarray, config: Paper1SignalConfig, *, steady_beats: int = 0
+) -> float:
+    """P8: the largest difference between the medians of two blocks of k beats next to
+    each other, sliding by one beat.
+
+    With ``steady_beats``, only where PAT takes another level and keeps it: so many
+    beats of each block are within the threshold of their own median, and the medians
+    of all beats before and of all beats after the split differ by more than the
+    threshold too. 0.0 without such a split."""
+    k, near = config.jump_block_beats, config.jump_threshold_ms + P8_JUMP_TOL_MS
+    blocks = np.lib.stride_tricks.sliding_window_view(pats_ms, k)
+    medians = np.median(blocks, axis=1)
+    jumps = np.abs(medians[k:] - medians[:-k])
+    if steady_beats:
+        beats_near = (np.abs(blocks - medians[:, None]) <= near).sum(axis=1)
+        steady = beats_near >= steady_beats
+        splits = range(k, pats_ms.size - k + 1)
+        moved = [np.median(pats_ms[s:]) - np.median(pats_ms[:s]) for s in splits]
+        jumps = jumps[steady[k:] & steady[:-k] & (np.abs(moved) > near)]
+    return float(jumps.max(initial=0.0))
 
 
 def analyze_pat_diagnostics_p6_p8(
@@ -808,14 +1167,16 @@ def analyze_pat_diagnostics_p6_p8(
             drift_ms_per_min=drift,
         )
 
-    max_jump = 0.0
-    for split in range(k, n_valid - k + 1):
-        left_med = float(np.median(valid_pats[split - k : split]))
-        right_med = float(np.median(valid_pats[split : split + k]))
-        jump = abs(right_med - left_med)
-        if jump > max_jump:
-            max_jump = jump
-
+    # MAD takes away the side of a jump that has fewer beats, so the beats before it are
+    # looked at too, there only for a level that stays: a few wrong feet are for MAD. The
+    # look after MAD also stops a recording whose feet are wrong all over.
+    in_range = np.asarray([s != "out_of_range" for s in classified["status"]])
+    max_jump = max(
+        largest_pat_jump(valid_pats, config),
+        largest_pat_jump(
+            pat_vec[in_range], config, steady_beats=config.jump_steady_beats
+        ),
+    )
     if max_jump > config.jump_threshold_ms + P8_JUMP_TOL_MS:
         return PatDiagnosticsResult(
             pat_median_ms=None,
@@ -1068,7 +1429,7 @@ def extract_ppg_only_features(
 
 
 # ---------------------------------------------------------------------------
-# Annotation sampling & one-to-one R-peak matching (SAP section 5, 2026-12-20)
+# Annotation sampling & one-to-one R-peak matching (SAP section 5, 2026-12-22)
 # ---------------------------------------------------------------------------
 
 
@@ -1091,11 +1452,12 @@ def sample_annotation_start_s(
     seed_tune: int,
     recording_key: str,
     *,
-    start_min_s: float = 50.0,
-    start_max_s: float = 95.0,
+    start_min_s: float = ANNOTATION_START_RANGE_S[0],
+    start_max_s: float = ANNOTATION_START_RANGE_S[1],
 ) -> float:
     """Deterministically draw one annotation start time uniformly in ``[50, 95) s``
-    from ``seed_tune`` and ``recording_key`` (SAP section 5, 2026-12-20)."""
+    from ``seed_tune`` and ``recording_key`` = ``<pid>.<phase>.<measurement>``, so
+    one recording never changes the start of another (SAP section 5, 2026-12-22)."""
     if not (start_min_s < start_max_s):
         raise ValueError("start_min_s must be < start_max_s")
     if not isinstance(recording_key, str) or not recording_key.strip():
@@ -1108,81 +1470,211 @@ def sample_annotation_start_s(
     return float(rng.uniform(start_min_s, start_max_s))
 
 
+def match_times_one_to_one(
+    a_s: Sequence[float],
+    b_s: Sequence[float],
+    *,
+    max_error_s: float = R_MATCH_MAX_ERROR_S,
+) -> tuple[tuple[int, int], ...]:
+    """Index pairs ``(i, j)`` of the one-to-one matching of two increasing lists.
+
+    SAP section 5 (2026-12-22): only times at most ``max_error_s`` apart can pair;
+    take the most pairs, then the smallest total deviation, then the earliest
+    pairs. Two increasing lists always have such an optimum without crossing
+    pairs, so a recursion over the two suffixes finds it, and the answer is one
+    fixed matching. Times are compared in whole nanoseconds: neither the 15 ms
+    limit nor a tie then depends on float rounding.
+    """
+    a_ns = [round(float(v) * 1e9) for v in a_s]
+    b_ns = [round(float(v) * 1e9) for v in b_s]
+    for times in (a_ns, b_ns):
+        if any(later <= earlier for earlier, later in zip(times, times[1:])):
+            raise ValueError("Times to match must be strictly increasing")
+    limit = round(float(max_error_s) * 1e9)
+    n, m = len(a_ns), len(b_ns)
+    # best[i][j]: (-pairs, total deviation, pairs as times, pairs as indices) over
+    # a[i:] and b[j:]; the smallest tuple is the rule above.
+    best = [[(0, 0, (), ())] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            candidates = [best[i + 1][j], best[i][j + 1]]
+            deviation = abs(a_ns[i] - b_ns[j])
+            if deviation <= limit:
+                count, total, times, pairs = best[i + 1][j + 1]
+                candidates.append(
+                    (
+                        count - 1,
+                        total + deviation,
+                        ((a_ns[i], b_ns[j]), *times),
+                        ((i, j), *pairs),
+                    )
+                )
+            best[i][j] = min(candidates)
+    return best[0][0][3]
+
+
 def match_r_peaks_one_to_one(
     manual_r_s: Iterable[float],
     auto_r_s: Iterable[float],
     *,
-    max_error_s: float = 0.015,
-    target_beats: int = 10,
+    max_error_s: float = R_MATCH_MAX_ERROR_S,
+    target_beats: int = ANNOTATION_BEATS,
 ) -> RMatchResult:
-    """One-to-one matching of manual R peaks to auto R peaks within ``15 ms``
-    (SAP paper 1 section 5, 2026-12-20).
+    """Automatic R against the reference R of one recording (SAP section 5).
 
-    - Maximises matched count, then minimises total absolute error among
-      feasible pairs ``|auto - manual| <= max_error_s``.
-    - If ``m == 0``: ``correct_polarity = False`` (reported separately).
-    - If ``1 <= m < target_beats`` (truncated at 110 s): requires
-      ``>= ceil(0.8 * m)`` matches; if ``m >= target_beats``: uses first
-      ``target_beats`` manual R peaks and requires ``>= ceil(0.8 * target_beats)``.
+    Same one-to-one rule as between the two annotators
+    (``match_times_one_to_one``). The first ``target_beats`` reference R count; the
+    recording is correctly oriented with ``>= ceil(0.8 * m)`` matches (8 of 10, and
+    the same share when the segment holds only ``1 <= m < 10``). ``m == 0`` is
+    never correct and is reported separately.
     """
-    manual = np.sort(np.asarray(list(manual_r_s), dtype=np.float64))
+    manual = np.sort(np.asarray(list(manual_r_s), dtype=np.float64))[:target_beats]
     auto = np.sort(np.asarray(list(auto_r_s), dtype=np.float64))
-    if manual.size > target_beats:
-        manual = manual[:target_beats]
     m = int(manual.size)
-    n_auto = int(auto.size)
-    if m == 0:
-        return RMatchResult(
-            m_manual=0,
-            n_auto=n_auto,
-            n_matched=0,
-            required_matches=1,
-            correct_polarity=False,
-            matched_pairs=(),
-            median_abs_error_ms=None,
-        )
-    req = int(math.ceil(0.8 * m))
-    if n_auto == 0:
-        return RMatchResult(
-            m_manual=m,
-            n_auto=0,
-            n_matched=0,
-            required_matches=req,
-            correct_polarity=False,
-            matched_pairs=(),
-            median_abs_error_ms=None,
-        )
-
-    diff_mat = np.abs(manual[:, None] - auto[None, :])
-    feasible = diff_mat <= max_error_s + 1e-12
-    # Cost matrix: infeasible edges get large penalty > m * max_error_s;
-    # feasible edges get abs error so assignment maximises matches then minimises error.
-    big_cost = 1e6
-    cost = np.where(feasible, diff_mat, big_cost)
-    row_ind, col_ind = linear_sum_assignment(cost)
-
-    pairs: list[tuple[int, int, float]] = []
-    for r_i, c_i in zip(row_ind, col_ind):
-        if feasible[r_i, c_i]:
-            pairs.append((int(r_i), int(c_i), float(diff_mat[r_i, c_i] * 1000.0)))
-    pairs.sort(key=lambda item: item[0])
-
-    errors_ms = [p[2] for p in pairs]
-    med_err = float(np.median(errors_ms)) if errors_ms else None
+    required = max(1, math.ceil(R_MATCH_MIN_FRACTION * m))
+    pairs = tuple(
+        (i, j, float(abs(manual[i] - auto[j]) * 1000.0))
+        for i, j in match_times_one_to_one(manual, auto, max_error_s=max_error_s)
+    )
     return RMatchResult(
         m_manual=m,
-        n_auto=n_auto,
+        n_auto=int(auto.size),
         n_matched=len(pairs),
-        required_matches=req,
-        correct_polarity=(len(pairs) >= req),
-        matched_pairs=tuple(pairs),
-        median_abs_error_ms=med_err,
+        required_matches=required,
+        correct_polarity=m > 0 and len(pairs) >= required,
+        matched_pairs=pairs,
+        median_abs_error_ms=(
+            float(np.median([error for _, _, error in pairs])) if pairs else None
+        ),
     )
 
 
 # ---------------------------------------------------------------------------
 # End-to-end window extraction & baseline-calibrated deltas
 # ---------------------------------------------------------------------------
+
+
+# Outcome of one window. The first three are ``RECORDING_EXCLUSIONS``;
+# "bad_ppg_signal" is a PPG with missing or non-finite values where it is filtered
+# (named apart from a short file on 2026-12-23).
+WINDOW_STATUSES = (
+    "ok",
+    *RECORDING_EXCLUSIONS,
+    "bad_ppg_signal",
+    "bad_ppg_polarity",
+)
+
+
+@dataclass(frozen=True)
+class WindowBeats:
+    """R peaks and feet found in one analysis window, before any PAT statistic.
+
+    ``foot_status``, ``foot_per_r`` and ``steepest_per_r`` have one entry per R of
+    ``ecg_polarity`` and are empty when there is no usable R or PPG sign.
+    ``steepest_per_r`` is point A of foot v1, the very sample the foot was drawn
+    from.
+    """
+
+    window_status: str  # one of WINDOW_STATUSES
+    timebase: TimebaseCheckResult
+    posture: AccelPostureResult | None
+    ecg_polarity: EcgPolarityResult | None = None
+    ppg_polarity_used: int = 0
+    ppg_polarity_detected: PpgPolarityResult | None = None
+    t_win: np.ndarray | None = None
+    ppg_oriented: np.ndarray | None = None
+    foot_status: tuple[str, ...] = ()
+    foot_per_r: tuple[float | None, ...] = ()
+    steepest_per_r: tuple[float | None, ...] = ()
+
+
+def detect_window_beats(
+    t: np.ndarray,
+    ekg: np.ndarray,
+    optical: np.ndarray,
+    accel_x: np.ndarray,
+    accel_y: np.ndarray,
+    accel_z: np.ndarray,
+    config: Paper1SignalConfig = PAPER1_CONFIGS[0],
+    *,
+    fixed_ppg_polarity: int | None = None,
+) -> WindowBeats:
+    """Checks, filters, signs, R peaks and feet of one recording (P1-P5, P10-P13).
+
+    The ECG result is kept when only the PPG fails, and the other way round, so
+    each criterion of the technical acceptance is judged on its own signal.
+    """
+    check = check_recording(t, accel_x, accel_y, accel_z, config)
+    if check.exclusion is not None:
+        return WindowBeats(check.exclusion, check.timebase, check.posture)
+    fs_hz = float(check.timebase.fs_hz)
+
+    def filtered(values: np.ndarray, band_hz: tuple[float, float]):
+        return filter_window_zero_phase(
+            t,
+            values,
+            band_hz=band_hz,
+            order=config.filter_order,
+            fs_hz=fs_hz,
+            window_start_s=config.window_start_s,
+            window_end_s=config.window_end_s,
+            prepad_s=config.filter_prepad_s,
+        )
+
+    ecg_win = filtered(ekg, config.ecg_band_hz)
+    ecg_res: EcgPolarityResult | None = None
+    if ecg_win is not None:
+        ecg_res = detect_ecg_polarity_and_r_peaks(ecg_win[0], ecg_win[1], fs_hz, config)
+    ppg_win = filtered(optical, config.ppg_band_hz)
+    if ppg_win is None:
+        return WindowBeats(
+            "bad_ppg_signal", check.timebase, check.posture, ecg_polarity=ecg_res
+        )
+    t_win, ppg_filt = ppg_win
+
+    # P11: the sign locked for the dataset, else the PPG-only rule (never uses R).
+    detected: PpgPolarityResult | None = None
+    if fixed_ppg_polarity in (-1, 1):
+        sign = int(fixed_ppg_polarity)
+    else:
+        detected = detect_ppg_polarity_ppg_only_p11(ppg_filt, fs_hz, config)
+        sign = detected.polarity
+    if sign not in (-1, 1):
+        return WindowBeats(
+            "bad_ppg_polarity",
+            check.timebase,
+            check.posture,
+            ecg_polarity=ecg_res,
+            ppg_polarity_detected=detected,
+        )
+
+    oriented = sign * ppg_filt
+    statuses: list[str] = []
+    feet: list[float | None] = []
+    steepest: list[float | None] = []
+    if ecg_res is not None and ecg_res.status == "ok" and ecg_res.r_times.size > 0:
+        _, statuses, feet, steepest = feet_and_steepest_after_r(
+            oriented,
+            t_win,
+            ecg_res.r_times,
+            config.to_signal_config(ecg_polarity=ecg_res.polarity, ppg_polarity=sign),
+            rise_min_fraction=config.foot_rise_min_fraction,
+            ambiguous_fraction=config.foot_ambiguous_fraction,
+            search_s=config.foot_search_s,
+        )
+    return WindowBeats(
+        "ok",
+        check.timebase,
+        check.posture,
+        ecg_polarity=ecg_res,
+        ppg_polarity_used=sign,
+        ppg_polarity_detected=detected,
+        t_win=t_win,
+        ppg_oriented=oriented,
+        foot_status=tuple(statuses),
+        foot_per_r=tuple(feet),
+        steepest_per_r=tuple(steepest),
+    )
 
 
 @dataclass(frozen=True)
@@ -1195,9 +1687,18 @@ class WindowFeatureResult:
     ppg_polarity_detected: PpgPolarityResult | None
     ppg: PpgFeatureResult | None
     pat: PatDiagnosticsResult | None
-    window_status: (
-        str  # "ok", "bad_timebase", "short_file", "posture_changed", "bad_ppg_polarity"
-    )
+    window_status: str  # one of WINDOW_STATUSES
+
+    @property
+    def has_absolute_features(self) -> bool:
+        """Usable as a baseline: absolute PAT and the four PPG features (SAP
+        section 3.1)."""
+        return (
+            self.ppg is not None
+            and self.ppg.has_core_four
+            and self.pat is not None
+            and self.pat.pat_median_ms is not None
+        )
 
 
 def extract_aurora_window_features(
@@ -1218,158 +1719,59 @@ def extract_aurora_window_features(
     - Otherwise uses the P11 PPG-only fallback (p99 vs p1 of PPG derivative,
       strictly independent of ECG R-peaks!).
     """
-    tb = check_timebase_p12(t, config)
-    if not tb.ok or tb.fs_hz is None:
-        return WindowFeatureResult(
-            config_id=config.config_id,
-            timebase=tb,
-            posture=None,
-            ecg_polarity=None,
-            ppg_polarity_used=0,
-            ppg_polarity_detected=None,
-            ppg=None,
-            pat=None,
-            window_status="bad_timebase",
-        )
-
-    posture = check_accel_posture_p10(
+    beats = detect_window_beats(
         t,
+        ekg,
+        optical,
         accel_x,
         accel_y,
         accel_z,
-        window_start_s=config.window_start_s,
-        window_end_s=config.window_end_s,
-        max_deg=config.accel_posture_max_deg,
-        min_valid_seconds=config.accel_min_valid_seconds,
+        config,
+        fixed_ppg_polarity=fixed_ppg_polarity,
     )
-    if not posture.usable:
-        return WindowFeatureResult(
-            config_id=config.config_id,
-            timebase=tb,
-            posture=posture,
-            ecg_polarity=None,
-            ppg_polarity_used=0,
-            ppg_polarity_detected=None,
-            ppg=None,
-            pat=None,
-            window_status="posture_changed",
-        )
-
-    ppg_win = filter_window_zero_phase(
-        t,
-        optical,
-        band_hz=config.ppg_band_hz,
-        order=config.filter_order,
-        fs_hz=tb.fs_hz,
-        window_start_s=config.window_start_s,
-        window_end_s=config.window_end_s,
-        prepad_s=config.filter_prepad_s,
-    )
-    if ppg_win is None:
-        return WindowFeatureResult(
-            config_id=config.config_id,
-            timebase=tb,
-            posture=posture,
-            ecg_polarity=None,
-            ppg_polarity_used=0,
-            ppg_polarity_detected=None,
-            ppg=None,
-            pat=None,
-            window_status="short_file",
-        )
-    t_win, ppg_filt = ppg_win
-
-    ecg_win = filter_window_zero_phase(
-        t,
-        ekg,
-        band_hz=config.ecg_band_hz,
-        order=config.filter_order,
-        fs_hz=tb.fs_hz,
-        window_start_s=config.window_start_s,
-        window_end_s=config.window_end_s,
-        prepad_s=config.filter_prepad_s,
-    )
-    ecg_res: EcgPolarityResult | None = None
-    if ecg_win is not None:
-        ecg_res = detect_ecg_polarity_and_r_peaks(
-            ecg_win[0], ecg_win[1], tb.fs_hz, config
-        )
-
-    # P11: locked dataset sign (from C0 tuning), else PPG-only fallback (never uses R).
-    ppg_pol_det: PpgPolarityResult | None = None
-    if fixed_ppg_polarity in (-1, 1):
-        ppg_pol = int(fixed_ppg_polarity)
-    else:
-        ppg_pol_det = detect_ppg_polarity_ppg_only_p11(ppg_filt, tb.fs_hz, config)
-        ppg_pol = ppg_pol_det.polarity
-
-    if ppg_pol not in (-1, 1):
-        return WindowFeatureResult(
-            config_id=config.config_id,
-            timebase=tb,
-            posture=posture,
-            ecg_polarity=ecg_res,
-            ppg_polarity_used=0,
-            ppg_polarity_detected=ppg_pol_det,
-            ppg=None,
-            pat=None,
-            window_status="bad_ppg_polarity",
-        )
-
-    ppg_oriented = ppg_pol * ppg_filt
-    # PPG-only features: strictly independent of ECG and R-peaks.
-    ppg_feats = extract_ppg_only_features(t_win, ppg_oriented, tb.fs_hz, config)
-
-    # PAT via Foot v1 (rise-after-r-v1) + P6/P7/P8/P9 diagnostics.
+    ppg_feats: PpgFeatureResult | None = None
     pat_res: PatDiagnosticsResult | None = None
-    if ecg_res is not None and ecg_res.status == "ok" and ecg_res.r_times.size > 0:
-        sig_cfg = config.to_signal_config(
-            ecg_polarity=ecg_res.polarity, ppg_polarity=ppg_pol
+    if beats.window_status == "ok":
+        # PPG-only features: strictly independent of ECG and R-peaks.
+        ppg_feats = extract_ppg_only_features(
+            beats.t_win, beats.ppg_oriented, float(beats.timebase.fs_hz), config
         )
-        _, statuses, foot_per_r = feet_after_r(
-            ppg_oriented,
-            t_win,
-            ecg_res.r_times,
-            sig_cfg,
-            rise_min_fraction=config.foot_rise_min_fraction,
-            ambiguous_fraction=config.foot_ambiguous_fraction,
-            search_s=config.foot_search_s,
-        )
-        # Re-evaluate ALL beat statuses under P6 sensitivity bounds [100, 450] ms.
-        s_lo, s_hi = config.pat_sensitivity_bounds_ms
-        sens_cfg = config.to_signal_config(
-            ecg_polarity=ecg_res.polarity,
-            ppg_polarity=ppg_pol,
-            pat_min_ms=s_lo,
-            pat_max_ms=s_hi,
-        )
-        _, sens_statuses, _ = feet_after_r(
-            ppg_oriented,
-            t_win,
-            ecg_res.r_times,
-            sens_cfg,
-            rise_min_fraction=config.foot_rise_min_fraction,
-            ambiguous_fraction=config.foot_ambiguous_fraction,
-            search_s=config.foot_search_s,
-        )
-        pat_res = analyze_pat_diagnostics_p6_p8(
-            ecg_res.r_times,
-            foot_per_r,
-            statuses,
-            config,
-            sensitivity_statuses=sens_statuses,
-        )
+        if beats.foot_status:
+            # All beat statuses again under the P6 sensitivity bounds [100, 450] ms.
+            s_lo, s_hi = config.pat_sensitivity_bounds_ms
+            _, sens_statuses, _ = feet_after_r(
+                beats.ppg_oriented,
+                beats.t_win,
+                beats.ecg_polarity.r_times,
+                config.to_signal_config(
+                    ecg_polarity=beats.ecg_polarity.polarity,
+                    ppg_polarity=beats.ppg_polarity_used,
+                    pat_min_ms=s_lo,
+                    pat_max_ms=s_hi,
+                ),
+                rise_min_fraction=config.foot_rise_min_fraction,
+                ambiguous_fraction=config.foot_ambiguous_fraction,
+                search_s=config.foot_search_s,
+            )
+            # Foot v1 (rise-after-r-v1) PAT with the P6-P9 diagnostics.
+            pat_res = analyze_pat_diagnostics_p6_p8(
+                beats.ecg_polarity.r_times,
+                list(beats.foot_per_r),
+                list(beats.foot_status),
+                config,
+                sensitivity_statuses=sens_statuses,
+            )
 
     return WindowFeatureResult(
         config_id=config.config_id,
-        timebase=tb,
-        posture=posture,
-        ecg_polarity=ecg_res,
-        ppg_polarity_used=ppg_pol,
-        ppg_polarity_detected=ppg_pol_det,
+        timebase=beats.timebase,
+        posture=beats.posture,
+        ecg_polarity=beats.ecg_polarity,
+        ppg_polarity_used=beats.ppg_polarity_used,
+        ppg_polarity_detected=beats.ppg_polarity_detected,
         ppg=ppg_feats,
         pat=pat_res,
-        window_status="ok",
+        window_status=beats.window_status,
     )
 
 

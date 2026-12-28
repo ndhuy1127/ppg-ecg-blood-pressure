@@ -1,11 +1,68 @@
 # Changelog
 
 Ghi các thay đổi đã vào `develop`, nhóm theo tuần của lộ trình; commit chỉ mới có trên
-`dev/huy` được ghi rõ. Nguồn: lịch sử Git (PR #1–#25, ba commit đẩy thẳng ngày 2026-10-28,
-từ Tuần 7 là commit trực tiếp) và báo cáo tuần trong `reports/weekly/`. Ngày là ngày merge
+nhánh cá nhân được ghi rõ. Nguồn: lịch sử Git (PR #1–#25, ba commit đẩy thẳng ngày 2026-10-28,
+Tuần 7 và 8 là commit trực tiếp, rồi PR #26 tới #33) và báo cáo tuần trong `reports/weekly/`. Ngày là ngày merge
 PR, hoặc ngày commit với commit không qua PR.
 Changelog không ghi kết quả hiệu năng; test và demo trên dữ liệu SYNTHETIC chỉ
 kiểm tra code. Ngày tính theo giờ Việt Nam (UTC+7).
+
+## Tuần 14 (PR #30, #32, #33 và commit trực tiếp, 2026-12-19 → 2026-12-24)
+
+Chi tiết: [báo cáo Tuần 14](reports/weekly/week_14/README.md).
+
+- PR #33 `e5d50f7` (2026-12-24): bộ đọc Aurora-BP, cổng khóa và xử lý tín hiệu sửa ngày 21/12 và 24/12;
+  công cụ chỉnh hai người đánh dấu; nguồn số liệu của bảng máy đo huyết áp.
+- PR #30 `57c21e5` (2026-12-24): bring-up mục 12.21, 12.22 (ghi trên cổ tay với dây velcro) và script tính
+  lại; bảng so sánh ba model máy đo huyết áp.
+- PR #32 `6243342` (2026-12-20): SAP bài 1 chốt các mục mở trước Cổng B và Cổng C; kế hoạch Tuần 14.
+- `76f6039`, `57f1350` (2026-12-19): bộ đọc Aurora-BP che nhãn, kiểm kê SHA-256, cổng khóa; xử lý
+  tín hiệu và đặc trưng theo P1–P12 của SAP bài 1.
+- `40c64c9` (2026-12-19): rà soát độc lập SAP bài 1 và foot v1.
+- Chưa vào `develop` (2026-12-21 → 2026-12-28), chi tiết ở lịch sử Git:
+  - bài 1: SAP sửa ngày 22–27/12, nội dung khóa chốt 2026-12-28; quy trình chỉnh
+    bản 2 và trang đánh dấu, config phân tích v1, bộ kiểm sai lầm loại I và file mức quyết định, code phân
+    tích Aurora-BP, lệnh lập bản kê Cổng B, khung bộ đọc
+    CAS-BP, bản nháp đăng ký OSF; kênh ECG hay PPG không đổi cho đầu ra bộ lọc bằng 0, không còn sinh
+    nhịp từ sai số làm tròn (`paper1-aurora-features-v4`, 2026-12-27); khi R và S cao gần bằng nhau, hướng ECG
+    theo sóng đến trước thay vì bỏ bản ghi (`paper1-aurora-features-v5`, 2026-12-27);
+  - bài 2: `device-features-v6` (hướng ECG, điều kiện của L, cử động từ IMU), `session-app-v2` (sửa nhật
+    ký có dấu vết, bản ghi bị ngắt, đo hai tay), chỉ mục buổi v2 và sổ lịch đo dự kiến trong phân tích
+    RQ1; so sánh ba máy đo huyết áp, đề xuất Microlife BP B3 AFIB (chưa chốt);
+  - bài 2, ngày 2026-12-27: `device-features-v7`, cửa sổ có ECG không thấy QRS (nhịp trung vị dưới 0,15 mV,
+    ngưỡng nháp) tính là mất ECG nên không có PAT; ứng dụng buổi đo báo đỏ theo cùng quy tắc; SAP v1 mục 10
+    và đặc tả SQI v1 ghi theo; `device-features-v8`, quy tắc hướng ECG đổi như bài 1;
+  - bring-up: mục 12.23 (PR #34; ghi lặp ở cùng vạch dây, không có PAT vì ECG phẳng); script
+    `wrist-repeatability-v2` không tính PAT khi ECG không có QRS và không dùng đoạn PPG bị hở mẫu; trang
+    xem trực tiếp báo khi ECG không có QRS (2026-12-27).
+
+## Tuần 13 (PR #31, vào `develop` 2026-12-20)
+
+Chi tiết: [báo cáo Tuần 13](reports/weekly/week_13/README.md).
+
+- `5087ca2`: SAP bài 1 mục 2, 5, 7, 8, 13 trước Cổng B; foot v1 cho bài 1; `paper1_models` (fold, Ridge,
+  học chéo lồng); hai danh sách phần chỉnh và phần giữ lại có hash.
+
+## Tuần 10–13 (PR #29, vào `develop` 2026-12-13)
+
+Chi tiết: báo cáo [Tuần 10](reports/weekly/week_10/README.md), [Tuần 11](reports/weekly/week_11/README.md),
+[Tuần 12](reports/weekly/week_12/README.md).
+
+- `10cf138`, phần cứng và firmware: bo cổ tay với ba chip cùng chạy; bỏ đầu chuyển ECG; độ rộng xung
+  411 µs; dải ADC chốt tạm 16 384 nA; firmware nghiên cứu đóng băng ở `d4da796`; phát hiện tuột điện cực
+  từ tín hiệu (`device-features-v3`).
+- Đo đồng bộ: mốc quang bằng logic analyzer (`la-sync-v2`), trục ECG theo đoạn 300 s, trục PPG theo đoạn
+  10 s (`device_session_v2.json`); trên bàn đạt, chốt 2026-12-10 (A8 không đánh giá được).
+- Bài 2: ứng dụng buổi đo `session-app-v1`, `cuff-log-v2`, bảng xét duyệt phiên, `session_index.json`;
+  logger dừng bằng `--stop-file`, nén bảng CSV, chờ cổng; trang xem trực tiếp.
+- Bài 1: kế hoạch 12 tuần, Cổng A đạt, khung SAP, `paper1_inference`.
+
+## Tuần 8–10 (PR #28, vào `develop` 2026-11-26)
+
+Chi tiết: [báo cáo Tuần 9](reports/weekly/week_09/README.md).
+
+- `6204588`: bring-up bo V1 từ 2026-11-20; mốc đọc FIFO cho ECG và kiểm A10; định nghĩa chân sóng PPG của
+  thiết bị (bản nháp); mô phỏng độ nhạy RQ1 v3; không sửa module nào.
 
 ## Tuần 8 (commit trực tiếp, 2026-11-13 → 2026-11-14)
 
@@ -30,7 +87,7 @@ Chi tiết: [báo cáo Tuần 8](reports/weekly/week_08/README.md).
   đặc trưng.
 - `e9af9a6` (2026-11-14): bước RAM trước buổi đo vào protocol 5.1.
 - `9c078bb` (2026-11-14): báo cáo Tuần 8.
-- Chỉ mới có trên `dev/huy`, chưa vào `develop`:
+- Vào `develop` ngày 2026-11-17 (PR #26, `61fd4af`):
   - `bc58308` (2026-11-14): duyệt tiêu chí phần cứng (checklist bring-up, kế hoạch dòng
     rò/nhiệt/VLED, tiêu chí A1–A9, phần hiển thị DC) và các mục tự chốt của tuần 8;
   - `c62c901` (2026-11-14): ràng buộc `provenance.json` với bảng đặc trưng, khóa package cha,

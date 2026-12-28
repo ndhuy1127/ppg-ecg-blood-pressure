@@ -35,7 +35,7 @@ CLEAN = dict(ppg_noise_sd=0.0, ecg_noise_sd=0.0)
 
 def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
          session_update=None, mutate_packets=None, mutate_series=None,
-         source_type="SYNTHETIC"):
+         source_type="SYNTHETIC", setup_problems=(), clock_id="SYN_ESP_TIMER_US"):
     directory, truth = make_recording(tmp_path, spec)
     recording = si.load_recording(directory)
     series, _, flags = si.session_series(recording)
@@ -51,7 +51,8 @@ def _run(tmp_path, spec, t0_s=70.0, color="green", config=CONFIG, subject=None,
     session = {**recording["decode"]["sessions"][0], **(session_update or {})}
     identity = {"subject_id": subject, "session_id": "S001" if subject else None,
                 "recording": "rec", "raw_sha256": recording["manifest"]["raw"]["sha256"],
-                "source_type": source_type, "clock_id": "SYN_ESP_TIMER_US"}
+                "source_type": source_type, "clock_id": clock_id,
+                "latency_setup_problems": list(setup_problems)}
     if mutate_packets is not None:
         mutate_packets(recording["packets"])
     packets = [p for p in fe.annotate_ecg_timing(recording["packets"])
@@ -339,6 +340,24 @@ def test_ecg_afe_error_bit_stops_pat(tmp_path):
     _no_pat_but_ppg(result, chosen, "ecg:afe_error")
 
 
+@pytest.mark.parametrize("channel, bit, flags", [
+    ("0xE1", 0, ["afe:fifo_overflow"]), ("0xF1", 0, ["afe:fifo_overflow"]),
+    ("0xF1", 6, ["ppg:alc_overflow"]),
+    ("0xE1", 6, []),  # bit 6 has a meaning for the PPG only
+])
+@pytest.mark.parametrize("at_s, inside", [(55.0, True), (35.0, False)])
+def test_overflow_bits_are_flagged_in_their_window_only(tmp_path, channel, bit, flags,
+                                                        at_s, inside):
+    def overflow(packets):
+        one = [p for p in packets if p["channel_id"] == channel
+               and p["t_anchor_us"] >= 1_000_000 + at_s * 1e6][0]
+        one["status"] |= 1 << bit
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN), mutate_packets=overflow)
+    assert result["hardware_flags"] == (flags if inside else [])
+    assert chosen["pat_validity"]["median_valid_ms"] is not None  # they stop nothing
+
+
 def test_hardware_flags_refuse_unannotated_ecg_packets(tmp_path):
     directory, _ = make_recording(tmp_path, SessionSpec(duration_s=40,
                                                         events=((1, 35.0),), **CLEAN))
@@ -507,6 +526,502 @@ def test_config_without_the_lead_off_keys_is_refused():
     del old["sqi_hardware"]["ecg_lead_off_hold_s"]
     with pytest.raises(ValueError, match="ecg_lead_off_hold_s"):
         fe.load_config(old)
+
+
+# device-features-v6 (2026-12-23): the direction of the QRS, and the setup on which a
+# latency L holds.
+
+SIGNAL, _ = fe.load_config(CONFIG)
+DIRECTION = CONFIG["ecg_orientation"]
+# P, Q, R, S and T of one beat: (delay from R in s, width sd in s, height).
+WAVES = ((-0.160, 0.025, 0.10), (-0.025, 0.007, -0.10), (0.0, 0.009, 1.0),
+         (0.028, 0.009, -0.30), (0.26, 0.045, 0.25))
+
+
+def _beats(t, r_times, sign=1, s_height=-0.30, turned=()):
+    """Beats at ``r_times``; those numbered in ``turned`` are upside down."""
+    v = np.zeros_like(t)
+    for k, r in enumerate(r_times):
+        for delay, sd, height in WAVES:
+            height = s_height if delay == 0.028 else height
+            height = -height if k in turned else height
+            v += height * np.exp(-0.5 * ((t - r - delay) / sd) ** 2)
+    return sign * v
+
+
+def _full_beats(monkeypatch, sign, s_height=-0.30, turned=()):
+    from software.device import synthetic_session as syn
+
+    def ecg(t, beats, rng, spec):
+        codes = np.round(_beats(t, beats, sign, s_height, turned) * syn.ECG_SCALE).astype(int)
+        return (codes & 0x3FFFF) << 6
+    monkeypatch.setattr(syn, "_ecg", ecg)
+
+
+def test_swapped_arm_leads_stop_pat_and_are_not_turned_over(tmp_path, monkeypatch):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _full_beats(monkeypatch, 1)
+    right, chosen, truth, _ = _run(tmp_path / "right", spec)
+    assert right["hardware_flags"] == []
+    assert right["hardware_quality"]["ecg_orientation"] == "upright"
+    assert np.max(np.abs(_pat_errors(chosen, truth))) <= FILTERED_PAT_MS + 1
+    ppg = {k: v for k, v in chosen["features"].items() if k.startswith("ppg_")}
+    _full_beats(monkeypatch, -1)
+    swapped, turned, truth, _ = _run(tmp_path / "swapped", spec)
+    assert swapped["hardware_quality"]["ecg_orientation"] == "inverted"
+    _no_pat_but_ppg(swapped, turned, "ecg:inverted")
+    assert {k: v for k, v in turned["features"].items() if k.startswith("ppg_")} == ppg
+    # What the flag keeps out: the "R" found there is another wave, tens of ms away.
+    r_true = np.array(truth["r_us"]) / 1e6
+    r = np.array(turned["fiducials"]["r_times_s"])
+    away = np.array([np.min(np.abs(r_true - x)) for x in r])
+    assert np.median(away) > 0.015
+
+
+def test_unclear_direction_stops_pat(tmp_path, monkeypatch):
+    # R and S about as tall, and every third beat the other way up: no order holds.
+    _full_beats(monkeypatch, 1, s_height=-0.8, turned=range(0, 200, 3))
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),),
+                                                      **CLEAN))
+    quality = result["hardware_quality"]
+    assert quality["ecg_orientation"] == "unclear"
+    assert 0.6 < quality["ecg_orientation_order_share"] < DIRECTION["order_min_share"]
+    _no_pat_but_ppg(result, chosen, "ecg:orientation_unclear")
+
+
+@pytest.mark.parametrize("s_height", [-0.8, -1.0, -1.2])
+def test_an_rs_complex_gives_pat_from_its_r(tmp_path, monkeypatch, s_height):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _full_beats(monkeypatch, 1, s_height=s_height)
+    result, chosen, truth, _ = _run(tmp_path / "right", spec)
+    quality = result["hardware_quality"]
+    assert result["hardware_flags"] == [] and quality["ecg_orientation"] == "upright"
+    assert quality["ecg_orientation_ratio"] > DIRECTION["max_ratio"]
+    assert quality["ecg_orientation_order_share"] == 1.0
+    assert np.max(np.abs(_pat_errors(chosen, truth))) <= FILTERED_PAT_MS + 1
+    # With the arm leads swapped the order is the other way round, and there is no PAT.
+    _full_beats(monkeypatch, -1, s_height=s_height)
+    swapped, turned, _, _ = _run(tmp_path / "swapped", spec)
+    assert swapped["hardware_quality"]["ecg_orientation"] == "inverted"
+    _no_pat_but_ppg(swapped, turned, "ecg:inverted")
+
+
+def _direction(n_beats=20, sign=1, s_height=-0.30, fs=512.0, seconds=None, turned=()):
+    r_times = 0.5 + 0.8 * np.arange(n_beats)
+    t = np.arange(0, seconds or r_times[-1] + 0.5, 1 / fs)
+    return fe.ecg_orientation(_beats(t, r_times, sign, s_height, turned), fs, SIGNAL,
+                              DIRECTION)
+
+
+def test_direction_needs_ten_beats_and_a_larger_or_an_earlier_wave():
+    assert _direction()[0] == "upright" and _direction(sign=-1)[0] == "inverted"
+    state, ratio, share, beats = _direction(n_beats=10)
+    assert (state, share, beats) == ("upright", None, 10) and 0 < ratio < 0.6
+    assert _direction(n_beats=9) == ("unclear", None, None, 9)
+    # A deep S: the level before the QRS holds part of P, so the ratio is about 0.1
+    # above that of the two heights.
+    for sign, clear in ((1, "upright"), (-1, "inverted")):
+        state, ratio, share, _ = _direction(sign=sign, s_height=-0.45)
+        assert (state, share) == (clear, None) and 0.5 < ratio < 0.6
+        for s_height in (-0.55, -0.9, -1.1, -1.4):
+            state, ratio, share, _ = _direction(sign=sign, s_height=s_height)
+            assert (state, share) == (clear, 1.0) and ratio > 0.6
+    assert _direction(s_height=-2.0)[0] == "inverted"  # leads right, axis far right
+    # Four beats in five must have the order.
+    for turned, state in ((4, "upright"), (5, "unclear"), (15, "unclear"), (16, "inverted")):
+        found = _direction(s_height=-1.0, turned=range(turned))
+        assert (found[0], found[2]) == (state, max(turned, 20 - turned) / 20)
+    # Beats that cancel out leave a flat median beat, so nothing to take a side.
+    t = np.arange(0, 17, 1 / 512.0)
+    spikes = sum((-1) ** k * np.exp(-0.5 * ((t - 0.5 - 0.75 * k) / 0.009) ** 2)
+                 for k in range(20))
+    assert fe.ecg_orientation(spikes, 512.0, SIGNAL, DIRECTION) == ("unclear", 1.0, None, 20)
+    # The limit itself still belongs to the larger wave.
+    ratio = _direction(s_height=-1.4)[1]
+    for limit, state in ((ratio, "inverted"), (ratio * (1 - 1e-9), "upright")):
+        rules = {**DIRECTION, "max_ratio": limit}
+        x = _beats(np.arange(0, 16.2, 1 / 512.0), 0.5 + 0.8 * np.arange(20), 1, -1.4)
+        assert fe.ecg_orientation(x, 512.0, SIGNAL, rules)[0] == state
+    nothing = ("unclear", None, None, 0)
+    assert fe.ecg_orientation(np.zeros(5000), 512.0, SIGNAL, DIRECTION) == nothing
+    assert fe.ecg_orientation(np.ones(20), 512.0, SIGNAL, DIRECTION) == nothing
+
+
+def test_direction_is_the_rule_of_paper_1():
+    # Written apart (a change in paper 1 must not change a device table); the two
+    # must say the same as long as both keep the values of P4.
+    from software.feature_extraction.paper1_aurora import (
+        Paper1SignalConfig, detect_ecg_polarity_and_r_peaks,
+    )
+    rng = np.random.default_rng(20261223)
+    names = {1: "upright", -1: "inverted", 0: "unclear"}
+    seen = set()
+    for _ in range(60):
+        fs = float(rng.choice([500.0, 512.0]))
+        r_times = np.cumsum(rng.uniform(0.6, 1.1, rng.integers(8, 30)))
+        t = np.arange(0, r_times[-1] + 0.5, 1 / fs)
+        turned = np.flatnonzero(rng.random(r_times.size) < rng.choice([0.0, 0.2, 0.35]))
+        x = _beats(t, r_times, int(rng.choice([-1, 1])), -rng.uniform(0.1, 1.4), turned)
+        x += rng.normal(0, rng.uniform(0, 0.05), t.size)
+        paper1 = detect_ecg_polarity_and_r_peaks(t, x, fs, Paper1SignalConfig())
+        state, ratio, share, _ = fe.ecg_orientation(x, fs, SIGNAL, DIRECTION)
+        assert state == names[paper1.polarity]
+        assert ratio == (None if paper1.ratio is None else pytest.approx(paper1.ratio))
+        assert share == paper1.order_share
+        seen.add((state, share is not None))
+    assert seen == {("upright", False), ("inverted", False), ("unclear", False),
+                    ("upright", True), ("inverted", True), ("unclear", True)}
+
+
+def test_config_without_the_direction_rule_in_use_is_refused():
+    for change in (lambda c: c.pop("ecg_orientation"),
+                   lambda c: c["ecg_orientation"].pop("order_min_share"),
+                   lambda c: c["ecg_orientation"].update(method="median-beat-v1")):
+        old = copy.deepcopy(CONFIG)
+        change(old)
+        with pytest.raises(ValueError, match="ecg_orientation needs.*device-features-v8"):
+            fe.load_config(old)
+
+
+# device-features-v7 (2026-12-27): an ECG without a visible QRS counts as missing.
+AMPLITUDE = CONFIG["ecg_amplitude"]
+CODES_PER_MV = 2**17 / 50.0
+
+
+def _ecg_in_mv(monkeypatch, r_mv, noise_mv=0.04, dc_mv=6.3):
+    """ECG of the generator in mV; the defaults are the flat ECG of bring-up report
+    12.23 (6.3 mV of DC; white noise that leaves an SD of about 0.015 mV after the
+    filter)."""
+    from software.device import synthetic_session as syn
+
+    def ecg(t, beats, rng, spec):
+        mv = dc_mv + r_mv * _beats(t, beats) + rng.normal(0, noise_mv, t.size)
+        return (np.round(mv * CODES_PER_MV).astype(int) & 0x3FFFF) << 6
+    monkeypatch.setattr(syn, "_ecg", ecg)
+
+
+def test_ecg_without_a_qrs_counts_as_missing(tmp_path, monkeypatch):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),))
+    _ecg_in_mv(monkeypatch, 0.6)
+    good, chosen, _, _ = _run(tmp_path / "good", spec)
+    assert good["hardware_flags"] == [] and chosen["pat_validity"]["n_valid"] >= 30
+    # Of the filtered ECG: the 40 Hz low-pass takes about 15 % off this narrow QRS.
+    assert 0.45 < good["hardware_quality"]["ecg_amplitude_mv"] < 0.6
+    ppg = {k: v for k, v in chosen["features"].items() if k.startswith("ppg_")}
+
+    _ecg_in_mv(monkeypatch, 0.0)
+    flat, chosen, _, _ = _run(tmp_path / "flat", spec)
+    # Far under the lead-off level: nothing else says that there is no ECG.
+    assert flat["hardware_flags"] == ["ecg:low_amplitude"]
+    assert flat["hardware_quality"]["ecg_max_abs_mv"] < 7
+    assert flat["hardware_quality"]["ecg_amplitude_mv"] < AMPLITUDE["min_mv"] / 5
+    assert flat["hardware_quality"]["ecg_orientation"] is None
+    _no_pat_but_ppg(flat, chosen, "ecg:low_amplitude")
+    assert {k: v for k, v in chosen["features"].items() if k.startswith("ppg_")} == ppg
+    assert "ecg:low_amplitude" in chosen["flags"]
+    cuff = {"event_id": "E01", "phase": "M0", "status": "valid", "safety_stop": False,
+            "led_readjusted": False, "pilot": False, "sbp_mmhg": 120.0, "dbp_mmhg": 80.0}
+    identity = {"subject_id": None, "session_id": None, "recording": "rec",
+                "source_type": "SYNTHETIC"}
+    row = fe.cuff_row(cuff, flat, identity, "green")
+    assert [row[k] for k in ("pat_ms", "ecg_hr_bpm", "ecg_rmssd_ms")] == [None] * 3
+    assert row["ppg_hr_bpm"] is not None
+    assert row["flags"].split(";").count("ecg:low_amplitude") == 1
+
+    # What the rule keeps out: without it the noise has "R peaks" and a heart rate.
+    loose = copy.deepcopy(CONFIG)
+    loose["ecg_amplitude"]["min_mv"] = 0.0
+    _, chosen, _, _ = _run(tmp_path / "loose", spec, config=loose)
+    assert len(chosen["fiducials"]["r_times_s"]) > 20
+    assert chosen["features"]["ecg_hr_bpm"] is not None
+
+
+@pytest.mark.parametrize(("r_mv", "kept"), [(0.10, False), (0.25, True)])
+def test_small_qrs_is_kept_down_to_the_limit(tmp_path, monkeypatch, r_mv, kept):
+    _ecg_in_mv(monkeypatch, r_mv, noise_mv=0.015)
+    result, chosen, truth, _ = _run(tmp_path, SessionSpec(duration_s=80,
+                                                          events=((1, 70.0),)))
+    assert ("ecg:low_amplitude" in result["hardware_flags"]) is not kept
+    if kept:
+        assert result["hardware_flags"] == []
+        assert np.median(np.abs(_pat_errors(chosen, truth))) <= FILTERED_PAT_MS + 1
+    else:
+        assert chosen["features"]["ecg_hr_bpm"] is None
+
+
+@pytest.mark.parametrize(("size", "flags", "direction"), [
+    (0.1499, ["ecg:low_amplitude"], None), (0.0, ["ecg:low_amplitude"], None),
+    (0.15, [], "upright"), (None, ["ecg:orientation_unclear"], "unclear")])
+def test_only_a_size_under_the_limit_flags(tmp_path, monkeypatch, size, flags, direction):
+    monkeypatch.setattr(fe, "ecg_amplitude_mv", lambda *a: (size, 3))
+    result, chosen, _, _ = _run(tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),)))
+    assert result["hardware_flags"] == flags
+    quality = result["hardware_quality"]
+    assert (quality["ecg_amplitude_mv"], quality["ecg_amplitude_beats"]) == (size, 3)
+    assert quality["ecg_orientation"] == direction
+    # The beats of the direction are counted only where the rule was asked.
+    assert (quality["ecg_orientation_beats"] is None) == (direction != "upright")
+    # A good ECG otherwise: without a size of at least the limit there is no PAT.
+    if flags:
+        _no_pat_but_ppg(result, chosen, flags[0])
+    else:
+        assert chosen["pat_validity"]["n_valid"] >= 30
+    assert (chosen["features"]["ecg_hr_bpm"] is None) == (flags == ["ecg:low_amplitude"])
+
+
+def _size(r_mv, noise_mv=0.0, hum_mv=0.0, hum_hz=50.0, seconds=30.0, rr=0.8, sign=1,
+          seed=20261227):
+    t = np.arange(0, seconds, 1 / 512.0)
+    x = r_mv * _beats(t, np.arange(0.5, seconds, rr), sign) + 6.3
+    x += hum_mv * np.sin(2 * np.pi * hum_hz * t + 0.7)
+    x += np.random.default_rng(seed).normal(0, noise_mv, t.size)
+    values, _, issues, _ = fe.fd.prepare(fe.Channel(x, 512.0, "mV", None), SIGNAL, "ecg")
+    assert issues == []
+    return fe.ecg_amplitude_mv(values, 512.0, SIGNAL, AMPLITUDE)
+
+
+def test_size_of_the_qrs():
+    clean, beats = _size(0.5)
+    assert 0.8 < clean / 0.5 < 1.0 and beats >= 30  # the size of the filtered QRS
+    assert _size(0.5, sign=-1)[0] == pytest.approx(clean, abs=0.01)
+    assert _size(0.25)[0] == pytest.approx(clean / 2, rel=0.01)
+    # Noise alone stays under the limit, also where single peaks are far above it.
+    for noise in (0.015, 0.05, 0.1):
+        assert _size(0.0, noise_mv=noise)[0] < AMPLITUDE["min_mv"] / 2
+    # Mains hum many times the QRS neither passes for one nor hides one, also when the
+    # mains is off 50 Hz.
+    for hz in (49.8, 50.0, 50.2):
+        assert _size(0.0, 0.015, hum_mv=10.0, hum_hz=hz)[0] < AMPLITUDE["min_mv"]
+        assert _size(0.3, 0.015, hum_mv=10.0, hum_hz=hz)[0] == pytest.approx(
+            _size(0.3, 0.015)[0], abs=0.02)
+
+
+def test_size_needs_enough_beats():
+    # The first and the last second are left out: beats at 1.5, 2.5, ... of 7 s.
+    assert _size(0.5, seconds=7.0, rr=1.0)[1] == AMPLITUDE["min_beats"] == 5
+    assert _size(0.5, seconds=6.0, rr=1.0) == (None, 4)
+    assert _size(0.5, seconds=2.0) == (None, 0)
+    assert fe.ecg_amplitude_mv(np.zeros(5000), 512.0, SIGNAL, AMPLITUDE) == (None, 0)
+
+
+def test_config_without_the_amplitude_block_is_refused():
+    for change in (lambda c: c.pop("ecg_amplitude"),
+                   lambda c: c["ecg_amplitude"].pop("trim_s"),
+                   lambda c: c["ecg_amplitude"].update(method="other")):
+        old = copy.deepcopy(CONFIG)
+        change(old)
+        with pytest.raises(ValueError, match="ecg_amplitude needs.*device-features-v7"):
+            fe.load_config(old)
+
+
+STUDY = json.loads((DEVICE_CONFIG.parent / "device_session_v2.json").read_text("utf-8"))
+
+
+def _study_setup(boards=("B1",), latency=(32_900, 2_800)):
+    config = copy.deepcopy(STUDY)
+    setup = config["latency_setup"]
+    setup["boards"] = list(boards)
+    setup["latency_l_us"].update({"0xE1": latency[0], "0xF1": latency[1]})
+    leds = {"0x0C": "0x24", "0x0D": "0x24", "0x0E": "0x12", "0x0F": "0x12"}
+    session = {
+        "device_info": {"identities": [{"elf_sha256": setup["elf_sha256"]["research"]}]},
+        "afe_config": {afe: [{"t_anchor_us": 0, "first_seq": 0, "source": "chip",
+                              "configured": True,
+                              "registers": {**registers, **(leds if afe == "MAX30101"
+                                                            else {})}}]
+                       for afe, registers in setup["registers"].items()}}
+    metadata = {"device_id": "B1", "channels": {
+        "0xE1": {"latency_l_us": latency[0]}, "0xF1": {"latency_l_us": latency[1]},
+        "0xF2": {"latency_l_us": None}}}
+    return session, metadata, config
+
+
+@pytest.mark.parametrize("change, problems", [
+    (lambda s, m, c: None, []),
+    (lambda s, m, c: m.update(device_id="B2"), ["board"]),
+    (lambda s, m, c: m.update(device_id=None), ["board"]),
+    (lambda s, m, c: c["latency_setup"].update(boards=[]), ["board"]),
+    (lambda s, m, c: s["device_info"]["identities"].append({"elf_sha256": "0" * 64}),
+     ["firmware"]),
+    (lambda s, m, c: s.update(device_info=None), ["firmware"]),
+    (lambda s, m, c: c.update(timebase_model="line"), ["timebase_model"]),
+    (lambda s, m, c: m["channels"]["0xE1"].update(latency_l_us=32_901),
+     ["latency_l_us:0xE1"]),
+    # No L in the recording: nothing to compare (pat:upstream_delay_unknown then).
+    (lambda s, m, c: m["channels"]["0xE1"].update(latency_l_us=None), []),
+    (lambda s, m, c: c.pop("latency_setup"), ["latency_setup"]),
+])
+def test_latency_holds_on_the_measured_setup_only(change, problems):
+    session, metadata, config = _study_setup()
+    change(session, metadata, config)
+    assert fe.latency_setup_problems(session, metadata, config) == problems
+
+
+def _later(session, afe, t_s, **changes):
+    """Another state of the chip from ``t_s`` on: the first one with ``changes``."""
+    states = session["afe_config"][afe]
+    states.append({**copy.deepcopy(states[0]), "t_anchor_us": t_s * 1e6,
+                   "first_seq": len(states)})
+    states[-1]["registers"].update(changes.pop("registers", {}))
+    states[-1].update(changes)
+
+
+@pytest.mark.parametrize("change, problems", [
+    (lambda s: None, []),
+    # LED currents are set per person (decided 2026-12-23): not part of the setup.
+    (lambda s: _later(s, "MAX30101", 20, registers={"0x0C": "0x7F", "0x0E": "0x30"}), []),
+    # Another pulse width and ADC range before, inside and after the window [10, 40) s.
+    (lambda s: _later(s, "MAX30101", 5, registers={"0x0A": "0x6A"}), ["MAX30101:0x0A"]),
+    (lambda s: (_later(s, "MAX30101", 5, registers={"0x0A": "0x6A"}),
+                _later(s, "MAX30101", 9)), []),
+    (lambda s: _later(s, "MAX30101", 39.9, registers={"0x0A": "0x6A"}), ["MAX30101:0x0A"]),
+    (lambda s: _later(s, "MAX30101", 40, registers={"0x0A": "0x6A"}), []),
+    (lambda s: _later(s, "MAX30001", 20, registers={"0x03": "0x000201"}),
+     ["MAX30001:0x03"]),
+    (lambda s: s["afe_config"]["MAX30001"][0]["registers"].pop("0x15"),
+     ["MAX30001:0x15"]),
+    # No chip state, or none yet: a state that begins later confirms nothing.
+    (lambda s: s["afe_config"].update(MAX30001=[]), ["MAX30001:state_unverified"]),
+    (lambda s: s["afe_config"]["MAX30001"][0].update(t_anchor_us=40.1e6),
+     ["MAX30001:state_unverified"]),
+    (lambda s: s["afe_config"]["MAX30001"][0].update(t_anchor_us=10.1e6),
+     ["MAX30001:state_unverified"]),
+    # A chip that is down, or the fake source, at any time of the window.
+    (lambda s: _later(s, "MAX30101", 20, configured=False), ["MAX30101:state_unverified"]),
+    (lambda s: _later(s, "MAX30001", 5, source="fake"), ["MAX30001:state_unverified"]),
+    (lambda s: _later(s, "MAX30101", 41, configured=False), []),
+])
+def test_each_window_is_judged_by_the_chip_states_in_effect_in_it(change, problems):
+    session, _, config = _study_setup()
+    change(session)
+    assert fe.window_setup_problems({}, {}, session, config, 10e6, 40e6) == problems
+    # Without the block, latency_setup_problems says so for the whole recording.
+    del config["latency_setup"]
+    assert fe.window_setup_problems({}, {}, session, config, 10e6, 40e6) == []
+
+
+@pytest.mark.parametrize("key, field, value, problems", [
+    # Anchors of the SAMP edge have an L of their own; a segmented fit that failed was
+    # replaced by one line.
+    ("0xE1", "anchor_source", "samp", ["0xE1:anchor_source"]),
+    ("0xE1", "segment_problem", "segment 1 sparse", ["0xE1:time_axis"]),
+    ("0xF1", "segment_problem", "too_few_anchors", ["0xF1:time_axis"]),
+    ("0xF1", "segment_problem", None, []),
+])
+def test_the_chains_of_a_window_need_the_time_axis_of_l(tmp_path, key, field, value,
+                                                        problems):
+    session, _, config = _study_setup()
+
+    def change(series):
+        for k, s in series.items():
+            series[k] = replace(s, fits={c: {**f, **({field: value} if k == key else {})}
+                                         for c, f in s.fits.items()})
+    result, chosen, _, _ = _run(
+        tmp_path, SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN), config=config,
+        source_type="DEVICE", mutate_series=change,
+        session_update={"afe_config": session["afe_config"]})
+    assert result["hardware_quality"]["latency_setup_problems"] == problems
+    if problems:
+        _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
+    else:
+        assert chosen["pat_validity"]["n_valid"] > 0
+
+
+def test_pat_is_withheld_on_another_setup(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    device = dict(source_type="DEVICE",
+                  session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
+    result, chosen, _, _ = _run(tmp_path / "same", spec, **device)
+    # 70 s after the start of the MCU: before the span checked for endpoint 15.
+    assert result["hardware_flags"] == ["time:outside_checked_span"]
+    assert chosen["pat_validity"]["n_valid"] > 0
+    result, chosen, _, _ = _run(tmp_path / "other", spec, setup_problems=["board"], **device)
+    _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
+    assert result["hardware_quality"]["latency_setup_problems"] == ["board"]
+
+    def no_latency(series):
+        for key in series:
+            series[key] = si.without_latency(series[key])
+    # Without L there is no PAT to withhold: the flag of the missing L says it.
+    plain, chosen, _, _ = _run(tmp_path / "null", spec, setup_problems=["board"],
+                               mutate_series=no_latency, **device)
+    assert "pat:latency_setup_differs" not in plain["hardware_flags"]
+    assert "pat:upstream_delay_unknown" in chosen["flags"]
+    # The features of the withheld window are those of the axis without L.
+    assert result["by_color"]["green"]["features"] == chosen["features"]
+
+
+def test_a_wrong_l_lets_no_sample_after_t0_into_the_window(tmp_path):
+    # The metadata say 102.8 ms for the PPG where 1.5 ms is right: on that axis the
+    # window reaches 100 ms past t0 (71 s of the MCU clock), into the cuff inflation.
+    def wrong(series, after_t0=None):
+        s = series["0xF1"]
+        value = s.value.copy()
+        if after_t0 is not None:
+            value[si.without_latency(s).t_us >= 71e6] = after_t0
+        fits = {c: {**f, "latency_l_us": 102_800} for c, f in s.fits.items()}
+        series["0xF1"] = replace(s, value=value, fits=fits, t_us=s.t_us + 1500 - 102_800)
+    device = dict(source_type="DEVICE", setup_problems=["latency_l_us:0xF1"],
+                  session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path / "a", spec, mutate_series=wrong, **device)
+    other, _, _, _ = _run(tmp_path / "b", spec, **device,
+                          mutate_series=lambda series: wrong(series, after_t0=0))
+    _no_pat_but_ppg(result, chosen, "pat:latency_setup_differs")
+    assert other == result
+
+
+def test_no_pat_without_the_clock_of_the_metadata(tmp_path):
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, clock_id=None)
+    assert {"pat:clock_unverified", "pat:alignment_unverified"} <= set(chosen["flags"])
+    assert chosen["pat_validity"] is None and chosen["features"]["pat_median_ms"] is None
+    assert chosen["features"]["ppg_hr_bpm"] is not None
+
+
+@pytest.mark.parametrize("window_s, outside", [
+    # The two examples of SAP v1 endpoint 15, then the end of the span.
+    ((602.04, 632.04), False), ((602.00, 632.00), True),
+    ((4172.04, 4202.04), False), ((4172.05, 4202.05), True),
+])
+def test_window_outside_the_checked_time_span_is_flagged(tmp_path, window_s, outside):
+    device = dict(source_type="DEVICE",
+                  session_update={"afe_config": {"MAX30001": [_chip("0x001000")]}})
+    spec = SessionSpec(duration_s=42, events=((1, 40.0),),
+                       start_us=round((window_s[1] - 40) * 1e6), **CLEAN)
+    result, chosen, _, _ = _run(tmp_path, spec, **device)
+    assert ("time:outside_checked_span" in result["hardware_flags"]) is outside
+    assert chosen["pat_validity"]["n_valid"] > 0            # it stops nothing
+
+
+@pytest.mark.parametrize("whole", [0, 2, 3])
+def test_width_needs_three_beats_that_have_one(tmp_path, monkeypatch, whole):
+    # A beat that does not fall below half height before the next foot has no width;
+    # the other features of the window do not depend on it (v6).
+    from software.feature_extraction import week04
+
+    found = week04.ppg_fiducials
+    monkeypatch.setattr(week04, "ppg_fiducials", lambda *args: [
+        b if n < whole else (*b[:4], None) for n, b in enumerate(found(*args))])
+    spec = SessionSpec(duration_s=80, events=((1, 70.0),), **CLEAN)
+    _, chosen, _, _ = _run(tmp_path, spec)
+    assert chosen["quality"]["ppg_width50_beat_count"] == whole
+    assert (chosen["features"]["ppg_width50_median_ms"] is None) is (whole < 3)
+    assert chosen["features"]["ppg_rise_time_median_ms"] is not None
+    assert chosen["flags"] == {0: ["ppg:no_complete_half_height_pulse"],
+                               2: ["ppg:too_few_half_height_pulses"], 3: []}[whole]
+    # Two feet in all, both with a width: too few of either.
+    monkeypatch.setattr(week04, "ppg_fiducials", lambda *args: found(*args)[:2])
+    _, chosen, _, _ = _run(tmp_path / "two", spec)
+    assert chosen["quality"]["ppg_width50_beat_count"] == chosen["quality"]["ppg_foot_count"]
+    assert chosen["features"]["ppg_width50_median_ms"] is None
+    assert {"ppg:too_few_feet", "ppg:too_few_half_height_pulses"} <= set(chosen["flags"])
+
+
+def test_config_without_the_checked_time_span_is_refused():
+    config = {k: v for k, v in CONFIG.items() if k != "checked_time_span"}
+    with pytest.raises(ValueError, match="checked_time_span"):
+        fe.load_config(config)
 
 
 # PPG orientation (2026-11-25): the MAX30101 reflectance counts fall with the

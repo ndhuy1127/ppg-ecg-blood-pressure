@@ -24,8 +24,8 @@
 - MAX30001: chỉ ECG, 512 sps, lead-off DC 10 nA, BioZ tắt (`max30001_v1_regs`).
 - MAX30101: ba khe, 200 sps mỗi khe, độ rộng xung 411 µs (chốt 2026-11-27). Mã LED mặc
   định đỏ = IR = 0x24 (7,2 mA), xanh 0x12 (3,6 mA) ở **cả** LED3 và LED4
-  (`max30101_v1_regs`); lệnh từ PC cho tới 0x7F (25,4 mA, `CMD_LED_CODE_MAX`, trần
-  tạm).
+  (`max30101_v1_regs`); lệnh từ PC cho tới 0x7F (25,4 mA, `CMD_LED_CODE_MAX`; giữ trần
+  này, chốt 2026-12-23, Packet Schema V0.2 mục 13).
 - BMI270: gia tốc và con quay 100 Hz, cả hai ở chế độ performance (`acc_conf` 0xA8,
   `gyr_conf` 0xE8, `firmware/drivers/bmi270.c`).
 

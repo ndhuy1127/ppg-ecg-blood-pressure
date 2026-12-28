@@ -36,7 +36,7 @@ Phép đo đồng bộ làm trên bàn, không người. Có một lượt ghi t
 - **Lượt A11 chạy pin** (bbc0b14, 2026-12-08; mục 12.19): đạt, chênh tải cao − tải thường −67 µs.
 - **Cách điện bo cổ tay** (691b184, đóng 2026-12-08): đủ, theo lần chạy 5 ngày 03/12 (C1, C3, C4 hợp lệ
   ngay lần đầu ở 8 192 và 16 384 nA sau khi dán thêm băng dày; mục 12.9).
-- **Phép thử nhiễu đèn trên PPG** (d5a2331, 2026-12-11; mục 12.20): BU mục 8 bước 10, quy tắc ghi
+- **Phép thử nhiễu đèn trên PPG** (fab5e1e, 2026-12-11; mục 12.20): BU mục 8 bước 10, quy tắc ghi
   trước bản ghi; đạt ở cả ba khe. BU mục 8 đóng.
 - **Ghi thử trên người với bản nghiên cứu** (2026-12-08; ghi vào báo cáo bring-up mục 12.21 ngày
   2026-12-13): ECG và ba khe PPG đủ, chân sóng xanh 93–100 %; giữ bo bằng tay, chưa đeo dây velcro.
@@ -55,8 +55,8 @@ Phép đo đồng bộ làm trên bàn, không người. Có một lượt ghi t
 - **Thầy nhận trách nhiệm DUA Aurora-BP** (b36f912, ghi nhận 2026-12-08).
 - **Aurora-BP: tải, kiểm kê, đếm cặp, tiêu chí Cổng A** (d2044a2, 2026-12-08): md5 cả 8 file khớp
   Zenodo, SHA-256 ghi lại; chỉ đọc cột không phải huyết áp; rút nhóm phát triển; số cặp và dự báo
-  công sức 108 giờ (mục 5.3). Cổng A chỉ cần Linh review script đếm (765eb30, sửa 2026-12-10).
-- **Mã hóa bản Aurora-BP** (a2531b3, 2026-12-10): ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc`,
+  công sức 108 giờ (mục 5.3). Cổng A chỉ cần Linh review script đếm (645d9cb, sửa 2026-12-10).
+- **Mã hóa bản Aurora-BP** (1f0d913, 2026-12-10): ổ chứa VeraCrypt `D:\datasets\aurora_bp.hc`,
   SHA-256 17/17 file khớp; bản chưa mã hóa xóa cùng ngày.
 - **Khung SAP bài 1** (9a0d737, 2026-12-08), sửa 2026-12-10 (0712384): kiểm sai lầm loại I ở n thật,
   hai pha mở nhãn, họ lặp lại, hướng ECG, tiêu chí mốc R.
@@ -64,16 +64,16 @@ Phép đo đồng bộ làm trên bàn, không người. Có một lượt ghi t
   xác định trả NaN), `rq1_sensitivity`, `rq1_analysis` config v2 (biên độ dạng log), `device-features-v5`
   (lọc có đếm, chặn PAT khi PPG lỗi); LA ở cẳng tay trái ghi đồng bộ vào SAP v1, protocol, câu hỏi
   nghiên cứu.
-- **Phân tích đo đồng bộ và chốt G2 trên bàn** (3767a6e, cf82f6a, a2531b3; 2026-12-08/10): phân tích lại
+- **Phân tích đo đồng bộ và chốt G2 trên bàn** (3767a6e, cf82f6a, 1f0d913; 2026-12-08/10): phân tích lại
   ngày 1 bằng trục 300 s, A5 đạt trên 10 lượt (163,5 µs); bản nghiên cứu `d4da796` vào danh sách
   `builds`; G2 trên bàn đạt (chốt 2026-12-10).
-- **Chốt việc phần cứng còn lại** (45a427a, 2026-12-10): BU mục 8 chỉ giữ bước 10; bỏ A8 và ánh xạ
+- **Chốt việc phần cứng còn lại** (5b8a742, 2026-12-10): BU mục 8 chỉ giữ bước 10; bỏ A8 và ánh xạ
   SAMP (chỉ cần cho PAT tuyệt đối); bỏ BU mục 7; bổ sung issue ProtoCentral; DHPF tắt cho dữ liệu nghiên
   cứu.
-- **Đọc toàn văn và tách câu hỏi nghiên cứu bài 1** (f5c34b7, dcbb884; 2026-12-11): bảng so thiết kế
+- **Đọc toàn văn và tách câu hỏi nghiên cứu bài 1** (7dd7b77, 7e07926; 2026-12-11): bảng so thiết kế
   với N6, S4, N19, N43, N44; tra IEEE Xplore bốn truy vấn; kiểm phụ lục N44 và bản mở N20.
-- **Lý do bố trí điện cực theo hướng thiết bị đeo tay** (b2539e5, 2026-12-12; protocol mục 5.2).
-- **Kế hoạch bài 1 rút còn 12 tuần, ngày cắt CAS-BP 20/02/2027** (4b503f1, 2026-12-13).
+- **Lý do bố trí điện cực theo hướng thiết bị đeo tay** (e398c33, 2026-12-12; protocol mục 5.2).
+- **Kế hoạch bài 1 rút còn 12 tuần, ngày cắt CAS-BP 20/02/2027** (0cdb929, 2026-12-13).
 
 ## 4. Danh mục sản phẩm đầu ra và đường dẫn
 
@@ -153,7 +153,7 @@ và chạm tay). Dữ liệu nghiên cứu vẫn chỉ thu bằng bố trí ở 
 
 ### 6.1. Kiểm tra toàn repo
 
-Chạy ngày 2026-12-13 trên commit cuối Tuần 12 (`4b503f1`; cây làm việc chỉ khác ở tài liệu):
+Chạy ngày 2026-12-13 trên commit cuối Tuần 12 (`0cdb929`; cây làm việc chỉ khác ở tài liệu):
 
 - `ruff check .`: sạch.
 - `pytest -q`: 1.596 đạt, 254 bỏ qua (không đặt trình dịch C, nên các test firmware không chạy trong

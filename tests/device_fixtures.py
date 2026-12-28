@@ -25,6 +25,25 @@ def make_recording(base, spec, name="rec", compress=False):
     return base / name, truth
 
 
+def latency_files(folder, boards=("B01",), ecg_us=32_900, green_us=2_800):
+    """Copies of the metadata template and of the ingest config with a (made-up)
+    latency L and the boards it was measured on; returns their two paths."""
+    template = json.loads((ROOT / "configs/session_app/session_metadata_template_v1.json")
+                          .read_text(encoding="utf-8"))
+    ingest = json.loads((ROOT / "configs/data/device_session_v2.json")
+                        .read_text(encoding="utf-8"))
+    ingest["latency_setup"]["boards"] = list(boards)
+    for key, value in (("0xE1", ecg_us), ("0xF1", green_us)):
+        template["channels"][key].update(latency_l_us=value, latency_source="SYNTHETIC")
+        for name in ("latency_l_us", "latency_source"):
+            template["null_reasons"].pop(f"channels.{key}.{name}")
+        ingest["latency_setup"]["latency_l_us"][key] = value
+    paths = folder / "template.json", folder / "ingest.json"
+    for path, content in zip(paths, (template, ingest)):
+        path.write_text(json.dumps(content), encoding="utf-8")
+    return paths
+
+
 def cuff_row(event_id, phase, t0, end=None, mark=None, recording="rec", sbp=120,
              dbp=80, status="valid", safety_stop=0, session=1, led_readjusted=0,
              pilot=0, repeat_of="", reason=""):

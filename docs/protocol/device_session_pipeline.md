@@ -1,17 +1,19 @@
 # Pipeline dữ liệu thiết bị: ingest, mốc và PAT, phân tích RQ1
 
 > **Trạng thái: đề xuất ngày 2026-11-13; sửa sau khi thảo luận và duyệt 2026-11-14; sửa
-> 2026-11-15 (chốt 2026-12-10): mục 2, 3.3, 3.4, 4.1–4.3, 5; sửa 2026-12-10 (`device-features-v5`, chờ
-> duyệt): mục 3.4, 5.** Mới chạy
-> trên dữ liệu SYNTHETIC. Chưa có bản ghi thiết bị nào. Kết quả SYNTHETIC chỉ kiểm chứng code, không nói gì về thiết bị hay BP.
+> 2026-11-15 (chốt 2026-12-10): mục 2, 3.3, 3.4, 4.1–4.3, 5; sửa 2026-12-10 (`device-features-v5`,
+> chốt cùng ngày): mục 3.4, 5; sửa 2026-12-23 (`device-features-v6`, chốt cùng ngày): mục 1, 3.4, 4.1,
+> 4.3; sửa 2026-12-27 (`device-features-v7` và `v8`, chốt cùng ngày): mục 3.4.** Kết quả ở mục 3.3 và 4.2 là của dữ liệu SYNTHETIC: chỉ kiểm chứng code, không nói gì về thiết bị
+> hay BP. Phần thời gian mẫu đã chạy trên bản ghi bring-up; cả đường từ bản ghi có lần cuff tới bảng RQ1
+> chưa chạy trên dữ liệu thiết bị.
 
 Ba bước, mỗi bước dùng đầu ra của bước trước:
 
 | Bước | Code | Config | Đầu ra |
 | --- | --- | --- | --- |
 | Ingest phiên | `software/device/session_ingest.py` | `configs/data/device_session_v2.json` (`window`, `timebase_model`; từ 2026-11-27) | Thời gian mẫu, sự kiện, cửa sổ cuff, tóm tắt phiên ([quy ước dữ liệu](../data_convention.md) mục 4) |
-| Mốc, PAT, cờ SQI | `software/device/features.py` | cùng config (`signal`, `pat_validity`, `sqi_hardware`) | `cuff_features.csv`, `cuff_features.json` |
-| Phân tích RQ1 | `software/evaluation/rq1_analysis.py` | `configs/analysis/rq1_analysis_v2.json` (biên độ dạng log, chốt 2026-12-10; `rq1_analysis_v1.json` giữ để đối chiếu) | `report.json`, `summary.md` |
+| Mốc, PAT, cờ SQI | `software/device/features.py`; cử động: `software/device/motion.py` (từ 2026-12-23) | cùng config (`signal`, `pat_validity`, `sqi_hardware`, `ecg_orientation`, `motion_sqi`, `latency_setup`, `checked_time_span`) | `cuff_features.csv`, `cuff_features.json` |
+| Phân tích RQ1 | `software/evaluation/rq1_analysis.py` | `configs/analysis/rq1_analysis_v2.json` (biên độ dạng log, chốt 2026-12-10; `rq1_analysis_v1.json` giữ để đối chiếu) | `report.json`, `summary.md`, `cuff_predictions.csv`, ba hình (PNG, PDF; từ 2026-12-23) |
 | Dữ liệu thử | `software/device/synthetic_session.py` | tham số trong `SessionSpec` | Luồng byte V0.2 có dạng sóng, metadata, đáp án |
 
 ## 1. Lệnh
@@ -20,8 +22,14 @@ Ba bước, mỗi bước dùng đầu ra của bước trước:
 # Một bản ghi + nhật ký cuff -> cửa sổ, đặc trưng theo lần cuff
 .\.venv\Scripts\python.exe scripts\device_session.py --recording <thư mục bản ghi> --cuff-log <cuff_log.csv> --output <thư mục mới>
 # Mọi bảng đặc trưng -> RQ1 (G5 chỉ còn lệnh này)
-.\.venv\Scripts\python.exe scripts\run_rq1_analysis.py --features <a>\cuff_features.csv <b>\cuff_features.csv --session-indexes <a>\session_index.json <b>\session_index.json --adjudication <session_adjudication.csv> --output <thư mục mới>
+.\.venv\Scripts\python.exe scripts\run_rq1_analysis.py --features <a>\cuff_features.csv <b>\cuff_features.csv --session-indexes <buổi a>\session_index.json <buổi b>\session_index.json --adjudication <session_adjudication.csv> --planned-visits <planned_visits.csv> --output <thư mục mới>
+# Chạy thử có che nhãn trong lúc thu: cùng tham số, thiếu tham số nào thì được liệt kê
+.\.venv\Scripts\python.exe scripts\rq1_trial_run.py --features <a>\cuff_features.csv <b>\cuff_features.csv --session-indexes <buổi a>\session_index.json <buổi b>\session_index.json --planned-visits <planned_visits.csv> --output <thư mục mới>
 ```
+
+`--session-indexes` nhận chỉ mục **mới nhất** của từng thư mục buổi, đặt trong chính thư mục buổi
+(`data/raw/SUB###/S00n/session_index*.json`): lần chạy đọc cả `cuff_log.csv` và nhật ký buổi cạnh nó để
+biết chỉ mục còn đúng hay đã cũ (thêm 2026-12-23).
 
 Thêm 2026-11-27 (SAP mục 2, chốt cùng ngày):
 
@@ -40,7 +48,9 @@ Thêm 2026-11-27 (SAP mục 2, chốt cùng ngày):
   provenance. SHA-256 của bảng ghi lúc khóa bảng (trước khi phát hành kết quả) vào
   `configs/data/session_adjudication_lock.json` (`session-adjudication-lock-v1`: `version`,
   `sha256`, `locked_date`; không chứa mã người), file này phải được commit và chưa đổi với dữ liệu
-  thật; hash khác thì dừng. Mỗi (`subject_id`, `recording`) một dòng; mã người, bản ghi
+  thật; hash khác thì dừng. Mỗi (`subject_id`, `raw_session_id`, `recording`) một dòng (sửa 2026-12-23:
+  hai buổi của một người dùng chung tên bản ghi `cal1`, `meas1`, nên trước đó dòng buổi 2 bị coi là
+  trùng); mã người, mã buổi gốc, bản ghi
   và bằng chứng không được trống; hai người xét khác nhau; ngày `YYYY-MM-DD`; `visit_date_local`
   phải bằng ngày tại nơi đo (UTC+07:00) của lúc bắt đầu bản ghi. Người có `pilot` ở bất kỳ dòng nào,
   kể cả dòng bị bỏ, vẫn là pilot. Một lượt chạy không được trộn bảng thật với bảng SYNTHETIC. `keep` giữ
@@ -48,6 +58,26 @@ Thêm 2026-11-27 (SAP mục 2, chốt cùng ngày):
   tích RQ1; ba loại sau cần lý do. Dòng thật không có trong bảng, hay có `raw_session_id` khác mã
   phiên trong bảng đặc trưng, thì dừng. Bảng đặc trưng không bị sửa. Report ghi
   `session_adjudication` (số dòng theo loại, bản ghi theo loại, mục không có dòng nào, SHA-256).
+
+Thêm 2026-12-23 (chốt cùng ngày):
+
+- **Chỉ mục buổi `session-index-v2`** và các điều kiện dừng: [quy ước dữ liệu](../data_convention.md)
+  mục 4.6. Bảng được ghép theo người, buổi, bản ghi, phiên MCU và SHA-256, vì mọi bảng rỗng có cùng hash.
+- **Bản ghi bị ngắt** (không có manifest): `run_interrupted` ghi một bảng chỉ có nhãn, mang cờ
+  `recording:interrupted` và `ppg:led_not_locked`. Tín hiệu không được đọc.
+- **Sổ lịch đo dự kiến** (`--planned-visits`, bắt buộc với dữ liệu thật): quy ước dữ liệu mục 4.7. Report
+  ghi `counts.planned`: buổi và lần cuff dự kiến, đã bấm, có nhãn, theo phiên và pha.
+- **Chạy thử có che nhãn** (`rq1_trial_run.py`, [SAP v1](sap_v1.md) mục 12), dùng chung `load_inputs` và
+  `analyze_and_write` với lần chạy thật:
+  - SBP và DBP bị thay bằng số giả (seed cố định) ngay sau khi đọc CSV. Của một số đo chỉ giữ lại việc nó
+    có hay không. Trạng thái cuff, `safety_stop` và lý do lỡ buổi vẫn như trong nhật ký.
+  - Phép kiểm nào hỏng thì ghi lại rồi chạy tiếp; phép kiểm cần kết quả của phép đã hỏng thì bỏ qua. Buổi
+    chưa diễn ra (`outcome` trống) được chấp nhận.
+  - Toàn bộ phân tích, bảng và hình chạy trong thư mục tạm rồi xóa. Chỉ báo số fold và mô hình không khớp
+    được.
+  - Ra hai file: `trial_report.json` và `trial_summary.md`. Có mã người, nên để ngoài Git.
+  - Test `tests/test_rq1_trial_run.py`: đổi hết số huyết áp thật thì hai file không đổi một ký tự nào,
+    trừ giờ tạo.
 
 Dữ liệu người: output của `device_session.py` ghi vào
 `data/interim/<subject_id>/<session_id>/<recording>/`. Script từ chối ghi vào `data/raw/` và từ
@@ -220,7 +250,86 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
      (sửa cùng ngày): luật nối đoạn tính theo 10 ms, và sườn chỉ đạt 30 % thang ở hay sau R kế tiếp
      thì nhịp là `ambiguous`.
 
-- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 và v5;
+- **`device-features-v6` (chốt 2026-12-23; trước G2).** Test ở `tests/test_device_features.py`,
+  `tests/test_device_ingest.py`, `tests/test_device_motion.py`:
+  1. **Hướng ECG.** Dán nhầm dây LA và RA làm đạo trình I lộn ngược; bộ tìm đỉnh khi đó lấy S hay Q làm R,
+     mốc lệch khoảng 30 ms và ngoài hướng sóng ra không để lại dấu vết nào. `ecg_orientation` xét nhịp
+     trung vị của mỗi cửa sổ theo quy tắc P4 của SAP bài 1 (viết riêng, để sửa bài 1 không làm đổi bảng
+     thiết bị; test so hai bản). Kết quả là `upright`, `inverted` (cờ `ecg:inverted`) hoặc `unclear` (cờ
+     `ecg:orientation_unclear`); hai trạng thái sau **không tính PAT**. HR, RMSSD và đặc trưng PPG vẫn
+     tính. R và S cao gần bằng nhau thì từ v8 xét theo thứ tự hai sóng (dưới đây). Không tự lật tín hiệu:
+     khi dây đã đúng mà QRS vẫn hướng xuống thì đỉnh dương lớn nhất chưa chắc là R. Cửa sổ độ nhạy ngắn hơn
+     30 s lấy hướng của cửa sổ chính, vì 10 s có thể không đủ 10 nhịp (quy tắc cho lúc viết: hiện code chỉ
+     tính đặc trưng ở cửa sổ chính, chưa tính ở cửa sổ độ nhạy).
+     Hệ quả đã biết: người có trục điện tim lệch phải nhiều mất PAT ở mọi lần cuff và được đếm trong
+     báo cáo. Kiểm trên bản ghi G2 của thành viên nhóm, dây đúng và dây đổi chỗ
+     ([SQI v1](sqi_specification_v1.md) mục 6).
+  2. **Điều kiện của L.** So với khối `latency_setup` của config, ở hai mức:
+     - *cả bản ghi* (`latency_setup_problems`): bo, bản dựng firmware, mô hình trục thời gian và chính giá
+       trị L, nên hai buổi không thể dùng hai giá trị L khác nhau;
+     - *từng cửa sổ* (`window_setup_problems`): thanh ghi hai AFE theo trạng thái `0xD2` có hiệu lực trong
+       cửa sổ, mốc thời gian đọc từ FIFO (mốc `SAMP` có L riêng, chưa đo), và hồi quy theo đoạn còn hợp lệ
+       (hỏng thì trục lùi về một đường thẳng, không phải mô hình lúc đo L). Trạng thái chip bắt đầu sau
+       cửa sổ không xác nhận được gì cho cửa sổ đó.
+
+     Khác một điểm thì cờ `pat:latency_setup_differs`, không có PAT, và cửa sổ được cắt trên trục **chưa
+     trừ L** (`without_latency`). L ghi sai 100 ms mà vẫn trừ thì cửa sổ lấy cả mẫu sau `t0`, tức lúc cuff
+     đang bơm. Đặc trưng PPG của cửa sổ đó vẫn tính.
+     PAT còn cần `clock_id` trong metadata; thiếu thì cờ `pat:clock_unverified` và PAT để trống.
+  3. **Cử động từ IMU** (`motion.py`): mỗi cửa sổ chính có đúng một trạng thái, `motion`,
+     `no_motion_detected` hoặc `not_evaluable`. Quy tắc bias gyro, khoảng 30 s nghỉ và cách ghép sáu trục ở
+     [SQI v1](sqi_specification_v1.md) mục 3.2. Cờ `motion` và `motion:not_evaluable` không dừng phép tính
+     nào; metadata thiếu tốc độ danh định của IMU thì chỉ mất cờ cử động, ECG và PPG vẫn chạy tiếp.
+  4. **`time:outside_checked_span`**: cửa sổ của bản ghi thiết bị không nằm trọn trong [602,04; 4 202,04) s
+     của đồng hồ MCU. Chỉ dùng cho endpoint 15 của SAP.
+  5. **Độ rộng 50 %** cần ít nhất 3 nhịp đo được độ rộng (`ppg:too_few_half_height_pulses`), như các đặc
+     trưng PPG khác cần 3 chân sóng. Trước đó trung vị của một nhịp cũng được nhận.
+  6. **Đổi độ rộng xung LED giữa phiên** không làm mất tên màu của khe nữa, nên đặc trưng PPG của cả phiên
+     vẫn còn. Chỉ khoảng cách khe của đỏ và hồng ngoại là không biết (`slot_offset_unknown`); PAT ở các cửa
+     sổ sau lúc đổi bị chặn theo ý 2.
+
+- **`device-features-v7` (chốt 2026-12-27; trước G2): ECG không thấy QRS.** Quy tắc tuột điện cực (ngay
+  dưới) chỉ bắt được khi tín hiệu kịch biên. Lượt ghi 2026-12-24 có ECG phẳng suốt 14 phút mà không bật
+  cờ nào ([bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 12.23), còn bộ tìm đỉnh lấy
+  nhiễu làm đỉnh R: với ECG tổng hợp chỉ có nhiễu, bản v6 vẫn cho PAT ở 15–28 % cửa sổ.
+  - *Phép đo* (`ecg_amplitude_mv`, khối `ecg_amplitude` của config): chặn 50 Hz (Q 3, xuôi rồi ngược),
+    bỏ 1 s ở mỗi đầu cửa sổ vì ở đó bộ lọc còn dao động, rồi lấy nhịp trung vị như `ecg_orientation`; số
+    đo là độ lệch lớn nhất của nhịp đó khỏi mức nền, lên hay xuống. Nhiễu ngẫu nhiên ít có dạng chung
+    quanh các đỉnh của nó, nên nhịp trung vị của nó nhỏ kể cả khi từng đỉnh thì lớn. Bộ chặn 50 Hz rộng
+    (Q 3) vì khi điện lưới lệch 0,2 Hz, bộ hẹp (Q 10) còn để lọt đủ nhiễu để làm một QRS 0,3 mV trông như
+    0,14 mV (tín hiệu tổng hợp).
+  - *Hệ quả*: dưới 0,15 mV thì cờ `ecg:low_amplitude` và ECG của cửa sổ coi như không có: không đỉnh R,
+    không PAT, HR, RMSSD, không xét hướng. Đặc trưng PPG không đổi. Dưới 5 nhịp thì số đo để trống và
+    hướng tính là không rõ (`ecg:orientation_unclear`), nên cũng không có PAT.
+  - *Căn cứ của 0,15 mV* (bản nháp; bản ghi bring-up của nhóm, không có huyết áp): mọi cửa sổ có các nhịp
+    đều và giống nhau nằm trên ngưỡng (17 cửa sổ 30 s, nhỏ nhất 0,36 mV; 83 cửa sổ 10 s, nhỏ nhất
+    0,23 mV); cả năm cửa sổ 30 s của hai bản ghi không thấy QRS (`2026-11-24_ecg_person_direct`,
+    `2026-12-02_ecg_normal_2`) nằm dưới (0,03–0,13 mV). Thu nhỏ 15 cửa sổ có QRS rõ rồi cộng nhiễu trắng tới
+    0,1 mV: QRS cao từ 0,30 mV không bị gắn cờ lần nào; 0,25 mV bị gắn tới 23 % số cửa sổ, 0,20 mV tới 85 %.
+  - *Giới hạn*: cử động hay nhiễu cơ mạnh vẫn có thể lọt qua; người có QRS dưới 0,15 mV ở đạo trình này
+    không có PAT; lượt ghi 2026-12-24 chưa chạy lại bằng phép đo này. Khóa ngưỡng theo
+    [SQI v1](sqi_specification_v1.md) mục 6.
+
+- **`device-features-v8` (chốt 2026-12-27; trước G2): hướng ECG khi R và S cao gần bằng nhau.** Từ v6, sóng nhỏ
+  cao hơn 60 % sóng lớn thì hướng là `unclear`, nên người có QRS dạng RS mất PAT ở mọi lần cuff dù ECG rõ.
+  Bản ghi bring-up `2026-12-08_body_trial` là một ví dụ: R +0,6 mV, S −0,6 mV, cả 8 cửa sổ 30 s đều `unclear`.
+  - *Quy tắc mới* (`ecg_orientation`, như P4 của [SAP bài 1](sap_paper1_v0.md) sửa cùng ngày): tỷ số từ 0,6
+    trở xuống thì như cũ, theo sóng lớn hơn. Trên 0,6 thì theo sóng đến trước, khi ít nhất 80 % số nhịp có
+    cùng thứ tự (`order_min_share`): R trước S là `upright`, dạng lật ngược là `inverted`. Không đủ 80 % thì
+    `unclear`.
+  - *Vì sao cần 80 %*: nhiễu không có QRS cũng cho hai phía gần bằng nhau, nhưng thứ tự khác nhau giữa các
+    nhịp. Trên 1.500 cửa sổ nhiễu mô phỏng 30 s, 905 cửa sổ có tỷ số trên 0,6 và 3 cửa sổ được gán hướng theo
+    thứ tự; bỏ điều kiện này thì cả 905 được gán.
+  - *Trên bản ghi bring-up* (đạo trình I, không có huyết áp): cả 8 cửa sổ của `2026-12-08_body_trial` và cả 3
+    cửa sổ của `2026-12-02_ecg_wristboard_4` nay là `upright`, 100 % số nhịp có R trước. Các bản ghi nhiễu hay
+    có cử động vẫn có cửa sổ `unclear`.
+  - *Giới hạn*: Q sâu gần bằng R đứng sau nó cho cùng thứ tự với RS lật ngược, nên người có dạng QRS này bị
+    gắn `ecg:inverted` dù dây đúng; trước đây là `unclear`, cả hai đều không có PAT. Người có S sâu hơn hẳn R
+    vẫn bị gắn `ecg:inverted`.
+  - `hardware_quality.ecg_orientation_order_share` ghi tỷ lệ nhịp có cùng thứ tự; để trống khi hướng theo sóng
+    lớn hơn.
+
+- **Tuột điện cực ECG từ tín hiệu (chốt 2026-11-24, cài từ `device-features-v3`, giữ ở v4 tới v8;
   [bring-up](../../hardware/test_reports/2026-11-20_v1_bringup.md) mục 9.10).** STATUS bit 2 không
   còn là cờ: trên breakout v2 cờ lead-off của chip bật cả khi tiếp xúc tốt. `ecg_lead_off` gắn
   `ecg:lead_off` khi một mẫu ECG trong `[đầu cửa sổ − 30 s, t0)` có \|mã\| ≥ 35 / 50 × 2^17
@@ -238,7 +347,8 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   config hiện hành từ 2026-11-27); `load_config` từ chối config thiếu
   chúng. Bộ sinh SYNTHETIC có đỉnh R 30 000 mã (khoảng 11 mV), không theo thang vật lý; test trôi
   đường nền đặt mức về hết thang. **Giới hạn:** quy tắc chỉ bắt tuột làm kịch biên như đã thấy; tiếp
-  xúc trở kháng cao mà không kịch biên, hay 50 Hz lớn, không bị bắt; một cú cử động rất mạnh có thể
+  xúc trở kháng cao mà không kịch biên thì chỉ có `ecg:low_amplitude` (từ v7, ở trên) khi ECG còn rất
+  nhỏ; một cú cử động rất mạnh có thể
   bị gắn cờ dù điện cực vẫn dính. Tiêu chí thêm chỉ xét sau khi có dữ liệu G2. Test:
   `tests/test_device_features.py` (mức ngay trên và dưới ngưỡng, hai cực, biên của khoảng giữ và
   cửa sổ, khoảng trống trước cửa sổ, từ phục hồi nhanh, bit 2 một mình, gain, config thiếu khóa).
@@ -249,7 +359,8 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   của việc ghép trục; việc chọn phương pháp chân sóng thuộc [Tuần 5](week05_fiducials_pat_validity.md).
 - Mất một packet trong cửa sổ làm cả kênh của cửa sổ đó không có mốc (`time_gap`), như
   `features-sqi-v1`. Chưa tách đoạn liên tục.
-- Cờ cử động chưa tính: ingest v1 chưa đọc IMU, nên mọi cửa sổ là `not_evaluable` về cử động.
+- Cờ cử động tính từ `device-features-v6` (2026-12-23, ý 3 ở trên); ngưỡng của `motion-sqi-v0` vẫn là bản
+  nháp, và độ trễ của IMU chưa đo.
 - Ngưỡng SQI vẫn là đề xuất của [SQI v1](sqi_specification_v1.md), khóa trên G2.
 - L của PPG chưa có giá trị thiết kế; PAT tuyệt đối có thể lệch cố định
   ([kế hoạch đo đồng bộ](../../hardware/test_reports/sync_10min_test_plan.md) mục 9–10).
@@ -284,6 +395,11 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
 | Mục 2 (chốt 2026-11-27): phiên 2 cách phiên 1 từ 7 tới 28 ngày | `session_windows`: hiệu ngày lịch tại nơi đo (`site_utc_offset` = +07:00 trong config) giữa lần bắt đầu sớm nhất của hai phiên, tính cả hai đầu (`session2_window_days`); ngoài khoảng thì `session2_outside_window`. `counts.session_windows` ghi số ngày từng người |
 | Mục 3 endpoint 12–14 (chốt 2026-11-27) | Chạy lại toàn bộ qua `_rerun`: 12 bỏ mọi lượt đo lại; 13 `selection="motion_repeat"` (lượt gốc hợp lệ bị đo lại vì cử động thì lấy lượt đo lại hợp lệ đầu tiên); 14 `window_check=False`. Mỗi endpoint báo số người đạt chuẩn, lý do loại, số lần cuff chính thay đổi, số vị trí đổi lượt được chọn so với phân tích chính và người có vị trí đổi (`slots_changed`, `subjects_with_changed_slots`), vị trí thiếu nhãn theo pha. Endpoint 14 báo mọi sai lệch khoảng cách (`timing_deviations`, số ngày) tách khỏi người thật sự được đưa lại (`readmitted`, sớm, muộn); người bị loại vì lý do khác, như pilot, không được đưa lại. `skipped_by_phase` tách `not_valid` (không có kết quả cuff) và `valid_not_chosen` |
 | Còn mở (ghi 2026-11-27) | Thiếu hẳn một bảng đặc trưng (một bản ghi, hay một phiên MCU chưa ingest) thì phân tích không thấy: thiếu bảng của lượt đo lại thì lượt gốc trông như đủ, endpoint 13 mất lượt thay. Đã cài 2026-11-27 ([đặc tả ứng dụng buổi đo](session_app_spec_v0.md) mục 10.1, điểm 12–13): `scripts/build_session_index.py` lập `session_index.json` mỗi buổi và dừng khi một lần cuff của nhật ký không nằm trong đúng một đầu ra ingest; `run_rq1_analysis.py --session-indexes` (bắt buộc với dữ liệu thật, kiểm trên mã phiên gốc, trước bảng xét duyệt) dừng khi bảng đặc trưng thiếu, thừa hay lặp một `event_id`, hay thuộc buổi không có index; SHA-256 của bảng xét duyệt lấy từ file khóa đã commit |
+| Mục 2 (chốt 2026-12-23): một bộ mã LED cho cả hai buổi | `check_led_codes` đọc `led_locks` của chỉ mục sau xét duyệt mã phiên (`measured_visits`): buổi 1 có hơn một bộ mã hay mã không rõ, hay buổi 2 khác buổi 1 mà không có `led_readjusted`, thì dừng và nêu mã người |
+| Mục 10 (chốt 2026-12-23): buổi và lần cuff không diễn ra | `check_planned_visits` so sổ lịch đo với các buổi đã đo và gắn số vị trí đã bấm (`slots_pressed` của chỉ mục); `_planned` đếm theo phiên và pha (`counts.planned`) |
+| Mục 2, 3 (chốt 2026-12-23): mô tả người tham gia, endpoint 16 | `_participants`: khoảng giá trị và số đếm cho mọi người trừ pilot, và cho người đạt chuẩn. Endpoint 16 chạy lại toàn bộ sau khi bỏ người có `interarm_diff`; người chưa biết thì giữ và đếm |
+| Mục 3 endpoint 15 (chốt 2026-12-10, cài 2026-12-23) | `_filtered` với cờ `time:outside_checked_span`; người có cửa sổ hiệu chuẩn mang cờ bị bỏ cả người |
+| Mục 3 endpoint 5 (thêm 2026-12-23) | Chạy hai lần: `5_sqi_filtered` theo tập loại của config; `5_sqi_filtered_motion_known` bỏ thêm `motion:not_evaluable`. Mỗi endpoint kiểu lọc báo tứ phân vị \|ΔBP\| của lần cuff bị bỏ và được giữ |
 | Mục 2, 9: ≥ 15 người đạt chuẩn | Dưới 15 vẫn chạy, report có `below_min_eligible` và `warnings` |
 | Mục 4: BP₀, đặc trưng nền, Δ | Trung bình M0 hợp lệ phiên 1; trung vị đặc trưng trên các lần M0 đó. Config v2 (chốt 2026-12-10): biên độ vào mô hình là `ppg_log_amplitude` = ln `ppg_amplitude` (`derive`, thiếu khi biên độ ≤ 0), nên Δ là log tỉ số với nền; đặc trưng dẫn xuất và cột gốc ghi ở `DERIVED` |
 | Mục 4: Ridge α = 1, không hệ số chặn, chia SD, trọng số 1 / số lần cuff | `loso_ridge`, cùng phép tính với `rq1_holm_loso.loso_ridge` |
@@ -296,6 +412,9 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
 | Mục 11: bảng mô hình | `_model_table`: MAE theo người; `me_subject_balanced` (trung bình đều theo người của ME từng người, 2026-12-10); `me` và `sd` gộp theo lần cuff; cho toàn bộ và từng pha |
 | Mục 10: dữ liệu thiếu, lượt dừng | Không điền; lần cuff mất PAT vẫn vào endpoint 3; lượt dừng giữ ở phân tích chính, bỏ ở endpoint 7 (hiệu chuẩn giữ như phân tích chính; báo số lần cuff bỏ và số lần cuff chính mất); tỷ lệ mất ECG theo người (`ecg_loss_share`) |
 | Mục 3 endpoint 11 | Trung bình hiệu và CI 95 % theo cách tính chính |
+| Mục 3 endpoint 8, RQ2b (cài 2026-12-23) | `_same_vs_other_session`: đọc cùng lần chạy LOSO với kết quả chính (`_fold_predictions` với `predicted` = tập chính cùng cuff M1, M2 phiên 1). Mỗi người và mỗi tập: MAE từng nghiệm pháp, rồi trung bình đều trên các nghiệm pháp có ở cả hai tập (`by_maneuver`); e = khác phiên − cùng phiên; CI 95 % như d cho e và cho MAE của từng tập. Kèm từng nghiệm pháp (`phase_M1`, `phase_M2`), người có cả M1 và M2 ở hai tập (`both_maneuvers`), bản gộp cuff (`pooled_cuffs`), số lần cuff từng tập và người không có nghiệm pháp chung |
+| Mục 11: Bland–Altman cho đo lặp (cài 2026-12-23) | `software/evaluation/repeated_agreement.py`, gọi từ `_bland_altman` trên tập chính cho PPG-only và PPG + PAT, cùng lượt rút người với mục 5; kèm giới hạn của Zou |
+| Mục 11: hình (cài 2026-12-23) | `software/evaluation/rq1_figures.py`: `d_by_subject`, `delta_bp_by_phase`, `bland_altman`; vẽ sau khi `report.json` đã ghi. Dữ liệu SYNTHETIC thì mỗi hình có dòng ghi rõ |
 
 ### 4.2. Kết quả test (`tests/test_rq1_analysis.py`, SYNTHETIC)
 
@@ -340,6 +459,15 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
   - cờ `ppg:led_not_locked`: lần cuff mang cờ ra khỏi tập chính và tập học; phiên 1 hiệu chuẩn
     bằng lần M0 còn lại; người không còn lần M0 nào thì bị loại
     (`session1_m0_led_not_locked`); endpoint 6 đưa chúng trở lại; report đếm theo người và pha.
+- Thêm 2026-12-23:
+  - endpoint 8: e của zero-change khớp phép tính tay từ bảng gốc; e của hai mô hình khớp khi học lại
+    từng lượt bằng `loso_ridge`; phân tích chính giống hệt khi không tính endpoint này; thiếu M2 ở một
+    phiên thì chỉ so M1, không có nghiệm pháp chung thì không tính;
+  - LoA cho đo lặp (`tests/test_repeated_agreement.py`): khớp ví dụ đã công bố của Bland–Altman 2007 và
+    của Zou; CI bootstrap khớp cách làm từng lượt, người rút hai lần là hai người; phương sai giữa
+    người âm thì lấy 0;
+  - độ lệch của Bland–Altman bằng ME theo người, độ lệch gộp cuff bằng ME gộp cuff của bảng chính;
+  - hình có đủ mọi lần cuff của tập chính; đường kẻ đúng số trong `report.json`.
 
 ### 4.3. Chỗ SAP chưa đủ rõ để code (đã tự chọn; sửa sau khi thảo luận và duyệt 2026-11-14)
 
@@ -384,9 +512,9 @@ Không resample, không dịch kênh. Một kênh thiếu L thì PAT không đư
     HRV bị bỏ khỏi ablation nhưng vẫn ở PPG-only, trộn hiệu ứng mô hình với hiệu ứng tập cuff.
     Report ghi `paired_cuffs`, `main_set_cuffs`, `paired_subjects`. MAE riêng của từng mô hình
     vẫn tính trên các lần cuff của mô hình đó.
-11. **Chưa làm:** endpoint 8 (RQ2b), Bland–Altman, hình. Duyệt việc hoãn, không phải coi SAP đã
-    đủ: hình vẫn bắt buộc (SAP mục 11). Phương pháp LoA cho đo lặp đã chọn trước khi có dữ liệu
-    (SAP mục 11, 2026-11-15, chốt 2026-12-10); code chưa làm.
+11. ~~**Chưa làm:** endpoint 8 (RQ2b), Bland–Altman, hình.~~ **Xong 2026-12-23** (ba dòng cuối của
+    bảng mục 4.1). Phương pháp LoA cho đo lặp đã chọn trước khi có dữ liệu (SAP mục 11, 2026-11-15,
+    chốt 2026-12-10).
 
 Thêm 2026-11-13 (liệt kê để chốt, chưa sửa theo):
 
@@ -410,7 +538,7 @@ Thêm 2026-11-13 (liệt kê để chốt, chưa sửa theo):
     dòng, nên không đếm được trực tiếp. **Giới hạn đã biết, duyệt kèm điều kiện:** cả một phiên
     không ghi thì cũng không có dòng nào. Trước pilot cần một sổ lịch đo dự kiến (người, phiên,
     pha, số lần cuff định đo) để đối chiếu, vì việc bỏ lần đo có thể phụ thuộc BP; đã thêm vào
-    việc còn lại của [SAP](sap_v1.md) mục 13.
+    việc còn lại của [SAP](sap_v1.md) mục 13. **Xong 2026-12-23:** `--planned-visits`, mục 1.
 15. **`led_readjusted` ở phiên 1.** SAP chỉ nói phiên sau. Sửa 2026-11-14: cờ này ở phiên 1 là
     lỗi nhật ký (phiên 1 là lần đặt mã LED đầu tiên, protocol 6.1), nên phân tích dừng và nêu
     người, phiên; trước đó code bỏ qua cờ mà không báo.
@@ -437,11 +565,12 @@ Thêm 2026-11-15 (chốt 2026-12-10):
     một trạng thái là mốc của packet `0xD2` đầu tiên báo nó, nên một thay đổi ngay trước mép
     cửa sổ mà packet báo tới sau mép thì không thấy; khoảng hở bằng độ trễ firmware gửi `0xD2`
     sau khi cấu hình chip.
-20. **Còn mở: mã khóa giữa các phiên.** Mỗi bản ghi chỉ được so với mã trong metadata của chính
+20. ~~**Còn mở: mã khóa giữa các phiên.** Mỗi bản ghi chỉ được so với mã trong metadata của chính
     nó, nên metadata ghi sai mã ở một phiên sau vẫn qua. Cần kiểm mã khóa giống nhau giữa các
-    phiên của cùng một người trước pilot (SAP mục 13).
+    phiên của cùng một người trước pilot (SAP mục 13).~~ **Xong 2026-12-23:** kiểm qua chỉ mục buổi (bảng
+    mục 4.1).
 
-## 5. Tự chốt trong việc này (duyệt 2026-11-14)
+## 5. Tự chốt trong việc này (duyệt 2026-11-14; các dòng sau có ngày riêng)
 
 | Chỗ | Giá trị | Lý do |
 | --- | --- | --- |

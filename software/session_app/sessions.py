@@ -7,8 +7,9 @@ quick on a low-RAM laptop; incomplete and zero-cuff visits are listed too.
 Import copies a backup folder made by ``after.backup`` (``raw/`` and ``interim/``)
 into a staging folder on the destination volume, checks every file against the
 backup receipt it carries, every recording against its own manifest and the cuff
-log against the session index, and only then renames it into place. Nothing is
-imported in part; an existing visit is never overwritten.
+log against the newest session index, and only then renames it into place. A
+recording without a manifest passes only when that index lists it as interrupted
+(2026-12-23). Nothing is imported in part; an existing visit is never overwritten.
 """
 
 import json
@@ -17,8 +18,15 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from software.session_app.after import BACKUPS, CUFF_LOG, INDEX, JOURNAL, sha256_file, verify
-from software.session_app.prep import SESSIONS, SUBJECT, VISIT_FILE
+from software.device.session_index import (
+    CUFF_LOG,
+    SessionIndexError,
+    check_visit_folder,
+    current_index,
+    journal_lines,
+)
+from software.session_app.after import BACKUPS, INTERRUPTED, sha256_file, verify
+from software.session_app.prep import SESSIONS, SUBJECT, VISIT_FILE, calendar_days
 
 
 class ImportErrorVisit(ValueError):
@@ -26,15 +34,12 @@ class ImportErrorVisit(ValueError):
 
 
 def _journal_counts(visit):
+    """Counts for the list, unreadable lines left out (the finalizer is the one that
+    refuses a damaged journal)."""
     counts = {"inflations": 0, "valid": 0, "no_result": 0, "device_error": 0,
               "stopped": False, "led_readjusted": False}
-    path = Path(visit) / JOURNAL
-    if not path.is_file():
-        return counts
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
+    for _, entry in journal_lines(visit):
+        if entry is None:
             continue
         kind = entry.get("type")
         if kind == "labelled":
@@ -69,18 +74,19 @@ def list_visits(raw_root):
                 first = created
             gap = None
             if session == "S002" and first and created:
-                gap = (datetime.fromisoformat(created)
-                       - datetime.fromisoformat(first)).total_seconds() / 86400
+                gap = calendar_days(datetime.fromisoformat(first),
+                                    datetime.fromisoformat(created))
             receipts = sorted((visit / BACKUPS).glob("*.json")) if (
                 visit / BACKUPS).is_dir() else []
             backed = any(json.loads(p.read_text(encoding="utf-8")).get("verified")
                          for p in receipts)
             rows.append({"subject_id": subject.name, "session_id": session,
-                         "created_utc": created,
+                         "pilot": info.get("pilot"), "created_utc": created,
                          "recordings": sorted(p.name for p in visit.iterdir()
                                               if p.is_dir() and p.name != BACKUPS),
                          "cuff_log": (visit / CUFF_LOG).is_file(),
-                         "indexed": (visit / INDEX).is_file(), "backed_up": backed,
+                         "indexed": current_index(visit) is not None,
+                         "backed_up": backed,
                          "imported_from": info.get("imported_from"),
                          "gap_days": gap, **_journal_counts(visit)})
     return rows
@@ -144,16 +150,19 @@ def import_visit(backup_folder, raw_root, interim_root, source_machine=""):
             where = (staging if sub == "raw" else staging_interim) / rest
             if sha256_file(where) != digest:
                 raise ImportErrorVisit(f"{rel} differs from the backup receipt")
-        problems = {k: v for k, v in verify(staging).items() if v is not None}
-        if problems:
-            raise ImportErrorVisit(f"recordings fail their manifest: {problems}")
-        index = staging / INDEX
-        if not index.is_file() or not (staging / CUFF_LOG).is_file():
+        index = current_index(staging)
+        if index is None or not (staging / CUFF_LOG).is_file():
             raise ImportErrorVisit("only a finalized visit is imported (cuff_log.csv and "
                                    "session_index.json)")
-        if json.loads(index.read_text(encoding="utf-8"))["cuff_log_sha256"] != \
-                sha256_file(staging / CUFF_LOG):
-            raise ImportErrorVisit("cuff_log.csv differs from its session index")
+        lost = json.loads(index.read_text(encoding="utf-8")).get("interrupted_recordings", [])
+        problems = {k: v for k, v in verify(staging).items()
+                    if v is not None and not (v == INTERRUPTED and k in lost)}
+        if problems:
+            raise ImportErrorVisit(f"recordings fail their manifest: {problems}")
+        try:
+            check_visit_folder(index)
+        except SessionIndexError as exc:
+            raise ImportErrorVisit(str(exc)) from None
         record = {"imported_utc": datetime.now(timezone.utc).isoformat(),
                   "source_folder": str(backup_folder), "source_machine": source_machine}
         with open(staging / "import_receipt.json", "x", encoding="utf-8") as handle:

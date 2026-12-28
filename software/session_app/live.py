@@ -26,10 +26,11 @@ from software.data_io.packet_wire import (
     WIRE_VERSION_V02,
     StreamDecoder,
 )
-from software.device.features import ECG_VALID_ETAGS
+from software.device.features import ECG_VALID_ETAGS, ecg_amplitude_mv
+from software.signal_processing.fiducials import Channel, prepare
 
 ACC_CHANNELS = (0xA1, 0xA2, 0xA3)
-MCU_OVERFLOW = 1 << 1
+FIFO_OVERFLOW, MCU_OVERFLOW, REANCHORED = 1 << 0, 1 << 1, 1 << 5
 # Descriptive lights (spec 6.1, 10.1 point 17; never block, never a repeat reason):
 # ECG lead-off from the signal (|raw| >= 35 mV, decided 2026-11-24; 18-bit signed
 # codes over +/- 50 mV at VREF 1 V and gain 20), PPG saturation when more than 5 %
@@ -92,8 +93,11 @@ def y_limits(y, margin=0.1):
 class LiveStream:
     """Decode bytes as they come; keep the last ``window_s`` of each channel."""
 
-    def __init__(self, window_s=10.0, clock=time.monotonic):
-        self.window_s = window_s
+    def __init__(self, window_s=10.0, clock=time.monotonic, rate_window_s=30.0):
+        self.window_s, self.rate_window_s = window_s, rate_window_s
+        # Per ECG and PPG channel, the packets of the last ``rate_window_s`` as
+        # (samples counted by the device at the packet end, its time in us).
+        self.rate_marks = {}
         # The logger's DC windows (contiguous samples with the current LED codes)
         # for the LED procedure; it never prints here (no DC lines).
         self.monitor = LiveMonitor(notify=lambda text: None, clock=clock,
@@ -101,6 +105,7 @@ class LiveStream:
         self.decoder = StreamDecoder(supported_versions=(WIRE_VERSION, WIRE_VERSION_V02))
         self.buffers, self.fs_hz = {}, {}
         self.session_id = None
+        self.device_us = None         # newest packet time on the clock of this MCU session
         # Gaps of SEQ per channel: ``lost`` while recording; ``lost_overflow`` those
         # whose next packet says the MCU buffer overflowed (bit 1), i.e. the device
         # ran while nobody read the port, as before a recording starts.
@@ -132,10 +137,12 @@ class LiveStream:
             # own place in the stream.
             self.monitor.observe([packet])
             if packet.session_id != self.session_id:
-                self.session_id = packet.session_id
+                self.session_id, self.device_us = packet.session_id, 0
                 self.last_seq.clear()
+                self.rate_marks.clear()
                 self.identity = self.max30101_registers = None
                 out.append(("session", packet.session_id))
+            self.device_us = max(self.device_us, int(packet.t_anchor_us))
             channel = packet.channel_id
             previous = self.last_seq.get(channel)
             if previous is not None and packet.seq > previous + 1:
@@ -169,8 +176,34 @@ class LiveStream:
                 fs = packet.fs_nominal_mhz / 1000.0
                 buffer = self._buffer(channel, fs, len(values))
                 buffer.extend(ecg_display(values) if channel == ECG_CHANNEL else values)
+                if channel not in ACC_CHANNELS:
+                    self._mark_rate(packet, len(values))
                 if channel in PPG_CHANNELS:
                     self._log_ppg(packet, values)
+        return out
+
+    def _mark_rate(self, packet, count):
+        """One more packet for ``rates``. A new sample chain (bit 5, or an index that
+        goes back) starts the window again; a packet after a FIFO overflow (bit 0) has
+        no usable time (packet_logger.md, step 6)."""
+        marks = self.rate_marks.setdefault(packet.channel_id, deque())
+        if packet.status & REANCHORED or (marks and packet.first_sample_index < marks[-1][0]):
+            marks.clear()
+        if packet.status & FIFO_OVERFLOW:
+            return
+        marks.append((packet.first_sample_index + count, int(packet.t_anchor_us)))
+        while marks[-1][1] - marks[0][1] > self.rate_window_s * 1e6:
+            marks.popleft()
+
+    def rates(self):
+        """{channel: samples per second on the device clock} over the last window; a
+        channel comes in once its packets cover two thirds of the window. Packets lost
+        on the way to the PC do not change it: the device counted their samples."""
+        out = {}
+        for channel, marks in self.rate_marks.items():
+            span_s = (marks[-1][1] - marks[0][1]) / 1e6 if marks else 0.0
+            if span_s >= self.rate_window_s * 2 / 3:
+                out[channel] = (marks[-1][0] - marks[0][0]) / span_s
         return out
 
     def _log_ppg(self, packet, values):
@@ -254,6 +287,26 @@ class LiveStream:
                            if w["samples"] and w["ceiling_samples"] / w["samples"]
                            > SATURATION_SHARE)
         return {"lead_off": lead_off, "saturated": saturated}
+
+    def ecg_size_mv(self, signal, rules, min_share=0.9):
+        """Size of the QRS in the last window, in mV: ``ecg_amplitude_mv``, the measure
+        behind the analysis flag ecg:low_amplitude, with the ``signal`` and
+        ``ecg_amplitude`` values of the ingest config, so that the light and the flag
+        cannot drift apart. 0 for a constant ECG. None when nothing can be said: the
+        window is not ``min_share`` full, that share of its samples is not valid, or an
+        artefact hides the beats. Invalid samples are bridged, as in the analysis."""
+        _, codes = self.trace(ECG_CHANNEL)
+        fs_hz = self.fs_hz.get(ECG_CHANNEL)
+        valid = np.isfinite(codes)
+        if not fs_hz or valid.sum() < min_share * self.window_s * fs_hz:
+            return None
+        index = np.arange(codes.size)
+        mv = np.interp(index, index[valid], codes[valid]) * ECG_MV_PER_CODE
+        values, _, issues, _ = prepare(Channel(mv, fs_hz, "mV", clock_id=None), signal,
+                                       "ecg")
+        if issues:
+            return 0.0 if issues == ["flat"] else None
+        return ecg_amplitude_mv(values, fs_hz, signal, rules)[0]
 
     def acc_magnitude(self):
         """|acceleration| from the last samples common to the three axes."""

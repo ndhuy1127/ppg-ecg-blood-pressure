@@ -11,7 +11,7 @@
 > áp, theo ΔBP hay theo dữ liệu thẩm định.
 >
 > **Bài 1 (chốt 2026-12-20):** trạng thái bản nháp ở trên là cho dữ liệu thiết bị (bài 2). Bài 1
-> duyệt riêng mục 3 và lưới P5 trước Cổng B, ghi kèm ngày trong
+> duyệt riêng mục 3 và lưới P5: **duyệt 2026-12-24**, ghi trong
 > [SAP bài 1](sap_paper1_v0.md) mục 5; hai trạng thái độc lập với nhau.
 
 ## 1. Vì sao cần

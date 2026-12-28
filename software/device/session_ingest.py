@@ -26,7 +26,7 @@ import csv
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -40,6 +40,9 @@ LOGGER_VERSION = "packet-logger-v3"
 TIME_UNIT = "us"
 DATA_CHANNELS = ("0xE1", "0xF1", "0xF2", "0xF3", "0xF4")
 PPG_KEYS = ("0xF1", "0xF2", "0xF3", "0xF4")
+# BMI270: acceleration X, Y, Z, angular rate X, Y, Z (Packet Schema V0.2 section 2). Read
+# apart from the channels above, for the motion flag only (software/device/motion.py).
+IMU_KEYS = ("0xA1", "0xA2", "0xA3", "0xA4", "0xA5", "0xA6")
 EVENT_NAMES = {1: "cuff_t0", 2: "cuff_end", 3: "sync_pulse", 4: "operator_mark"}
 STATUS_FLAGS = {0: "afe_fifo_overflow", 1: "mcu_buffer_overflow", 2: "ecg_lead_off",
                 3: "afe_error", 6: "ppg_alc_overflow"}
@@ -118,13 +121,17 @@ class ChannelSeries:
     fs_nominal_hz: float
     latency_applied: bool
     slot_offset_us: float | None
+    # Timebase row of each chain: its L, the source of its anchors, a fit that failed.
+    fits: dict = field(default_factory=dict)
 
 
-def sha256_file(path, chunk=1 << 20):
+def sha256_file(path, chunk=1 << 20, size=None):
+    """SHA-256 of a file, or of its first ``size`` bytes."""
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        while block := handle.read(chunk):
+        while block := handle.read(chunk if size is None else min(chunk, size)):
             digest.update(block)
+            size = None if size is None else size - len(block)
     return digest.hexdigest()
 
 
@@ -140,7 +147,8 @@ def verify_recording(directory):
 
     Refuses a recording without ``session_manifest.json`` (interrupted), another
     logger version, a missing file, and any file whose SHA-256 differs from the
-    manifest (raw, outputs and the input copies)."""
+    manifest (raw, outputs and the input copies). The command inbox counts up to where
+    the logger stopped reading it (manifests since 2026-12-24)."""
     directory = Path(directory)
     manifest_path = directory / "session_manifest.json"
     if not manifest_path.is_file():
@@ -157,12 +165,15 @@ def verify_recording(directory):
         if name not in hashes:
             raise IngestError(f"Manifest does not hash {name}")
     stored = manifest.get("compressed_outputs") or {}
+    commands = manifest.get("commands") or {}
+    sizes = {commands.get("inbox"): commands.get("inbox_bytes")}
     for name, expected in sorted(hashes.items()):
         # A compressed output is hashed on its content (output_files.py).
         path = directory / stored_name(name, stored)
         if not path.is_file():
             raise IngestError(f"Missing file {path.name}")
-        if (content_sha256(path) if name in stored else sha256_file(path)) != expected:
+        if (content_sha256(path) if name in stored
+                else sha256_file(path, size=sizes.get(name))) != expected:
             raise IngestError(f"SHA-256 of {name} differs from the manifest")
     if manifest["raw"]["sha256"] != hashes["raw.bin"] or (
             directory / "raw.bin").stat().st_size != manifest["raw"]["bytes"]:
@@ -555,23 +566,37 @@ def timebase_index_at(fit, t_us):
     return knots[j] + slope * (t_us - values[j])
 
 
+def states_in_effect(session, afe, start_us, end_us):
+    """The ``0xD2`` states of one AFE behind the samples of [start_us, end_us): the last
+    one that began at or before the start (None when none had), then every one that began
+    inside. A later state says nothing about these samples."""
+    states = sorted((session.get("afe_config") or {}).get(afe) or [],
+                    key=lambda s: (s["t_anchor_us"], s["first_seq"]))
+    before = [s for s in states if s["t_anchor_us"] <= start_us]
+    return [before[-1] if before else None,
+            *(s for s in states if start_us < s["t_anchor_us"] < end_us)]
+
+
 def _led_state(session):
-    """(LED_PW code, slot colours) of the configured MAX30101 states, or (None, {})
-    when there is no state or the states disagree."""
+    """(LED_PW code, slot colours, problem) of the configured MAX30101 states of the
+    session. The two are judged apart (2026-12-23): None for a pulse width that changed,
+    {} for an order of the colours that changed, since a new pulse width leaves the
+    colour of every slot as it was."""
     states = [s for s in ((session.get("afe_config") or {}).get("MAX30101") or [])
               if s["source"] == "chip" and s["configured"]]
     if not states:
         return None, {}, "no_max30101_state"
     widths = {int(s["registers"]["0x0A"], 16) & 3 for s in states}
     colors = {tuple(sorted(slot_colors(s["registers"]).items())) for s in states}
-    if len(widths) != 1 or len(colors) != 1:
-        return None, {}, "max30101_state_changed"
-    channels = {f"0x{c:02X}": name for c, name in colors.pop()}
-    return widths.pop(), channels, None
+    changed = len(widths) != 1 or len(colors) != 1
+    width = widths.pop() if len(widths) == 1 else None
+    channels = {f"0x{c:02X}": n for c, n in colors.pop()} if len(colors) == 1 else {}
+    return width, channels, "max30101_state_changed" if changed else None
 
 
-def session_series(recording, session_index=0, timebase_model="line"):
-    """Per data channel ``ChannelSeries`` of one decoded session (by position in
+def session_series(recording, session_index=0, timebase_model="line",
+                   keys=DATA_CHANNELS):
+    """Per channel of ``keys`` a ``ChannelSeries`` of one decoded session (by position in
     ``decode.json``), plus the timebase table and flags. ``timebase_model`` is one
     of ``TIMEBASE_MODELS`` (plan section 9): "line" by default (device-session-v1);
     ``PAIR_MODEL`` (ECG line, PPG segmented-10s) is the model decided 2026-11-26
@@ -589,7 +614,7 @@ def session_series(recording, session_index=0, timebase_model="line"):
         if (p["session_id"], p["version"]) == (sid, version) and p["chain_id"] is not None:
             by_chain.setdefault((p["channel_id"], p["chain_id"]), []).append(p)
     series, timebase = {}, []
-    for key in DATA_CHANNELS:
+    for key in keys:
         if (sid, version, key) not in recording["samples"]:
             continue
         chain, index, value = recording["samples"][(sid, version, key)]
@@ -599,7 +624,7 @@ def session_series(recording, session_index=0, timebase_model="line"):
         if fs_nominal is None:
             raise IngestError(f"No nominal rate for {key} in the session metadata")
         t_us = np.full(len(index), np.nan)
-        known = True
+        known, fits = True, {}
         for chain_id in np.unique(chain):
             model = chain_model(timebase_model, key)
             packets = by_chain.get((key, int(chain_id)), [])
@@ -618,6 +643,7 @@ def session_series(recording, session_index=0, timebase_model="line"):
             known = known and latency is not None
             row["latency_l_us"] = latency
             timebase.append(row)
+            fits[int(chain_id)] = row
             if fit is None:
                 flags.append(f"{key}:chain{int(chain_id)}:no_reliable_anchor")
                 continue
@@ -649,8 +675,23 @@ def session_series(recording, session_index=0, timebase_model="line"):
         order = np.argsort(t_us, kind="stable")
         name = colors.get(key, "ecg" if key == "0xE1" else key)
         series[key] = ChannelSeries(key, name, chain[order], index[order], value[order],
-                                    t_us[order], fs_nominal, known, offset)
+                                    t_us[order], fs_nominal, known, offset, fits)
     return series, timebase, sorted(set(flags))
+
+
+def without_latency(series):
+    """The channel with the L of each chain put back (``latency_applied`` False): the
+    axis of a window whose setup is not the one L was measured on, where the L of the
+    metadata, if too large, would let samples from after t0 in (2026-12-23)."""
+    back = np.zeros(len(series.t_us))
+    for chain, fit in series.fits.items():
+        back[series.chain == chain] = fit["latency_l_us"] or 0
+    t_us = series.t_us + back
+    order = np.argsort(t_us, kind="stable")
+    return replace(series, chain=series.chain[order], index=series.index[order],
+                   value=series.value[order], t_us=t_us[order], latency_applied=False,
+                   fits={c: {**fit, "latency_l_us": None}
+                         for c, fit in series.fits.items()})
 
 
 def session_events(recording, session_index=0):

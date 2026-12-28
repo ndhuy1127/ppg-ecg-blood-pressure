@@ -8,6 +8,9 @@ root, which the functions name. Nothing here writes a recording.
   of ``participant`` and the research firmware list has at least one build.
 - A visit folder ``<raw>/SUB###/S00n/`` is created exclusively; an existing one
   opens only in recovery (spec 6.6, decided 2026-11-29: no new acquisition).
+- ``visit.json`` also says whether the subject is a pilot subject (a choice of the
+  operator without a default, the same in both sessions) and, in session 1, holds
+  the participant fields of the screening form (decided 2026-12-23).
 - The measurement metadata of session 1 holds the subject's LED lock; session 2
   takes it from there with that file's SHA-256 (protocol 6.1).
 - Before measuring, the current MCU's 0xD1 must match a research build and the
@@ -17,19 +20,27 @@ root, which the functions name. Nothing here writes a recording.
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from software.data_io.packet_receiver import validate_metadata
+from software.device.session_index import RECORDING
 
 SUBJECT = re.compile(r"SUB[0-9]{3}")
 SESSIONS = ("S001", "S002")
 VISIT_FILE = "visit.json"
-VISIT_VERSION = "session-app-visit-v1"
+VISIT_VERSION = "session-app-visit-v2"
+CONFIG_VERSION = "session-app-v2"      # the config participant mode runs with
+# As ``session2_window_days`` and ``site_utc_offset`` of the RQ1 analysis config
+# (SAP v1 section 2): whole calendar days at the site.
 GAP_DAYS = (7, 28)
-RECORDING = re.compile(r"(cal|meas)([0-9]+)")
-
-
+# The two files that hold the latency L: the metadata every recording copies, and
+# the ingest config with the setup L was measured on (Packet Schema V0.2 section 7).
+TEMPLATE = "configs/session_app/session_metadata_template_v1.json"
+INGEST_CONFIG = "configs/data/device_session_v2.json"
+SITE = timezone(timedelta(hours=7))
+SEXES = ("male", "female")
+HANDS = ("right", "left", "both")
 class PrepError(ValueError):
     """A preparation step the rules refuse."""
 
@@ -54,11 +65,30 @@ def firmware_builds(config, repo):
     return list(load_json(path).get("builds") or [])
 
 
+def latency_missing(config, repo):
+    """Why the recordings of a visit made now would get no PAT (operator wording,
+    spec 10.3): L cannot be added after a recording, whose metadata are hashed."""
+    channels = load_json(Path(repo) / TEMPLATE)["channels"]
+    setup = load_json(Path(repo) / INGEST_CONFIG)["latency_setup"]
+    out = []
+    for key, name in (("0xE1", "ECG"), ("0xF1", "PPG xanh")):
+        value = channels[key]["latency_l_us"]
+        if value is None:
+            out.append(f"độ trễ L của {name} (mẫu metadata, {key})")
+        elif value != setup["latency_l_us"][key]:
+            out.append(f"độ trễ L của {name} giống nhau ở mẫu metadata và latency_setup")
+    boards = [b for b in config["participant"].get("boards") or [] if str(b).strip()]
+    other = [b for b in boards if b not in setup["boards"]]
+    if other:
+        out.append(f"mã bo đã đo độ trễ (latency_setup.boards chưa có {', '.join(other)})")
+    return out
+
+
 def participant_missing(config, repo):
     """What still keeps participant mode closed (operator wording); empty when it
     may open."""
-    if config.get("version") != "session-app-v1":
-        return ["config ứng dụng bản session-app-v1"]
+    if config.get("version") != CONFIG_VERSION:
+        return [f"config ứng dụng bản {CONFIG_VERSION}"]
     p, out = config["participant"], []
     if not str(p.get("approved_protocol_version") or "").strip():
         out.append("phiên bản đề cương nhóm dùng (approved_protocol_version)")
@@ -73,7 +103,7 @@ def participant_missing(config, repo):
         out.append("mã bo (boards)")
     if not firmware_builds(config, repo):
         out.append("firmware nghiên cứu đã đóng băng (configs/hardware/research_firmware.json)")
-    return out
+    return out + latency_missing(config, repo)
 
 
 def staff_ok(config, operator, monitor):
@@ -110,14 +140,82 @@ def visit_info(raw_root, subject, session):
     return load_json(path) if path.is_file() else None
 
 
+def calendar_days(first, second):
+    """Calendar days at the site between two times with a UTC offset, as the
+    analysis counts them (SAP v1 section 2): 23:30 to 00:30 is one day."""
+    return (second.astimezone(SITE).date() - first.astimezone(SITE).date()).days
+
+
 def gap_days(raw_root, subject, now=None):
-    """Days since the start of session 1, or None when there is none."""
+    """Calendar days since session 1 was created, or None when there is none."""
     first = visit_info(raw_root, subject, "S001")
     if not first:
         return None
-    start = datetime.fromisoformat(first["created_utc"])
-    now = now or datetime.now(timezone.utc)
-    return (now - start).total_seconds() / 86400
+    return calendar_days(datetime.fromisoformat(first["created_utc"]),
+                         now or datetime.now(timezone.utc))
+
+
+def session1_facts(raw_root, subject):
+    """What session 1 says of the person, after corrections (``after.visit_facts``); None
+    without a session 1."""
+    if visit_info(raw_root, subject, "S001") is None:
+        return None
+    from software.session_app.after import visit_facts
+
+    return visit_facts(visit_dir(raw_root, subject, "S001"))
+
+
+def pilot_choice(raw_root, subject, session, pilot):
+    """The operator's answer to "is this a pilot subject?": True or False, never
+    left open; session 2 keeps the answer of session 1 (SAP v1 section 2: a pilot
+    subject stays out of the analysis with every session)."""
+    if session != "S001":
+        first = session1_facts(raw_root, subject)
+        if first is None:
+            raise PrepError(f"{subject} chưa có buổi 1")
+        name = {True: "pilot", False: "thu chính"}.get(first["pilot"], "chưa rõ")
+        if first["pilot"] is not pilot:
+            raise PrepError(f"{subject} ở buổi 1 ghi là {name}: buổi 2 phải giống buổi 1")
+    if not isinstance(pilot, bool):
+        raise PrepError("phải chọn người này thuộc pilot hay thu chính")
+    return pilot
+
+
+def decimal(text, what):
+    """A typed number, decimal comma or point; None when the field is empty."""
+    text = str(text).strip().replace(",", ".")
+    try:
+        return float(text) if text else None
+    except ValueError:
+        raise PrepError(f"{what} phải là một số") from None
+
+
+def whole(value):
+    """A float without a fraction as int (an age typed as text); others unchanged."""
+    return int(value) if value is not None and value == int(value) else value
+
+
+def participant_record(config, values):
+    """The participant fields of session 1 (screening form sections 3 and 5): age in
+    whole years, sex, writing hand, right upper-arm circumference in cm and cuff
+    size. No name and no date of birth."""
+    limits = config["participant"]["fields"]
+    age, arm = values.get("age_years"), values.get("arm_circumference_cm")
+    low, high = limits["age_years"]
+    if not isinstance(age, int) or isinstance(age, bool) or not low <= age <= high:
+        raise PrepError(f"tuổi phải là số nguyên từ {low} đến {high} (protocol mục 4.2)")
+    if values.get("sex") not in SEXES:
+        raise PrepError("chọn giới tính theo phiếu sàng lọc")
+    if values.get("handedness") not in HANDS:
+        raise PrepError("chọn tay thuận theo phiếu sàng lọc")
+    low, high = limits["arm_circumference_cm"]
+    if not isinstance(arm, (int, float)) or isinstance(arm, bool) or not low <= arm <= high:
+        raise PrepError(f"chu vi bắp tay phải tính bằng cm, từ {low} đến {high}")
+    size = str(values.get("cuff_size") or "").strip()
+    if not size:
+        raise PrepError("ghi cỡ vòng bít đang dùng")
+    return {"age_years": age, "sex": values["sex"], "handedness": values["handedness"],
+            "arm_circumference_cm": float(arm), "cuff_size": size}
 
 
 def allocate(raw_root, subject, session, info, now=None):
@@ -225,12 +323,33 @@ def checklist(config):
     return list(part["items"]) + list(part["extra"])
 
 
-def checklist_record(config, config_sha256, answers):
+def approval_problem(config, today=None):
+    """Why the ethics approval of the config cannot be ticked as met, or None: its
+    number and its ISO date, not in the future, must be filled (2026-12-23)."""
+    approval = config["participant"].get("ethics_approval") or {}
+    number, text = (str(approval.get(name) or "").strip() for name in ("number", "date"))
+    if not number or not text:
+        return "config chưa có số và ngày của văn bản chấp thuận đạo đức (ethics_approval)"
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        return f"ngày chấp thuận đạo đức phải có dạng YYYY-MM-DD, đang ghi {text!r}"
+    if day > (today or datetime.now(SITE).date()):
+        return f"ngày chấp thuận đạo đức {text} nằm trong tương lai"
+    return None
+
+
+def checklist_record(config, config_sha256, answers, today=None):
     """Journal entry of the ticked checklist. ``answers``: one per item, either
-    ``"met"`` or ``("not_applicable", reason)``; every item must be answered."""
+    ``"met"`` or ``("not_applicable", reason)``; every item must be answered. The
+    item on the ethics approval is met only with its number and date."""
     items = checklist(config)
     if len(answers) != len(items):
         raise PrepError("mọi mục của danh sách kiểm tra phải được trả lời")
+    approval = config["checklist"]["approval_item"]
+    if answers[approval] == "met" and approval_problem(config, today):
+        raise PrepError(f"chưa đánh Đạt được mục {approval + 1}: "
+                        f"{approval_problem(config, today)}")
     rows = []
     for text, answer in zip(items, answers):
         if answer == "met":
@@ -240,4 +359,5 @@ def checklist_record(config, config_sha256, answers):
         else:
             raise PrepError(f"mục chưa trả lời hoặc thiếu lý do: {text[:60]}…")
     return {"config_version": config["version"], "config_sha256": config_sha256,
+            "ethics_approval": config["participant"].get("ethics_approval"),
             "items": rows}

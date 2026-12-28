@@ -69,8 +69,10 @@ def test_shipped_v2_config_is_v1_plus_the_model():
     assert si.config_timebase_model(v1) == "line"
     assert si.config_timebase_model(v2) == si.ECG300_PAIR  # chosen 2026-12-07
     changed = {k for k in set(v1) | set(v2) if v1.get(k) != v2.get(k)}
-    assert changed == {"version", "timebase_model", "sources"}
-    assert {k: v for k, v in v2["sources"].items() if k != "timebase_model"} == v1["sources"]
+    # latency_setup (2026-12-23): the setup of the latency L, study config only.
+    own = {"timebase_model", "latency_setup"}
+    assert changed == {"version", "sources", *own}
+    assert {k: v for k, v in v2["sources"].items() if k not in own} == v1["sources"]
 
 
 def test_segmented_10s_follows_a_rate_swing_that_60_s_cannot():

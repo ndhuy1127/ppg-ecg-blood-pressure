@@ -11,7 +11,7 @@
 >
 > Tên file vẫn giữ `v0.1` để các liên kết cũ không bị gãy. R2/R3/R5 ở đây là dấu hiệu của kế hoạch
 > 28 tuần, không phải quy tắc K1–K6 của protocol mục 5.4. Bản phác thảo này dùng để chuẩn bị cho
-> cổng G4 (Tuần 20). Hiện **chưa có dữ liệu người** và chưa chọn kịch bản nào. Các ngưỡng kích hoạt
+> cổng G4 (Tuần 35, 21/05/2027; sửa 2026-12-23, trước đó Tuần 20 theo kế hoạch 28 tuần). Hiện **chưa có dữ liệu người** và chưa chọn kịch bản nào. Các ngưỡng kích hoạt
 > lấy từ kế hoạch 28 tuần (G4 và các dấu hiệu R2, R3, R5) và từ
 > [RQ v0.4](research_questions_v0.1.md). Kế hoạch này là tài liệu nội bộ, nằm ngoài repo. Các ngưỡng
 > kích hoạt là quy ước nội bộ, không phải tiêu chuẩn khoa học. Quyết định ở G4/G5 dựa trên số liệu

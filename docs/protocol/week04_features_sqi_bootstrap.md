@@ -132,14 +132,15 @@ Motion N/A cho PulseDB (không có IMU); dữ liệu thiết bị dùng `motion-
 ([motion_sqi.py](../../software/feature_extraction/motion_sqi.py)).
 
 **`features-sqi-v2` (2026-10-24):** chọn bằng `extract_window(..., version=
-"features-sqi-v2")`; mặc định vẫn là v1, giữ đúng từng byte. Khác v1 đúng một điểm:
+"features-sqi-v2")`; mặc định vẫn là v1, giữ đúng từng byte. Khác v1 ở phần chất lượng:
 khi không ghép PAT vì timing chưa kiểm (`alignment_unverified`, `clock_unverified`,
 `upstream_delay_unknown`, mặc định với PulseDB), v1 ghi `pat_pair_count` = 0,
 `pat_pair_fraction` = 0.0 và đếm mọi nhịp là không ghép, nên dễ bị đọc nhầm là tín
 hiệu xấu. v2 ghi `None` cho sáu trường đó (`pat_pair_count`,
 `pat_unmatched_r_count`, `pat_unmatched_foot_count`, `pat_edge_unpaired_r_count`,
 `pat_edge_unpaired_foot_count`, `pat_pair_fraction`) và lý do ở
-`quality["pat_quality_unavailable"]` (`None` khi đã ghép). Đặc trưng và cờ giống v1.
+`quality["pat_quality_unavailable"]` (`None` khi đã ghép). Từ 2026-12-23, v2 ghi thêm
+`quality["ppg_width50_beat_count"]`, số nhịp có độ rộng 50 %. Đặc trưng và cờ giống v1.
 Dùng v2 cho mọi nơi đọc các trường chất lượng PAT.
 
 ## 5. Bootstrap và prediction

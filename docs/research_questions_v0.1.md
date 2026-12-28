@@ -188,6 +188,7 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 - **PEP thay đổi giữa các phiên** do căng thẳng, tư thế hay nhiệt độ, làm PAT thay đổi trong khi BP không đổi. Các nguồn bổ sung ngày 2026-10-30, đều mới đọc abstract ([tổng quan 2026-10-29](literature/literature_update_2026-10-29.md)):
   - stress tinh thần làm PEP giảm (N11);
   - phản ứng PEP mạnh hơn khi nhiệm vụ khó hơn (N30);
+  - phản ứng PEP mạnh hơn khi tính nhẩm im lặng so với nói to, còn SBP và DBP không khác (N61, thêm 2026-12-23); M2 là tính nhẩm im lặng;
   - với nhiệm vụ tinh thần, tương quan giữa thay đổi PAT và thay đổi SBP không có ý nghĩa thống kê trong nghiên cứu đó (N25, r = −0,12);
   - khi đau do lạnh, PTT giảm còn PEP không đổi (N29).
 - **PAT ở cổ tay chịu ảnh hưởng của sự co cơ trơn ở mạch ngoại vi**, độc lập với mức BP (Mukkamala et al., 2023).
@@ -202,7 +203,7 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 - Tối thiểu ≥ 15 người đạt chuẩn, mục tiêu ≥ 25 người đạt chuẩn, tuyển tối đa 35 người (sửa 2026-10-30 theo góp ý của thầy nên tăng cỡ mẫu; trước đó trần là 25). Các con số này chốt 2026-12-10. Số người cần tuyển được chốt sau pilot theo luật dừng tuyển ở [protocol](protocol/protocol_outline_v0.2.md) mục 4.1. Mỗi người đúng 2 phiên (1 phiên hiệu chuẩn + 1 phiên đánh giá), phiên 2 cách phiên 1 từ 7 ngày tới 4 tuần (protocol v0.3 mục 3, chốt 2026-11-19; bản 2026-10-29 là mục tiêu 3 phiên, tối thiểu 2). Mỗi phiên có ít nhất 2 lần cuff hợp lệ. Đơn vị phân tích cho kiểm định là người.
 - Các con số này là đề xuất dựa trên tính khả thi, chưa dựa trên phân tích power, và cần được tính lại từ pilot và mô phỏng độ nhạy ở mục E.
 - Yavarimanesh et al. (2022, N18, đọc toàn văn) ước tính cần 31 người cho một phép so sánh tương tự: mô hình PAT/đặc trưng PPG ngón tay so với baseline sau một năm, kiểm định t ghép cặp, mức 0,05, power 0,8. Vì vậy ≥ 15 người có thể không đủ nhạy, và con số này phải được đưa vào mô phỏng độ nhạy (bổ sung 2026-10-30).
-- **Hiện trạng:** chưa có prototype, chưa có phê duyệt đạo đức và chưa có dữ liệu cuff. PulseDB **không** trả lời được RQ1, vì nhãn là ABP xâm lấn chứ không phải cuff, và dữ liệu không có cấu trúc phiên theo thời gian. PulseDB chỉ dùng để phát triển và kiểm tra đặc trưng.
+- **Hiện trạng (2026-12-23):** thiết bị V1 đã chạy và đạt phép đo đồng bộ trên bàn (chốt 2026-12-10); chưa có phê duyệt đạo đức và chưa có dữ liệu cuff. PulseDB **không** trả lời được RQ1, vì nhãn là ABP xâm lấn chứ không phải cuff, và dữ liệu không có cấu trúc phiên theo thời gian. PulseDB chỉ dùng để phát triển và kiểm tra đặc trưng.
 
 ---
 
@@ -216,7 +217,7 @@ Mục này được viết lại ở v0.4 (đề xuất 2026-10-29; chốt 2026-
 N45) đã chấm cùng thuật toán 15 phút, 2 tuần và 1 tháng sau hiệu chuẩn; N4 đã chấm cùng ngày và hôm
 sau ([tổng quan](literature/literature_update_2026-10-29.md) mục 3.4, 5.4). Cách tính $e_s$ và CI theo
 người giữ nguyên; kết quả báo như mô tả mức chênh trên dữ liệu của nhóm, trích N45 và N4. Endpoint 8
-của [SAP v1](protocol/sap_v1.md) mục 3 phải đổi tên gọi tương ứng trong commit khóa SAP.
+của [SAP v1](protocol/sap_v1.md) mục 3 đã ghi là chỉ mô tả và có trong code từ 2026-12-23.
 
 ### A. Giả thuyết
 
@@ -250,7 +251,7 @@ Với RQ2a, cách tạo cửa sổ, đặc trưng và thuật toán được gi�
 - **RQ2a:** MAE, RMSE và ME ± SD cho SBP và DBP; $`\Delta\text{MAE} = \text{MAE}_{\text{B}} - \text{MAE}_{\text{A}}`$ và tỷ lệ suy giảm $`(\text{MAE}_{\text{nghiêm}} - \text{MAE}_{\text{ngẫu nhiên}}) / \text{MAE}_{\text{ngẫu nhiên}} \times 100\%`$.
 - **RQ2b:** $`e_s = \text{MAE}_s(\text{khác phiên}) - \text{MAE}_s(\text{cùng phiên})`$ cho từng mô hình, với MAE chuẩn hóa theo nghiệm pháp (mục B). Báo trung bình và CI 95% bootstrap theo người, riêng cho SBP, DBP và theo từng nghiệm pháp.
 - CI bootstrap theo người cho từng MAE.
-- Bland–Altman: độ lệch trung bình và **giới hạn đồng thuận 95%** (LoA); không gọi LoA là khoảng tin cậy. Với dữ liệu đo lặp, cần phương pháp LoA dành cho đo lặp (chưa khóa).
+- Bland–Altman: độ lệch trung bình và **giới hạn đồng thuận 95%** (LoA); không gọi LoA là khoảng tin cậy. Với dữ liệu đo lặp, dùng phương pháp LoA cho đo lặp đã chọn ở [SAP v1](protocol/sap_v1.md) mục 11 (chốt 2026-12-10).
 
 ### E. Tiêu chí kết luận
 
@@ -345,7 +346,7 @@ Kết quả ủng hộ $H_1$ khi đường cong của chiến lược đề xu�
 | **Zero-change** | **B1** `PersonalMeanBaseline`, khi $`\text{BP}_0`$ là trung bình các lần cuff hiệu chuẩn | $`\widehat{\text{BP}} = \text{BP}_0`$, tương đương $`\Delta\widehat{\text{BP}} = 0`$; RQ1 | Đã cài, mới kiểm tra bằng dữ liệu giả lập |
 | — | **B3** `XGBoostBaseline` (`software/models/xgboost_baseline.py`), đặc trưng `pulsedb-simple-stats-v0`; pipeline `software/pulsedb/pipeline.py`, runner `scripts/run_b3_pulsedb.py` | BP tuyệt đối (không phải ΔBP) trên PulseDB; RQ2a | Đã cài: fit trên train, chỉ đánh giá trên val (không trích đặc trưng của tập test); đã chạy trên raw PulseDB ngày 2026-10-25 (val 40 người), chưa chấm test |
 | — | **B2** nhân khẩu học + HR từ ECG (`software/pulsedb/pipeline_b2.py`, `features_b2.py`; runner `scripts/run_b2_pulsedb.py`; định nghĩa [b2_pulsedb_definition.md](protocol/b2_pulsedb_definition.md)) | BP tuyệt đối trên PulseDB | Định nghĩa v1 đã duyệt; chạy trên val ngày 2026-11-07 (40 người): B2a và B2b chưa thấy khác biệt so với B0 ([báo cáo](../reports/weekly/week_06/pulsedb_b2_v1/README.md)); chưa chấm test (cập nhật 2026-11-10) |
-| PAT-only, PPG-only, PPG + PAT | Chưa có | ΔBP; RQ1 | Chưa triển khai, cần dữ liệu prototype |
+| PAT-only, PPG-only, PPG + PAT | Ridge trong `software/evaluation/rq1_analysis.py`, runner `scripts/run_rq1_analysis.py` | ΔBP; RQ1, RQ2b | Đã cài (từ 2026-11-13), mới kiểm bằng dữ liệu SYNTHETIC; cần dữ liệu thiết bị |
 | Không từ chối / ngẫu nhiên / SQI / SQI + độ bất định | Cờ SQI `features-sqi-v1`/`v2` trong `week04.py`, cờ cử động `motion-sqi-v0` (`motion_sqi.py`); chưa có cơ chế từ chối | RQ3 | Mới có cờ SQI, chưa có ngưỡng được khóa |
 
 Tên B0/B1/B3 trong code không khớp với số thứ tự "Baseline 1/2/3" của bản v0.1; bảng này thay cho cách đánh số cũ.
@@ -358,14 +359,14 @@ Tên B0/B1/B3 trong code không khớp với số thứ tự "Baseline 1/2/3" c�
 > - [x] **Đại lượng dự đoán** (chốt 2026-11-12, [SAP v1](protocol/sap_v1.md) mục 1)**:** xác nhận rằng RQ1 dự đoán ΔSBP/ΔDBP có hiệu chuẩn cá nhân, không làm BP tuyệt đối không hiệu chuẩn.
 > - [x] **Phép so sánh chính của RQ1** (chốt 2026-11-12, SAP v1 mục 3–4)**:** PPG-only so với PPG + PAT trên cùng tập lần đo, cùng thuật toán.
 > - [x] **Endpoint RQ1 khi có nghiệm pháp M0–M2** (đề xuất của nhóm 2026-10-29, chốt 2026-11-12 trong SAP v1 mục 2–3; mục 4.B): mọi lần cuff hợp lệ ở phiên ≥ 2, so với $`\text{BP}_0`$ = trung bình M0 phiên 1; nghiệm pháp là biến phân tầng; phân tích chỉ trên M0 là phân tích phụ.
-> - [x] **Cỡ mẫu và kiểm định** (quy tắc chốt 2026-11-12, SAP v1 mục 9; số người và số phiên tính sau pilot)**:** trần tuyển 35 người, mục tiêu ≥ 25 người đạt chuẩn, luật dừng tuyển và số phiên (mục 4.G; đề xuất 2026-10-29, sửa 2026-10-30). Tất cả được khóa trước khi mở test, dựa trên pilot.
+> - [x] **Cỡ mẫu và kiểm định** (quy tắc chốt 2026-11-12, SAP v1 mục 9; số người tính sau pilot; số phiên cố định là 2, chốt 2026-11-19)**:** trần tuyển 35 người, mục tiêu ≥ 25 người đạt chuẩn và luật dừng tuyển (mục 4.G; đề xuất 2026-10-29, sửa 2026-10-30). Tất cả được khóa trước khi mở test, dựa trên pilot.
 > - [x] **Tiêu chí kết luận RQ1 v0.4** (mục 4.E; chốt 2026-11-12 trong [SAP v1](protocol/sap_v1.md)):
 >   - cùng chuẩn CI cho so sánh với zero-change và với PPG-only (CI chính là khoảng bao của bootstrap-t và Student t, SAP mục 5);
 >   - phương án đa kiểm định A (giao–hợp, Holm giữa SBP/DBP), không chọn B;
 >   - cách lấy δ từ độ lặp lại của cuff ở pilot (SAP mục 8); giá trị δ tính sau pilot;
 >   - estimand (mục 4.A; SAP mục 3).
 > - [x] **RQ2:** phần (a) dùng train ∪ val của split v2, không dùng test, CalFree hay CalBased (chốt 2026-10-29, mục 5.G); random split chỉ là đối chứng để minh họa.
-> - [ ] **RQ2 v0.4** (đề xuất 2026-10-29): RQ2a báo ở phụ lục; RQ2b đổi thành so sánh cùng phiên với khác phiên (mục 5.B), và cần sinh dự đoán cho cuff nghiệm pháp phiên 1 trong cùng lần chạy vòng ngoài.
+> - [x] **RQ2 v0.4** (đề xuất 2026-10-29; RQ2b chốt 2026-11-12, RQ2a duyệt 2026-11-14): RQ2a báo ở phụ lục; RQ2b đổi thành so sánh cùng phiên với khác phiên (mục 5.B), dự đoán cho cuff nghiệm pháp phiên 1 sinh trong cùng lần chạy vòng ngoài (có trong code từ 2026-12-23).
 > - [ ] **RQ3:**
 >   - là phân tích thăm dò (v0.4, đề xuất 2026-10-29);
 >   - nguồn dữ liệu có đoạn nhiễu tự nhiên (mục 6.G);

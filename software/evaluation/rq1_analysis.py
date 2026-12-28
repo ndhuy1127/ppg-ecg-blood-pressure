@@ -25,6 +25,7 @@ import numpy as np
 from scipy import stats
 
 from software.evaluation.mean_intervals import interval
+from software.evaluation.repeated_agreement import agreement
 from software.evaluation.rq1_holm_loso import holm
 from software.evaluation.rq1_sensitivity import WITHIN_DELTA, draw_counts
 from software.evaluation.rq1_sensitivity import reading as sap_reading
@@ -35,6 +36,7 @@ VERSION = "rq1-analysis-v2"
 TARGETS = ("SBP", "DBP")
 LABELS = {"SBP": "sbp_mmhg", "DBP": "dbp_mmhg"}
 PHASES = ("M0", "M1", "M2")
+MANEUVERS = ("M1", "M2")
 SENSITIVITY_METHODS = ("percentile", "bca", "bootstrap_t", "student_t")
 # SAP section 8 (decided 2026-12-10): where delta comes from, per outcome (None:
 # not set yet); "cap_convention" also reports the reading at delta_floor_mmhg.
@@ -51,6 +53,14 @@ FLAG_COLUMNS = ("safety_stop", "led_readjusted", "pilot")
 # the cuff leaves the main, training and calibration sets and comes back in
 # endpoint 6 (SAP sections 2-4, amended 2026-11-15).
 LED_NOT_LOCKED = "ppg:led_not_locked"
+# A cuff whose recording was cut off: its label holds its place in the schedule, its
+# signal is never used (SAP section 2, 2026-12-23), in endpoint 6 either.
+INTERRUPTED = "recording:interrupted"
+# Two more flags of the feature step that only endpoints 5 and 15 read: the IMU could
+# not say whether there was motion, and the window is not wholly inside the time since
+# MCU start over which the ECG-PPG offset was checked (added 2026-12-23).
+MOTION_UNKNOWN = "motion:not_evaluable"
+OUTSIDE_TIME_SPAN = "time:outside_checked_span"
 # SAP section 9, rule 3 of the sample-size choice: at least 15 eligible subjects.
 # Fewer still runs, but the report carries a warning.
 MIN_ELIGIBLE = 15
@@ -190,7 +200,9 @@ def _date(text, what):
 def apply_adjudication(rows, table, site_utc_offset):
     """Session identity from the adjudication table (SAP section 2, decided
     2026-11-27), applied before anything else. ``table``: rows of
-    ``ADJUDICATION_COLUMNS``, one per (subject_id, recording), decided by two
+    ``ADJUDICATION_COLUMNS``, one per (subject_id, raw_session_id, recording): the
+    app names the recordings of both sessions ``cal1``, ``meas1``, ... (session added
+    to the key 2026-12-23). Decided by two
     reviewers before any result was seen. ``keep`` leaves the session, ``remap``
     sets it to the other of S001/S002, ``extra_visit`` and ``quarantine`` take the
     recording out of every RQ1 model and endpoint (reported). Every non-SYNTHETIC
@@ -205,8 +217,8 @@ def apply_adjudication(rows, table, site_utc_offset):
         missing = [c for c in ADJUDICATION_COLUMNS if c not in e]
         if missing:
             raise ValueError(f"Adjudication row {n}: missing columns {missing}")
-        key = (e["subject_id"], e["recording"])
-        for column in ("subject_id", "recording", "evidence"):
+        key = (e["subject_id"], e["raw_session_id"], e["recording"])
+        for column in ("subject_id", "raw_session_id", "recording", "evidence"):
             if not str(e[column]).strip():
                 raise ValueError(f"Adjudication row {n}: {column} is empty")
         _date(e["visit_date_local"], f"Adjudication row {n}: visit_date_local")
@@ -233,7 +245,7 @@ def apply_adjudication(rows, table, site_utc_offset):
     pilots = {row.get("subject_id") for row in rows if flag01(row, "pilot")}
     kept, used, dropped = [], set(), {d: 0 for d in DISPOSITIONS}
     for row in rows:
-        key = (row.get("subject_id"), row.get("recording"))
+        key = (row.get("subject_id"), row.get("session_id"), row.get("recording"))
         e = entries.get(key)
         if e is None:
             if row.get("source_type") == "SYNTHETIC":
@@ -242,10 +254,6 @@ def apply_adjudication(rows, table, site_utc_offset):
             raise ValueError(f"Cuff {row.get('subject_id')}/{row.get('session_id')}/"
                              f"{row.get('event_id')}: recording {row.get('recording')!r} "
                              "is not in the session adjudication table")
-        if e["raw_session_id"] != row.get("session_id"):
-            raise ValueError(f"Recording {key}: the adjudication table says raw session "
-                             f"{e['raw_session_id']!r}, the feature table "
-                             f"{row.get('session_id')!r}")
         start = _start_time(row)
         if start is not None and start.astimezone(site).date() != _date(
                 e["visit_date_local"], "visit_date_local"):
@@ -258,12 +266,12 @@ def apply_adjudication(rows, table, site_utc_offset):
             kept.append({**row, "session_id": e["adjudicated_session_id"],
                          "raw_session_id": e["raw_session_id"],
                          **({"pilot": 1} if row.get("subject_id") in pilots else {})})
-    by_disposition = {d: sorted(f"{s}|{r}" for (s, r), e in entries.items()
+    by_disposition = {d: sorted("|".join(key) for key, e in entries.items()
                                 if e["disposition"] == d) for d in DISPOSITIONS}
     return kept, {"version": ADJUDICATION_VERSION, "recordings": by_disposition,
                   "rows_by_disposition": dropped,
-                  "entries_without_rows": sorted(f"{s}|{r}" for s, r in entries
-                                                 if (s, r) not in used)}
+                  "entries_without_rows": sorted("|".join(key) for key in entries
+                                                 if key not in used)}
 
 
 REPEAT_COLUMNS = ("repeat_of_event_id", "repeat_reason")
@@ -432,7 +440,7 @@ def prepare(rows, config, selection="first_valid", window_check=True):
             "start": _start_time(raw),
             "ecg_ok": _finite(raw.get("ecg_hr_bpm")),
             "pat_ok": _finite(raw.get("pat_ms")),
-            "flags": flags, "led_ok": LED_NOT_LOCKED not in flags,
+            "flags": flags, "led_ok": LED_NOT_LOCKED not in flags, "calibrates": False,
             "bp": np.array([float(raw[LABELS[t]]) if valid else np.nan for t in TARGETS]),
             "raw": {name: derive(raw, name) for name in names},
         })
@@ -467,6 +475,8 @@ def prepare(rows, config, selection="first_valid", window_check=True):
             excluded[s] = ("session1_m0_led_not_locked" if m0
                            else "no_valid_session1_m0")
             continue
+        for c in cal:
+            c["calibrates"] = True
         bp0 = np.mean([c["bp"] for c in cal], axis=0)
         feat0 = {}
         # BP0 uses every valid session-1 M0 cuff; each feature baseline uses those
@@ -509,11 +519,14 @@ def prepare(rows, config, selection="first_valid", window_check=True):
     eligible = [s for s in subjects if s not in excluded]
     for c in cuffs:
         c["eligible"] = c["subject"] in eligible
-        c["in_main"] = (c["eligible"] and c["session"] >= 2 and c.get("main_ok", False)
-                        and not c["led_session"])
         c["trainable"] = c["eligible"] and c.get("main_ok", False) and not c["led_session"]
+        c["in_main"] = c["trainable"] and c["session"] >= 2
+        # The maneuver cuffs of session 1 are predicted in the same folds, for endpoint 8.
+        c["same_session"] = (c["trainable"] and c["session"] == 1
+                             and c["phase"] in MANEUVERS)
+        c["predicted"] = c["in_main"] or c["same_session"]
     return {"cuffs": cuffs, "subjects": subjects, "eligible": eligible,
-            "excluded": excluded, "names": names,
+            "excluded": excluded, "pilots": pilots, "names": names,
             "calibration_counts": calibration_counts,
             "led_readjusted_sessions": sorted(f"{s}|S{k:03d}" for s, k in readjusted),
             "slots": slots, "session_windows": windows, "selection": selection,
@@ -575,8 +588,8 @@ def phase_mean(train, test, target, by_phase=True, use_median=False):
 
 def _fold_predictions(prep, config, eval_key="in_main"):
     """Predictions of every model for every evaluated cuff, LOSO over eligible
-    subjects; ``eval_key`` picks the evaluated cuffs (``in_main`` or an endpoint
-    set).
+    subjects; ``eval_key`` picks the evaluated cuffs: ``in_main``, ``predicted`` (with
+    the cuffs of endpoint 8, which change nothing of the fit) or an endpoint set.
 
     A model outside the main comparison (PAT-only, ablation, the endpoint 10
     models) that cannot be fitted in a fold (a constant column, say) has no
@@ -616,7 +629,7 @@ def _fold_predictions(prep, config, eval_key="in_main"):
                 preds[name] = values
             preds["phase_mean"], empty = phase_mean(train, test, ti)
             for p in empty:
-                empty_phase[target][p] += 1
+                empty_phase[target][p] += any(c["in_main"] and c["phase"] == p for c in test)
             preds["phase_median"], _ = phase_mean(train, test, ti, use_median=True)
             preds["constant"], _ = phase_mean(train, test, ti, by_phase=False)
             for name, values in preds.items():
@@ -708,23 +721,47 @@ def check_delta_settings(config):
                              f"the cap, {cap} mmHg (SAP section 8)")
 
 
-def analyze(rows, config):
-    """Full SAP v1 analysis; returns a JSON-ready report."""
+def analyze(rows, config, people=None, planned=None):
+    """Full SAP v1 analysis; returns a JSON-ready report. ``people``: what session 1
+    says of each subject (``session_index.participants``), for endpoint 16 and the
+    description of the subjects. ``planned``: the planned-visit log
+    (``session_index.read_planned_visits``), to count what was not measured.
+    ``cuff_predictions`` holds one row per cuff and outcome, for the figures of SAP
+    section 11 and the CSV of the run."""
     check_delta_settings(config)
     prep = prepare(rows, config)
-    main = _core(prep, config)
-    n = len(prep["eligible"])
+    # One LOSO loop: the main result, endpoints 1, 2, 4 and 8 to 11, the agreement, the
+    # figures and the table of predictions all read these.
+    folds = _fold_predictions(prep, config, "predicted")
+    preds = folds[0]
     report = {"version": VERSION, "config_version": config["version"],
-              "subjects": {"total": len(prep["subjects"]), "eligible": n,
-                           "excluded": prep["excluded"],
-                           "min_eligible_sap": MIN_ELIGIBLE,
-                           "below_min_eligible": n < MIN_ELIGIBLE},
-              "warnings": ([f"Only {n} eligible subjects, below the {MIN_ELIGIBLE} of SAP "
-                            "section 9; the CIs do not hold their level"]
-                           if n < MIN_ELIGIBLE else []),
-              "counts": _counts(prep), "main": main, "secondary": {}}
-    report["secondary"] = _secondary(rows, prep, config, main)
+              **data_report(prep, planned), "main": _core(prep, config, folds),
+              "secondary": _secondary(rows, prep, config, folds, people)}
+    report["secondary"]["8_rq2b"] = _same_vs_other_session(prep, preds, config)
+    report["bland_altman"] = _bland_altman(prep, preds, config)
+    report["cuff_predictions"] = (
+        _cuff_predictions(prep, preds, "main", lambda c: c["in_main"])
+        + _cuff_predictions(prep, preds, "session1_maneuver", lambda c: c["same_session"]))
+    report["participants"] = None if people is None else {
+        "all": _participants(people, _not_pilots(prep, people)),
+        "eligible": _participants(people, prep["eligible"])}
     return report
+
+
+def data_report(prep, planned=None):
+    """The part of the report on the data themselves: subjects, cuffs, flags and planned
+    visits. Of a reading it uses only whether there is one, so the label-blind trial run
+    (scripts/rq1_trial_run.py) writes the same."""
+    n = len(prep["eligible"])
+    return {"subjects": {"total": len(prep["subjects"]), "eligible": n,
+                         "excluded": prep["excluded"],
+                         "min_eligible_sap": MIN_ELIGIBLE,
+                         "below_min_eligible": n < MIN_ELIGIBLE},
+            "warnings": ([f"Only {n} eligible subjects, below the {MIN_ELIGIBLE} of SAP "
+                          "section 9; the CIs do not hold their level"]
+                         if n < MIN_ELIGIBLE else []),
+            "counts": {**_counts(prep), "flags": _flag_counts(prep),
+                       "planned": None if planned is None else _planned(prep, planned)}}
 
 
 def main_decision(upper):
@@ -759,11 +796,12 @@ def _main_contrasts(maes, full, base, eligible, counts, method):
     return out
 
 
-def _core(prep, config):
+def _core(prep, config, folds=None):
+    """The main result; ``folds``: what ``_fold_predictions`` gave, when already run."""
     eligible = prep["eligible"]
     if len(eligible) < 3:
         raise ValueError("At least three eligible subjects are needed for LOSO and CIs")
-    preds, empty_phase, failures = _fold_predictions(prep, config)
+    preds, empty_phase, failures = folds or _fold_predictions(prep, config)
     comparison = config["comparison"]
     full, base = comparison["full"], comparison["base"]
     boot = config["bootstrap"]
@@ -984,6 +1022,53 @@ def _counts(prep):
             "session_windows": prep["session_windows"]}
 
 
+def _flag_counts(prep):
+    """Labelled cuffs of everyone who is not a pilot, with those that carry each flag and
+    those without PAT, by session and phase and by subject (SQI v1 section 7). The
+    excluded subjects are in: a poor signal is a reason to be excluded."""
+    out = {"by_phase": {}, "by_subject": {}}
+    for c in prep["cuffs"]:
+        if c["valid"] and c["subject"] not in prep["pilots"]:
+            for table, key in (("by_phase", f"S{c['session']:03d}|{c['phase']}"),
+                               ("by_subject", c["subject"])):
+                entry = out[table].setdefault(key, {"cuffs": 0, "without_pat": 0, "flags": {}})
+                entry["cuffs"] += 1
+                entry["without_pat"] += not c["pat_ok"]
+                for flag in sorted(c["flags"]):
+                    entry["flags"][flag] = entry["flags"].get(flag, 0) + 1
+    return out
+
+
+def _planned(prep, planned):
+    """Visits and cuffs planned against those measured, for everyone who is not a pilot
+    (SAP sections 4, 10 and 13; added 2026-12-23): a visit or a cuff that never took
+    place has no row in the feature tables. ``planned`` comes from
+    ``session_index.check_planned_visits``. ``pressed``: scheduled cuffs pressed, also
+    when stopped before a result; ``labelled``: slots with a chosen label."""
+    visits = {s: {"planned": 0, "missed": 0} for s in ("S001", "S002")}
+    cuffs = {f"{s}|{p}": dict.fromkeys(("planned", "planned_in_missed_visits", "pressed",
+                                        "labelled"), 0) for s in visits for p in PHASES}
+    missed = []
+    for (subject, session), row in sorted(planned.items()):
+        if row["pilot"]:
+            continue
+        lost = row["outcome"] == "missed"
+        visits[session]["planned"] += 1
+        visits[session]["missed"] += lost
+        if lost:
+            missed.append({"subject_id": subject, "session_id": session,
+                           "reason": row["reason"]})
+        for p in PHASES:
+            cuffs[f"{session}|{p}"]["planned"] += row[p.lower()]
+            cuffs[f"{session}|{p}"]["planned_in_missed_visits"] += row[p.lower()] * lost
+            cuffs[f"{session}|{p}"]["pressed"] += row["pressed"][p]
+    for chain in prep["slots"]:
+        if chain[0]["subject"] not in prep["pilots"]:
+            entry = cuffs[f"S{chain[0]['session']:03d}|{chain[0]['phase']}"]
+            entry["labelled"] += any(c["selected"] for c in chain)
+    return {"visits": visits, "missed_visits": missed, "cuffs": cuffs}
+
+
 def _repeat_counts(prep):
     """SAP sections 2 and 3 (decided 2026-11-27): repeats by reason and phase,
     valid attempts not chosen for their slot, and slots without a label by phase
@@ -1021,42 +1106,59 @@ def _rerun(rows, config, keep, main_cuffs, main_prep=None, **options):
     ``main_prep`` the slots whose chosen attempt differs from the main analysis
     are reported (SAP section 3, endpoints 12-14)."""
     sub = [r for r in rows if keep(r)]
+    info = {"rows_dropped": len(rows) - len(sub)}
     try:
         prep = prepare(sub, config, **options)
+        info.update(eligible_subjects=len(prep["eligible"]), excluded=prep["excluded"])
         out = _core(prep, config)
     except ValueError as exc:
-        return {"rows_dropped": len(rows) - len(sub), "not_computed": str(exc)}
+        return {**info, "not_computed": str(exc)}
     kept = sum(c["in_main"] for c in prep["cuffs"])
     changed = {}
     if main_prep is not None:
         before, after = _chosen(main_prep), _chosen(prep)
         changed = {k: (before.get(k), after.get(k)) for k in before.keys() | after.keys()
                    if before.get(k) != after.get(k)}
-    return {"rows_dropped": len(rows) - len(sub), "main_cuffs": kept,
+    return {**info, "main_cuffs": kept,
             "main_cuffs_change": kept - main_cuffs,
-            "eligible_subjects": len(prep["eligible"]),
-            "excluded": prep["excluded"],
             "slots_changed": len(changed),
             "subjects_with_changed_slots": sorted({k[0] for k in changed}),
             "slots_without_label_by_phase": _repeat_counts(prep)[
                 "slots_without_label_by_phase"], **out}
 
 
-def _filtered(prep, config, drop, main_cuffs):
-    """Endpoints 5 and 7 (SAP section 3, rule of 2026-11-14): BP0, the feature
+def _abs_delta_bp(cuffs):
+    """Median and quartiles of |delta BP| (mmHg) of ``cuffs``, by target."""
+    out = {}
+    for ti, target in enumerate(TARGETS):
+        values = [abs(c["delta_bp"][ti]) for c in cuffs]
+        out[target] = {"cuffs": len(values), "quartiles": [
+            float(q) for q in np.percentile(values, (25, 50, 75))] if values else None}
+    return out
+
+
+def _filtered(prep, config, drop, main_cuffs, left_out=()):
+    """Endpoints 5, 7 and 15 (SAP section 3, rule of 2026-11-14): BP0, the feature
     baseline and eligibility stay those of the main analysis; the cuffs ``drop``
     selects leave both the training and the evaluated sets, then the folds are
-    refitted. A subject left without evaluated cuffs has no d_s here (reported)."""
+    refitted. A subject left without evaluated cuffs has no d_s here (reported).
+    ``left_out``: subjects who leave with every cuff (endpoint 15). The |delta BP| of
+    the evaluated cuffs that left and stayed say whether the filter takes the large
+    changes away (SQI v1 section 7)."""
     cuffs = [dict(c) for c in prep["cuffs"]]
     flagged = from_training = from_evaluation = 0
+    gone, stayed = [], []
     for c in cuffs:
-        if drop(c):
+        out = c["subject"] in left_out or drop(c)
+        if c["in_main"]:
+            (gone if out else stayed).append(c)
+        if out:
             flagged += 1
             from_training += bool(c["trainable"])
             from_evaluation += bool(c["in_main"])
             c["in_main"] = c["trainable"] = False
     remaining = {c["subject"] for c in cuffs if c["in_main"]}
-    lost = [s for s in prep["eligible"] if s not in remaining]
+    lost = [s for s in prep["eligible"] if s not in remaining and s not in left_out]
     sub = {**prep, "cuffs": cuffs, "eligible": [s for s in prep["eligible"] if s in remaining]}
     main_per = {}
     for c in prep["cuffs"]:
@@ -1072,7 +1174,9 @@ def _filtered(prep, config, drop, main_cuffs):
             "dropped_from_evaluation": from_evaluation,
             "calibration": "main_analysis", "n_evaluated_subjects": n,
             "below_min_eligible": n < MIN_ELIGIBLE,
+            "subjects_left_out": sorted(left_out),
             "subjects_without_evaluated_cuffs": lost,
+            "abs_delta_bp": {"left": _abs_delta_bp(gone), "stayed": _abs_delta_bp(stayed)},
             "evaluated_cuffs_by_subject": {s: [kept_per.get(s, 0), n]
                                            for s, n in sorted(main_per.items())}}
     try:
@@ -1083,10 +1187,37 @@ def _filtered(prep, config, drop, main_cuffs):
     return {**info, "main_cuffs": kept, "main_cuffs_change": kept - main_cuffs, **out}
 
 
-def _secondary(rows, prep, config, main):
-    """Secondary endpoints of SAP section 3 (descriptive, not confirmatory)."""
+def _not_pilots(prep, people):
+    """Everyone who is not a pilot, also a person whose visits hold no cuff."""
+    pilots = prep["pilots"] | {s for s, p in people.items() if p.get("pilot")}
+    return sorted((set(prep["subjects"]) | set(people)) - pilots)
+
+
+def _participants(people, subjects):
+    """Who the subjects are (SAP section 2, what is reported; decided 2026-12-23):
+    ranges and counts from the session-1 indexes, no value of a single person."""
+    told = [people.get(s, {}) for s in subjects]
+    known = {s: p for s, p in zip(subjects, told) if "sex" in p}
+    out = {"n": len(subjects), "without_record": sorted(set(subjects) - set(known))}
+    for name in ("age_years", "arm_circumference_cm"):
+        values = [float(p[name]) for p in known.values() if _finite(p.get(name))]
+        out[name] = {"n": len(values), "min": min(values), "median": float(np.median(values)),
+                     "max": max(values), "mean": float(np.mean(values)),
+                     "sd": _sd(values)} if values else None
+    for name in ("sex", "handedness", "cuff_size"):
+        values = [str(p.get(name)) for p in known.values()]
+        out[name] = {v: values.count(v) for v in sorted(set(values))}
+    # Two arms were compared or not, whatever else the record holds (endpoint 16).
+    out["interarm_diff"] = sum(p.get("interarm_diff") is True for p in told)
+    out["interarm_not_known"] = sum(p.get("interarm_diff") is None for p in told)
+    return out
+
+
+def _secondary(rows, prep, config, folds, people=None):
+    """Secondary endpoints of SAP section 3 (descriptive, not confirmatory). ``folds``:
+    ``_fold_predictions`` of the main analysis."""
     full, base = config["comparison"]["full"], config["comparison"]["base"]
-    preds, _, failures = _fold_predictions(prep, config)
+    preds, _, failures = folds
     out = {}
     for target in TARGETS:
         ti = TARGETS.index(target)
@@ -1146,10 +1277,16 @@ def _secondary(rows, prep, config, main):
     main_cuffs = sum(c["in_main"] for c in prep["cuffs"])
     out["5_sqi_filtered"] = _filtered(prep, config, lambda c: bool(exclusion & c["flags"]),
                                       main_cuffs)
+    # SQI v1 section 5: a second time without the cuffs whose motion is not known.
+    stricter = exclusion | {MOTION_UNKNOWN}
+    out["5_sqi_filtered_motion_known"] = _filtered(
+        prep, config, lambda c: bool(stricter & c["flags"]), main_cuffs)
     # Endpoint 6 also takes back the cuffs measured without the locked LED codes,
-    # in the calibration too (amended 2026-11-15).
+    # in the calibration too (amended 2026-11-15), but not those of an interrupted
+    # recording: their label would enter BP0 with no signal behind it.
     out["6_with_led_readjusted"] = _rerun(
-        [{**r, "led_readjusted": 0, "flags": _without(r.get("flags"), LED_NOT_LOCKED)}
+        [{**r, "led_readjusted": 0, "flags": r.get("flags") if INTERRUPTED in str(
+            r.get("flags")).split(";") else _without(r.get("flags"), LED_NOT_LOCKED)}
          for r in rows], config, lambda r: True, main_cuffs)
     out["7_without_safety_stops"] = _filtered(prep, config, lambda c: c["safety_stop"],
                                               main_cuffs)
@@ -1161,19 +1298,145 @@ def _secondary(rows, prep, config, main):
     out["13_motion_repeat"] = _rerun(rows, config, lambda r: True, main_cuffs, prep,
                                      selection="motion_repeat")
     # Every timing deviation is reported; only the subjects the window alone
-    # excluded are taken back (a pilot outside the window stays out).
+    # excluded are taken back (a pilot outside the window stays out, and so does who
+    # fails session 2 as well).
     outside = {s: w for s, w in prep["session_windows"].items() if not w["inside"]}
-    back = sorted(s for s, why in prep["excluded"].items()
-                  if why == "session2_outside_window")
+    with_them = _rerun(rows, config, lambda r: True, main_cuffs, prep, window_check=False)
+    back = sorted(set(prep["excluded"]) - set(with_them["excluded"]))
     low, _ = config["session2_window_days"]
     out["14_with_session2_outside_window"] = {
         "timing_deviations": {s: w["days"] for s, w in sorted(outside.items())},
         "readmitted": back,
         "readmitted_early": [s for s in back if outside[s]["days"] < low],
-        "readmitted_late": [s for s in back if outside[s]["days"] >= low],
-        **_rerun(rows, config, lambda r: True, main_cuffs, prep, window_check=False)}
-    out["8_rq2b"] = {"not_computed": "RQ2b same- vs other-session is not part of v1"}
+        "readmitted_late": [s for s in back if outside[s]["days"] >= low], **with_them}
+    # Endpoint 15 (decided 2026-12-10): only windows inside the checked time span. A
+    # person with a calibration window outside it leaves as a whole, since a feature
+    # baseline from part of the M0 cuffs would not match BP0.
+    out["15_checked_time_span"] = _filtered(
+        prep, config, lambda c: OUTSIDE_TIME_SPAN in c["flags"], main_cuffs,
+        {c["subject"] for c in prep["cuffs"]
+         if c["eligible"] and c["calibrates"] and OUTSIDE_TIME_SPAN in c["flags"]})
+    # Endpoint 16 (decided 2026-12-23) leaves out the people whose two arms differed at
+    # screening; an unknown difference is no flag, the person stays and is counted.
+    if people is None:
+        out["16_without_interarm_diff"] = {"not_computed": "no session indexes given"}
+    else:
+        flagged = {s for s, p in people.items() if p["interarm_diff"] is True}
+        out["16_without_interarm_diff"] = {
+            "subjects_left_out": len(flagged & set(_not_pilots(prep, people))),
+            "eligible_left_out": len(flagged & set(prep["eligible"])),
+            "eligible_not_known": sum(people.get(s, {}).get("interarm_diff") is None
+                                      for s in prep["eligible"]),
+            **_rerun(rows, config, lambda r: r["subject_id"] not in flagged, main_cuffs,
+                     prep)}
     return out
+
+
+def _same_vs_other_session(prep, preds, config):
+    """Endpoint 8 (RQ2b; docs/research_questions_v0.1.md section 5.B; coded 2026-12-23):
+    the error on the maneuver cuffs (M1, M2) of the calibration session against that of
+    the later sessions, every delta from the same BP0. ``preds`` are those of the main
+    folds: the session-1 cuffs of the held-out person are only predicted.
+
+    Per person and set, the MAE of each maneuver, then their equal-weight mean over the
+    maneuvers the person has in both sets, so e_s = MAE_s(other) - MAE_s(same) does not
+    grow because the harder maneuver is more frequent later. ``pooled_cuffs`` takes the
+    cuffs as they are, so it also holds that change of mix; ``both_maneuvers`` keeps the
+    people with M1 and M2 in both sets."""
+    models = ("zero_change", config["comparison"]["base"], config["comparison"]["full"])
+    cuffs = {s: {k: {p: [] for p in MANEUVERS} for k in ("same", "other")}
+             for s in prep["eligible"]}
+    for c in prep["cuffs"]:
+        if c["predicted"] and c["phase"] in MANEUVERS:
+            cuffs[c["subject"]]["same" if c["same_session"] else "other"][
+                c["phase"]].append(c)
+    shared = {s: [p for p in MANEUVERS if sets["same"][p] and sets["other"][p]]
+              for s, sets in cuffs.items()}
+    groups = {"by_maneuver": {s: ps for s, ps in shared.items() if ps},
+              "both_maneuvers": {s: ps for s, ps in shared.items()
+                                 if len(ps) == len(MANEUVERS)},
+              **{f"phase_{p}": {s: [p] for s, ps in shared.items() if p in ps}
+                 for p in MANEUVERS}}
+    out = {"confirmatory": False,
+           "cuffs": {k: {p: sum(len(sets[k][p]) for sets in cuffs.values())
+                         for p in MANEUVERS} for k in ("same", "other")},
+           "cuffs_of_shared_maneuvers": {
+               k: {p: sum(len(cuffs[s][k][p]) for s, ps in shared.items() if p in ps)
+                   for p in MANEUVERS} for k in ("same", "other")},
+           "subjects_without_shared_maneuver": [s for s, ps in shared.items() if not ps]}
+    for ti, target in enumerate(TARGETS):
+        out[target] = {}
+        for model in models:
+            errors = {s: {k: {p: [abs(preds[(target, model)][id(c)] - c["delta_bp"][ti])
+                                  for c in sets[k][p]] for p in MANEUVERS}
+                          for k in ("same", "other")} for s, sets in cuffs.items()}
+            entry = {}
+            for name, members in groups.items():
+                maes = {s: [float(np.mean([np.mean(errors[s][k][p]) for p in ps]))
+                            for k in ("same", "other")] for s, ps in members.items()}
+                entry[name] = _session_difference(maes, config)
+            entry["pooled_cuffs"] = _session_difference(
+                {s: [float(np.mean(e["M1"] + e["M2"])) for e in (sets["same"], sets["other"])]
+                 for s, sets in errors.items()
+                 if all(e["M1"] + e["M2"] for e in sets.values())}, config)
+            out[target][model] = entry
+    return out
+
+
+def _session_difference(maes, config):
+    """Summary of e_s = other - same and of both MAEs over ``maes`` {subject: [MAE same,
+    MAE other]}, with the CI of SAP section 5 at 95 % on the same draws (None below three
+    people)."""
+    if not maes:
+        return {"n_subjects": 0}
+    same, other = np.array(list(maes.values())).T
+    e = other - same
+    counts = draw_counts(config["bootstrap"]["draws"], len(e),
+                         np.random.default_rng(config["bootstrap"]["seed"]))
+    ci, ci_same, ci_other = (_ci(v, counts, 0.95, config["ci_method"]) if len(v) >= 3
+                             else None for v in (e, same, other))
+    return {"n_subjects": len(e), "mae_same_session": float(same.mean()),
+            "mae_other_session": float(other.mean()), "mean_e": float(e.mean()),
+            "ci_95": ci, "ci_95_same_session": ci_same, "ci_95_other_session": ci_other,
+            "per_subject": dict(zip(maes, e.tolist()))}
+
+
+def _bland_altman(prep, preds, config):
+    """SAP section 11, descriptive: limits of agreement for repeated measurements of the
+    two models of the main comparison on the main set, with the subject draws of
+    section 5."""
+    boot = config["bootstrap"]
+    counts = draw_counts(boot["draws"], len(prep["eligible"]),
+                         np.random.default_rng(boot["seed"]))
+    out = {}
+    for ti, target in enumerate(TARGETS):
+        out[target] = {}
+        for model in (config["comparison"]["base"], config["comparison"]["full"]):
+            errors = {s: [] for s in prep["eligible"]}
+            for c in prep["cuffs"]:
+                if c["in_main"]:
+                    errors[c["subject"]].append(
+                        preds[(target, model)][id(c)] - c["delta_bp"][ti])
+            out[target][model] = agreement(list(errors.values()), counts)
+    return out
+
+
+def _cuff_predictions(prep, preds, cuff_set, select):
+    """One row per selected cuff and outcome: the reference delta BP and what each model
+    predicted (None without a prediction)."""
+    rows = []
+    for ti, target in enumerate(TARGETS):
+        models = [m for t, m in preds if t == target]
+        for c in prep["cuffs"]:
+            if select(c):
+                values = {m: preds[(target, m)].get(id(c), np.nan) for m in models}
+                rows.append({"subject_id": c["subject"], "session_id": f"S{c['session']:03d}",
+                             "event_id": c["event_id"], "phase": c["phase"],
+                             "cuff_set": cuff_set, "target": target,
+                             "delta_bp_mmhg": float(c["delta_bp"][ti]),
+                             **{m: float(v) if np.isfinite(v) else None
+                                for m, v in values.items()}})
+    return rows
 
 
 def _endpoint_10(prep, preds, target, models, config, failures, main_set):

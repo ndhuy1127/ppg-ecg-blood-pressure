@@ -58,7 +58,8 @@ Giao diện giữa ingest, mốc/PAT và phân tích RQ1. Code:
 trục thời gian ECG đường thẳng, PPG theo đoạn 10 s; v1 vẫn chạy với đường thẳng. Sửa 2026-12-06:
 trục ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng rồi mới ghi vào config; kế hoạch đo
 đồng bộ mục 9, "Sửa đổi 2026-12-06"). Cách chạy và giới hạn ở
-[device_session_pipeline.md](protocol/device_session_pipeline.md).
+[device_session_pipeline.md](protocol/device_session_pipeline.md). Mục 4.7 và 4.8 (thêm 2026-12-23)
+là hai file do người viết, không phải output của ingest: sổ lịch đo dự kiến và thông tin buổi.
 
 ### 4.1. Đầu vào và nơi ghi
 
@@ -87,6 +88,15 @@ trục ECG theo đoạn 300 s hoặc 60 s, chọn trên một lượt riêng r�
   (`pat:upstream_delay_unknown`). Với mốc FIFO, L của ECG và PPG chỉ được ghi sau khi loạt xác
   nhận của kế hoạch đo đồng bộ mục 11.9 đạt (Packet Schema V0.2, ghi chú đầu mục 7, chốt
   2026-12-06).
+- L chỉ đúng với bo, bản dựng firmware, thanh ghi, nguồn mốc và mô hình trục thời gian lúc đo L. Khối
+  `latency_setup` của config ghi lại các điều kiện đó; ingest so từng bản ghi thiết bị và từng cửa sổ.
+  Cửa sổ khác một điểm mang cờ `pat:latency_setup_differs` và không có PAT; đặc trưng PPG và nhãn vẫn
+  giữ (thêm 2026-12-23; Packet Schema V0.2 mục 7). Dòng LED không nằm trong điều kiện.
+- **Cửa sổ mang cờ đó dùng thời gian chưa trừ L**, cả khi tính đặc trưng lẫn ở `window_samples.csv`.
+  `latency_l_us` của `timebase.csv` là L của metadata, đã trừ ở các cửa sổ không mang cờ.
+- `checked_time_span` của config là đoạn [602,04; 4 202,04) s trên đồng hồ MCU, tức đoạn đã kiểm độ
+  lệch ECG–PPG. Cửa sổ của bản ghi thiết bị không nằm trọn trong đoạn đó mang cờ
+  `time:outside_checked_span`; cờ này chỉ dùng cho endpoint 15 ([SAP v1](protocol/sap_v1.md) mục 3).
 - `timebase.csv`: `device_session_id, channel, chain_id, n_anchors, a_us, b_us, fs_hz,
   residual_sd_us, residual_block_max_us, anchor_source, nominal_rate, latency_l_us`. Chuỗi chỉ có
   một mốc dùng tốc độ danh định (`nominal_rate = True`, cờ `single_anchor_nominal_rate`).
@@ -121,13 +131,25 @@ pilot, note`
 - `led_readjusted`, `pilot` (thêm 2026-11-13, duyệt 2026-11-14): 0 hoặc 1, **giống nhau trên mọi dòng**
   của một nhật ký (một nhật ký là một buổi của một người); ingest từ chối nếu khác. `led_readjusted`
   = 1 khi buổi đó chỉnh lại mã LED (protocol 6.1, "Buổi sau lệch thang"). `pilot` = 1 khi người
-  này làm pilot (SAP mục 1–2). Lý do điền ở nhật ký cuff, không ở metadata phiên của logger:
+  này làm pilot (SAP mục 1–2). Từ 2026-12-23, `pilot` lấy từ lựa chọn bắt buộc lúc chuẩn bị buổi và
+  phải giống nhau ở hai buổi (mục 4.8). Lý do điền ở nhật ký cuff, không ở metadata phiên của logger:
   metadata được viết lúc bắt đầu ghi, trước khi biết buổi có phải chỉnh LED hay không; nhật ký cuff
   được điền trong và sau buổi, cùng chỗ với các thông tin khác của buổi.
 - Ba cột `*_event_ordinal` là `event_ordinal` của sự kiện mã 1, 4, 2 trong `decode.json`, do
   người vận hành điền sau buổi. Ingest từ chối khi ordinal không có hoặc sai mã. `t0` bắt buộc;
   thiếu `cuff_end` thì gắn cờ `cuff_end_missing`; M1/M2 thiếu mốc pha thì `phase_mark_missing`.
 - `recording` là tên thư mục bản ghi; một buổi nhiều bản ghi dùng chung một nhật ký.
+- **Thứ tự sự kiện (thêm 2026-12-23).** Các dòng theo thứ tự đã đo, và ordinal phải theo đúng thứ tự
+  đó: `t0` của lượt sau đứng sau `cuff_end` của lượt trước, mốc pha đứng giữa hai `t0`, `cuff_end` đứng
+  sau `t0` của chính nó. Ứng dụng kiểm trước khi khóa, để hai lượt không bị ghép nhầm tín hiệu của nhau.
+  Từ 2026-12-24 ứng dụng so thêm với nhật ký buổi: không nhận `t0` đã bị đánh dấu nhầm hay không được
+  gán trong buổi, sự kiện của lượt khác, và mã 4 của nút khác.
+- **Sửa sau buổi (thêm 2026-12-23).** Chỉ sửa bằng lệnh sửa của ứng dụng, theo phiếu giấy, với mã của
+  hai người khác nhau: người sửa và người đối chiếu phiếu. Nhật ký buổi ghi giá trị cũ, giá trị mới, lý
+  do, hai mã và giờ, rồi ghi lại hash của file mới. Nó ghi thêm lúc sửa đã có lần ingest nào bắt đầu
+  chưa, đã có chỉ mục buổi nào chưa, và vị trí nào đổi lượt được chọn làm nhãn. File bị sửa ngoài đường
+  này thì ứng dụng và lần chạy RQ1 từ chối. Không thêm, xóa hay đổi thứ tự lượt đo. Mỗi lần sửa phải
+  ingest lại và sao lưu lại ([đặc tả ứng dụng](protocol/session_app_spec_v0.md) mục 10.3).
 
 **`cuff-log-v2` (chốt 2026-11-27, [SAP v1](protocol/sap_v1.md) mục 2; cài cùng ngày trong
 `session_ingest.read_cuff_log`, `device_session.py` từ chối v1 với dữ liệu người).** Giữ nguyên mọi
@@ -161,7 +183,9 @@ Thời lượng; theo kênh: tốc độ danh định, tốc độ ước lượ
 nhận, mất, tỷ lệ mất, mẫu nhận, mẫu mất đã đếm, số khoảng trống, packet bị cách ly, đếm bit
 STATUS (FIFO tràn, bộ đệm MCU tràn, lead-off, lỗi AFE, ALC tràn), L đã trừ chưa, offset khe; số
 sự kiện theo mã, số marker, số lần cuff theo `status`, `issue_counts` của logger, cờ của ingest,
-`ppg_led_lock`.
+`ppg_led_lock`. Thêm 2026-12-23: `latency_setup_problems` (các điểm khác với lúc đo L của bản ghi hay
+của bất kỳ cửa sổ nào, rỗng là không khác; từng cửa sổ ở `hardware_quality` của `cuff_features.json`) và
+`gyro_bias` (lần cuff M0 dùng làm lúc nghỉ, bias ba trục hay lý do không có).
 
 ### 4.6. Bảng đặc trưng theo lần cuff (`cuff_features.csv`)
 
@@ -189,8 +213,98 @@ pat_sqi_v2_median_ms, pat_n_valid, flags, source_type`
   lần cuff mang cờ này khỏi hiệu chuẩn, tập chính và tập học ([SAP v1](protocol/sap_v1.md) mục 2).
 - `pat_ms` là trung vị PAT hợp lệ của `pat-validity-v1`; `pat_sqi_v2_median_ms` là trung vị
   của cách ghép `features-sqi-v2`, giữ để so.
-- `flags`: cờ SQI v1 (mục 3.1, 3.3) và cờ cửa sổ, nối bằng `;`.
+- `flags`: cờ SQI v1 (mục 3.1, 3.2, 3.3) và cờ cửa sổ, nối bằng `;`. Giá trị đứng sau mỗi cờ (tỷ số
+  hướng QRS, trạng thái cử động cùng các đại lượng IMU, trạng thái mã LED) nằm trong
+  `cuff_features.json`.
 - `led_readjusted`, `pilot` (0/1) chép từ nhật ký cuff (mục 4.4; thêm 2026-11-13, duyệt 2026-11-14).
   Phân tích RQ1 bắt buộc hai cột này và `safety_stop` trên mọi dòng không phải SYNTHETIC; thiếu
   hay sai giá trị thì dừng, không mặc định 0. `led_readjusted` loại cả buổi đó (phiên ≥ 2) khỏi tập
   chính và tập học; `pilot` loại người đó (SAP mục 1–2).
+- **Bản ghi bị ngắt (thêm 2026-12-23).** Bản ghi không có manifest, hay có manifest không đọc được vì mất
+  điện lúc đang ghi, thì ingest chỉ tạo bảng nhãn: đủ các dòng cuff, cờ `recording:interrupted` và
+  `ppg:led_not_locked`, mọi ô đặc trưng trống. Tín hiệu không được dùng
+  ([SAP v1](protocol/sap_v1.md) mục 2). Manifest đọc được mà sai hash thì không phải bị ngắt: ingest dừng.
+
+`provenance.json` đi kèm mỗi bảng: SHA-256 của `raw.bin`, manifest, nhật ký cuff, config và từng file
+code; commit; version; SHA-256 của `cuff_features.csv` và `cuff_features.json`. Thêm 2026-12-23:
+`subject_id`, `session_id` (cho bảng không có dòng nào) và `interrupted`.
+
+**Chỉ mục buổi (`session-index-v2`, sửa 2026-12-23).** Mỗi thư mục buổi có `session_index.json`; sửa
+nhật ký rồi ingest lại thì có thêm `session_index_2.json`, `_3`..., bản cũ giữ nguyên và chỉ bản mới
+nhất được dùng. Chỉ mục ghi: người, buổi, SHA-256 của nhật ký cuff, danh sách `event_id`, từng lần
+ingest với SHA-256 của bảng, các bộ mã LED đã khóa (`led_locks`, thứ tự xanh, đỏ, hồng ngoại), pilot,
+thông tin người tham gia, kết quả đo hai tay, số vị trí đã bấm cuff theo pha (`slots_pressed`, đếm từ
+nhật ký buổi), các chỗ đã sửa và các bản ghi bị ngắt. Buổi dừng trước bản ghi đầu tiên, ví dụ ở lần đo
+sàng lọc, cũng có chỉ mục.
+
+- `corrections`: mỗi giá trị đã sửa một mục, gồm `event_id` (`*` là cả buổi), `column`, `old`, `new`,
+  `reason`, `by`, `checked_by`, `t_utc`, `after_ingest` (đúng khi lúc sửa đã có lần ingest nào bắt đầu,
+  kể cả lần hỏng giữa chừng; thêm 2026-12-24) và `index_revision` (số của chỉ mục mới nhất lúc sửa;
+  trống khi chưa có chỉ mục).
+- `label_changes`: mỗi vị trí đổi lượt được chọn làm nhãn vì một lần sửa một mục, gồm `slot` (lượt gốc
+  của vị trí), `old`, `new` (trống là không có lượt hợp lệ), `after_ingest`, `index_revision`, `t_utc`.
+
+`report.json` của RQ1 đếm hai mục này theo buổi (`session_indexes.corrections`), không chép giá trị. Lần
+chạy RQ1 từ chối khi:
+
+- thiếu bảng, thừa bảng, bảng của buổi khác, hay chỉ mục cũ;
+- `pilot` khác nhau giữa hai buổi, hay giữa bảng đặc trưng và chỉ mục;
+- hai bản ghi hay hai buổi thành cùng một phiên sau xét duyệt mã phiên;
+- hai buổi khác mã LED mà không có `led_readjusted`, so sau xét duyệt ([SAP v1](protocol/sap_v1.md)
+  mục 2).
+
+### 4.7. Sổ lịch đo dự kiến (`planned_visits.csv`, thêm 2026-12-23)
+
+Bảng đặc trưng chỉ có các lần cuff đã bấm. Buổi không diễn ra và lần cuff không bấm chỉ thấy được khi so
+với lịch dự kiến, nên nhóm giữ một sổ riêng. `run_rq1_analysis.py --planned-visits` bắt buộc với dữ
+liệu thật ([SAP v1](protocol/sap_v1.md) mục 10).
+
+CSV, UTF-8, cột đúng thứ tự:
+
+`subject_id, session_id, pilot, planned_date, m0, m1, m2, outcome, reason`
+
+- Mỗi người đúng hai dòng, S001 và S002, **ghi cả hai trước buổi 1**. Người bỏ giữa chừng vẫn còn dòng
+  S002.
+- `pilot`: 0 hoặc 1, giống nhau ở hai dòng và khớp với lựa chọn trong ứng dụng.
+- `planned_date`: ngày hẹn đầu tiên, dạng `YYYY-MM-DD`. Dời hẹn thì **không sửa ô này**; ghi ngày mới và
+  lý do vào `reason`.
+- `m0`, `m1`, `m2`: số lần cuff dự kiến của từng pha. `m0` luôn là 2; `m1`, `m2` là 1, hoặc 0 khi người
+  tham gia từ chối trước nghiệm pháp đó, và khi đó `reason` bắt buộc. M1, M2 bị bỏ trong buổi vì ngưỡng
+  an toàn thì **giữ số dự kiến**, để số lần mất được đếm. Lượt đo lại không tính vào đây.
+- `outcome`: `done` khi buổi đã bắt đầu thủ tục, kể cả bị dừng ở lần đo sàng lọc hay bị cách ly khi xét
+  duyệt mã phiên; `missed` khi buổi không bao giờ bắt đầu, và khi đó `reason` bắt buộc. Trong lúc thu
+  thì để trống; còn ô trống thì lần chạy RQ1 dừng.
+- Buổi thứ ba (hẹn lại sau khi phiên 2 bị dừng) không ghi vào sổ này.
+- `reason`: chữ tự do, không ghi tên, số điện thoại hay thông tin nhận dạng.
+
+File để ở `data/processed/planned_visits.csv` (Git bỏ qua), sao lưu cùng dữ liệu người. Lần chạy RQ1 so
+sổ với chỉ mục của các buổi đã đo, sau xét duyệt mã phiên. Nó dừng khi: buổi đã đo mà sổ không ghi `done`;
+buổi sổ ghi `done` mà không có chỉ mục; người pilot khác nhau; hay một pha có số vị trí đã bấm nhiều hơn
+dự kiến. Báo cáo ghi SHA-256 của sổ.
+
+### 4.8. Thông tin buổi (`visit.json`, `session-app-visit-v2`, 2026-12-23)
+
+Ứng dụng tạo file này một lần khi chuẩn bị buổi, trong thư mục buổi, và không bao giờ ghi đè. Muốn sửa
+thì dùng lệnh sửa có lưu vết (mục 4.4); giá trị đã sửa nằm ở nhật ký buổi và chỉ mục buổi.
+
+- `pilot`: người vận hành phải chọn, không có mặc định; buổi 2 phải giống buổi 1.
+- `participant`, chỉ ở buổi 1, chép từ phiếu sàng lọc: `age_years` (số nguyên, 18–35), `sex` (`male`,
+  `female`), `handedness` (`right`, `left`, `both`), `arm_circumference_cm` (chu vi bắp tay **phải**,
+  15–60 cm), `cuff_size` (chữ in trên vòng bít). Không ghi tên và ngày sinh.
+- Kết quả đo hai tay nằm ở nhật ký buổi: số đo từng tay, `sbp_difference_mmhg` và `interarm_diff` (đúng
+  khi hiệu SBP ≥ 10 mmHg), hoặc lý do không đo tay trái. Chỉ mục buổi chép kết quả này khi nó khớp hai
+  nhãn đã lưu, không thì để trống (sửa 2026-12-24).
+
+### 4.9. Dự đoán theo lần cuff của RQ1 (`cuff_predictions.csv`, thêm 2026-12-23)
+
+`run_rq1_analysis.py` ghi file này cạnh `report.json`, để vẽ lại hình hay tính lại bảng mà không phải chạy
+lại phân tích. Mỗi dòng là một lần cuff và một đầu ra:
+
+`subject_id, session_id, event_id, phase, cuff_set, target, delta_bp_mmhg`, rồi mỗi mô hình một cột.
+
+- `cuff_set`: `main` là tập phân tích chính (phiên 2); `session1_maneuver` là cuff M1, M2 phiên 1, chỉ
+  dùng cho RQ2b.
+- `target`: `SBP` hoặc `DBP`. `delta_bp_mmhg`: ΔBP tham chiếu so với BP₀.
+- Cột mô hình: ΔBP dự đoán ngoài fold (mmHg). Ô trống là mô hình đó không có dự đoán cho lần cuff này.
+
+File có mã người và huyết áp, nên thư mục kết quả để ngoài Git. SHA-256 của file nằm trong `report.json`.

@@ -113,6 +113,7 @@ def test_v2_equals_v1_when_timing_is_verified():
     v1 = extract_window(w, SignalConfig())
     v2 = extract_window(w, SignalConfig(), version="features-sqi-v2")
     assert v2["quality"].pop("pat_quality_unavailable") is None
+    assert v2["quality"].pop("ppg_width50_beat_count") == v1["quality"]["ppg_foot_count"]
     assert {**v2, "version": v1["version"]} == v1
     with pytest.raises(ValueError):
         extract_window(w, SignalConfig(), version="features-sqi-v3")

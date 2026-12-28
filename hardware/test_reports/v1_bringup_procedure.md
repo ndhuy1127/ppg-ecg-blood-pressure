@@ -201,7 +201,7 @@ Không thay, gỡ hay cắt linh kiện, jumper nào trên module (`custom_board
 
 ## 7. MAX30001 trên bo đế
 
-Bước 2–6 dùng driver MAX30001 (từ 2026-10-25, chưa chạy trên chip): build
+Bước 2–6 dùng driver MAX30001 (từ 2026-10-25; chạy trên bo từ 2026-11-20): build
 `pio run -d firmware -e esp32s3_devkitc_ecg_real`; log UART0 in `INFO` và kết quả
 khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX30001").
 
@@ -215,10 +215,17 @@ khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX
 3. Cấu hình theo A.2: 512 sps, gain 20 V/V, `ECG_DLPF` 40,96 Hz, tắt `ECG_DHPF`,
    lead-off DC 10 nA ±400 mV (chốt 2026-10-25), `EN_BIOZ = 0`, **tắt lead
    bias nội** (cấu hình 3 điện cực, VCM qua R3),
-   BioZ tắt hẳn: `BMUX_OPENP/N = 1`, `BIOZ_CGMAG = 000` (thêm 2026-11-19; driver chưa ghi hai
-   thanh ghi này), `INTB_TYPE = 01` (CMOS) ở `EN_INT`
+   `INTB_TYPE = 01` (CMOS) ở `EN_INT`
    và `EN_INT2`, `EFIT = 15`, `SAMP_IT = 00` (xung `SAMP` mỗi mẫu), `CLR_SAMP = 1`,
    chỉ `SAMP` ra INT2B (chốt 2026-10-24, Packet Schema V0.2 mục 7). Đọc lại từng thanh ghi đã ghi.
+   - **Hai thanh ghi BioZ giữ mặc định (chốt 2026-12-23; thay yêu cầu ngày 2026-11-19 là ghi và
+     đọc lại).** Theo datasheet Rev 3: `SW_RST` đưa chip về mặc định, tác dụng như tắt rồi bật lại
+     nguồn (tr. 46); mặc định `BMUX_OPENP/N = 1`, tức BIP/BIN tách khỏi kênh BioZ (tr. 54, Bảng
+     35), và `BIOZ_CGMAG = 000`, tức nguồn dòng tắt, DRVP/DRVN thả nổi (tr. 58, Bảng 38). Driver
+     gửi `SW_RST` mỗi lần cấu hình và không ghi `CNFG_BMUX` (0x17) hay `CNFG_BIOZ` (0x18); test
+     `test_start_resets_checks_info_configures_and_waits_for_the_pll` kiểm đúng dãy lệnh này.
+   - Giới hạn: chưa đọc hai thanh ghi này trên chip thật, vì firmware đã đóng băng. Đọc bằng bản
+     chẩn đoán khi có dịp; không chặn pilot.
 4. Oscilloscope:
    - INTB (GPIO21): xung theo ngưỡng `EFIT = 15`, tức 32 Hz khi đọc 16 mẫu một lần;
    - INT2B (GPIO47): xung `SAMP` 512 Hz khi `SAMP_IT = 00`, biên độ khoảng 3,3 V
@@ -299,7 +306,7 @@ khởi động ([firmware/README.md](../../firmware/README.md) mục "Driver MAX
    - kiểm dấu trục bằng trọng lực (A.3; thêm 2026-10-29): đặt bo cổ tay đứng yên lần
      lượt với trục +X, +Y, +Z của bo hướng lên, ghi gia tốc ba trục; dấu phải khớp ánh
      xạ trục bo = (−X, +Y, −Z) của BMI270 (Packet Schema V0.2 mục 2).
-   Driver BMI270 làm các việc này khi khởi động (từ 2026-10-25, chưa chạy trên chip):
+   Driver BMI270 làm các việc này khi khởi động (từ 2026-10-25; chạy trên chip từ 2026-11-22):
    build `pio run -d firmware -e esp32s3_devkitc_imu_real`, log UART0 in
    `BMI270 start` và tốc độ SPI ([firmware/README.md](../../firmware/README.md) mục
    "Driver BMI270"). Lên 2 MHz bằng `-DBOARD_IMU_SPI_HZ=2000000`.

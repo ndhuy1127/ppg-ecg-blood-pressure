@@ -3,8 +3,8 @@
 - **Ngày rà soát:** 2026-12-19
 - **Người rà soát:** Linh
 - **Tài liệu được rà soát (nhánh `origin/dev/huy`, cập nhật 2026-12-17):**
-  - `docs/protocol/sap_paper1_v0.md` (commit `5a0a533`, `5b17ad0`, `5bdf8e5`)
-  - `docs/protocol/device_ppg_foot_definition_v1.md` (commit `5bdf8e5`)
+  - `docs/protocol/sap_paper1_v0.md` (commit `0a1f1ea`, `0c72e08`, `b2cc85f`)
+  - `docs/protocol/device_ppg_foot_definition_v1.md` (commit `b2cc85f`)
 - **Mục tiêu:** Chốt các điểm còn mơ hồ về mặt kỹ thuật trước hạn duyệt `foot v1` (**25/12/2026**) và khóa Cổng B / đăng ký OSF (**27/12/2026**). Không đọc giá trị huyết áp hay dạng sóng ngoài nhóm phát triển.
 
 ---
@@ -64,11 +64,11 @@ Dưới đây là **7 điểm kỹ thuật** đề xuất làm rõ trước khi 
 
 ---
 
-## 3. Đối chiếu phản hồi 20/12 (commit `f218c2f`), bảng kiểm Cổng B và xác nhận duyệt (2026-12-21)
+## 3. Đối chiếu phản hồi 20/12 (commit `6243342`), bảng kiểm Cổng B và xác nhận duyệt (2026-12-21)
 
-### 3.1. Đối chiếu 7 điểm rà soát trên `origin/develop` (`f218c2f`, cập nhật 2026-12-20)
+### 3.1. Đối chiếu 7 điểm rà soát trên `origin/develop` (`6243342`, cập nhật 2026-12-20)
 
-| Điểm | Nội dung rà soát 19/12 | Kết quả kiểm tra trên bản 20/12 (`f218c2f`) | Trạng thái |
+| Điểm | Nội dung rà soát 19/12 | Kết quả kiểm tra trên bản 20/12 (`6243342`) | Trạng thái |
 | --- | --- | --- | --- |
 | 2.1 | P11 bước dự phòng căn theo R làm PPG-only phụ thuộc ECG | Đã chốt trong [SAP bài 1](../protocol/sap_paper1_v0.md) mục 5: quyết theo bộ một lần với C0 (cần ≥ 10 bản ghi rõ hướng, ≥ 90 % đồng thuận); bước dự phòng chỉ dùng PPG (phân vị 99 và 1 của đạo hàm sai phân trung tâm PPG, không dùng R). Đã cài trong `paper1_aurora.py` | **Đạt** |
 | 2.2 | P8 (`2k = 20`) lấn át P9 (`N_min = 10`) và phạm vi CAS-BP | Đã ghi rõ ngưỡng tối thiểu thực tế của PAT là `max(N_min; 2k) = 20`, báo tách hai nhóm `< N_min` và `N_min..19`, và chốt P8 áp cho cả CAS-BP với cùng `k = 10, s = 20 ms` | **Đạt** |
@@ -89,7 +89,7 @@ Dưới đây là **7 điểm kỹ thuật** đề xuất làm rõ trước khi 
 ### 3.3. Kết luận rà soát và xác nhận duyệt của Linh
 
 - **Duyệt `foot v1` cho Bài 1 (mục 3 và lưới P5):** **Linh xác nhận đồng ý duyệt** cho Cổng B Bài 1 (ngày 2026-12-21), phạm vi độc lập với trạng thái nháp của Bài 2.
-- **Duyệt SAP bài 1 (bản chốt 2026-12-20, commit `f218c2f`):** **Linh xác nhận đồng ý** toàn bộ 7 điểm đã xử lý và các mục 2, 3, 5, 7 của SAP; chỉ còn bước đối chiếu cuối với `configs/analysis/paper1_analysis_v1.json` ngay khi Huy đẩy file trước 24/12.
+- **Duyệt SAP bài 1 (bản chốt 2026-12-20, commit `6243342`):** **Linh xác nhận đồng ý** toàn bộ 7 điểm đã xử lý và các mục 2, 3, 5, 7 của SAP; chỉ còn bước đối chiếu cuối với `configs/analysis/paper1_analysis_v1.json` ngay khi Huy đẩy file trước 24/12.
 - **Bộ đọc Aurora-BP, xử lý tín hiệu và công cụ chỉnh Tuần 15–16:** đã sửa xong toàn bộ nhận xét review ngày 20/12 (cả phần Trước Cổng B và Trước Cổng C) cùng công cụ đánh dấu 2 người + nhật ký cấu hình C0–C5 trên dữ liệu tổng hợp, kiểm xanh `ruff`, `pytest -q`, `check_environment.py`, `pip check` trên nhánh `dev/ngoclinh` (đưa vào `develop` qua PR).
 
 ---
@@ -108,3 +108,109 @@ Tổng hợp các hạng mục theo review ngày 20/12 và SAP mục 2 (chốt 2
 | Ghi nhật ký mở nhãn (`append_unblind_log`: mỗi lần một dòng JSON, chỉ ghi thêm) | Đã cài và có test (`paper1_guard.py`, `aurora_bp.py`). Sửa 2026-12-24: bắt buộc ở cả pha đếm lẫn pha phân tích, ghi xong trước khi đọc nhãn | Đóng code Tuần 14; xác minh đầu ra thật ở **Tuần 18–19** |
 | Khóa hash file cấu hình tín hiệu đã chọn (`signal_config_sha256`) trong bản kê Cổng C | Đã hỗ trợ kiểm hash trong `verify_gate_c_manifest` và xuất file ở `paper1_tuning.py`. Sửa 2026-12-24: pha mở nhãn chạy đúng cấu hình và hướng PPG của file này, người gọi không truyền được giá trị khác; bản kê không có file cấu hình thì từ chối | Chạy chỉnh 2 người trên phần chỉnh + kiểm 1 lần trên phần giữ lại ở **Tuần 15–16**; đăng OSF **trước lần chạy thử Tuần 17** |
 | Kiểm đối khớp bảng hàng chấm pha phân tích với `paper1-unmask-counts-v1` (dừng & ghi bảng sai lệch nếu khác) + chạy thử toàn bộ Cổng C trên nhãn tổng hợp | Lối chạy thử cố định từ vựng (`run_gate_c_dry_run`) đã có; cần nối với script phân tích chính của Bài 1 | **Tuần 17–18** (trước khóa Cổng C **29/01/2027**) |
+
+---
+
+## 5. Đối chiếu nhận xét ngày 20/12 với code và test (2026-12-24)
+
+Hai việc "Review lại bộ đọc Aurora-BP" và "Review lại xử lý tín hiệu" của
+[kế hoạch Tuần 14](../plans/WEEK_14.md). Code đối chiếu là bản trên `develop` (`e5d50f7`, sau PR #30 và
+#33); trên GitHub hai PR này không có nhận xét nào, nên kết quả ghi ở đây. Nội dung từng test dưới đây đã
+được đọc để kiểm nó thử đúng hành vi, và các test đạt khi chạy lại trên `dev/huy` ngày 2026-12-24.
+**Huy xác nhận:** [ngày].
+
+### 5.1. Bộ đọc (`tests/test_aurora_bp_reader.py`, `tests/test_paper1_guard.py`)
+
+| Điểm phải đóng trước Cổng B | Test | Kết quả |
+| --- | --- | --- |
+| Giai đoạn đặt một lần lúc tạo, không đổi được; danh sách nhóm phát triển chỉ nhận theo SHA-256 đăng ký, kể cả khi người gọi đưa danh sách khác kèm hash khớp chính nó | `test_registered_dev_list_only_and_immutable_stage` | Đạt |
+| Không tách cột cấm thành giá trị trong bộ nhớ | `test_split_checked_row_only_extracts_allowlisted_columns`, `test_pre_gate_b_never_reads_or_leaks_forbidden_values` | Đạt |
+| Đầu ra chạy thử, cờ và thông báo lỗi không mang giá trị | `test_dry_run_reports_counts_by_fixed_words_only`, `test_dry_run_keeps_only_the_type_of_an_error_in_the_analysis`, `test_malformed_rows_never_leak_forbidden_values_in_exceptions`, `test_malformed_waveform_in_zip_never_leaks_pressure_or_signal_values` | Đạt |
+| `features.tsv` thiếu dòng tiêu đề thì từ chối, không hiện dòng đó | `test_features_tsv_missing_header_is_rejected` | Đạt |
+| Kiểm toàn vẹn người ngoài nhóm phát triển chỉ kiểm cấu trúc, không đổi tín hiệu ra số | `test_non_dev_integrity_check_is_structural_only_and_never_parses_signals` | Đạt |
+| Bản kê ngoài Git băm trên đúng các byte | `test_gate_b_manifest_is_hashed_on_its_bytes` | Đạt |
+| Có test ở cả ba giai đoạn với mã ngoài nhóm phát triển và giá trị cấm tự đặt | Trước Cổng B: `test_stage1_pre_gate_b_blocks_non_dev_waveforms_and_duration`, `test_half_of_the_development_group_opens_nothing_but_its_own_signals`. Pha đếm: `test_count_phase_writes_only_people_folds_and_row_numbers`. Pha phân tích: `test_analysis_phase_opens_labels_of_the_scored_people_only` | Đạt |
+
+### 5.2. Xử lý tín hiệu (`tests/test_paper1_aurora_features.py`)
+
+| Điểm | Test | Kết quả |
+| --- | --- | --- |
+| P11 quyết theo bộ một lần với C0, ít nhất 10 bản ghi rõ hướng, bước dự phòng chỉ dùng PPG | `test_p11_dataset_decision_with_c0_min_10_and_ppg_only_fallback` | Đạt |
+| Mốc R: khoảng trơ 400 ms còn giữ sau khi tinh chỉnh; cắt mép `edge_s` | `test_ecg_r_peaks_enforces_post_refinement_refractory_and_edge_trim`, `test_the_refractory_time_holds_again_after_the_r_are_refined`, `test_beats_exactly_the_refractory_time_apart_are_all_kept` | Đạt |
+| P8: dung sai số học, ít nhất 20 nhịp | `test_p8_tolerance_and_split_below_20_groups` | Đạt |
+| P6: xét lại trạng thái ở cả hai khoảng, trên mọi nhịp | `test_p6_sensitivity_counts_status_changes_on_all_beats_including_out_of_range` | Đạt |
+| Nhịp tim PPG từ trung vị khoảng chân sóng, không lọc khoảng | `test_ppg_hr_has_no_interval_filter_and_width_starts_at_foot` | Đạt |
+
+### 5.3. Kết luận
+
+Không còn điểm nào của nhận xét ngày 20/12 mở trước Cổng B. Mọi test chạy trên dữ liệu tổng hợp; hành vi trên
+tín hiệu thật chỉ kiểm được ở quy trình chỉnh Tuần 15–16.
+
+### 5.4. Thay đổi sau bản người thứ hai đã đọc (`6243342`, 20/12)
+
+- **Foot v1 cho bài 1:** Huy duyệt ngày 2026-12-24 (Linh đồng ý ngày 2026-12-21, mục 3.3), ghi ở SAP mục 5.
+  Mục 3 của foot v1 và lưới P5 không đổi từ bản Linh đã đọc.
+- **SAP sửa ngày 22–24/12, Linh đọc trước hết 25/12:** mục 2, 3.3, 4.3, 4.4 (mới), 5, 6, 7, 8, 10, 11, 12; danh
+  sách chi tiết ở phần đầu [SAP bài 1](../protocol/sap_paper1_v0.md). Trong đó P8 (mục 5) có thêm từ ngày 24/12
+  một lần xét bước nhảy PAT trước MAD: bước nằm lệch về một đầu cửa sổ trước đây bị sót, đổi lại một đoạn dài
+  lệch rồi trở về cũng có thể làm mất PAT.
+- **Kênh không đổi (SAP mục 5, đoạn P1, P2; sửa 27/12):** ECG hay PPG không đổi trong cả đoạn lọc thì đầu ra
+  bằng 0. Trước đó sai số làm tròn của bộ lọc bị đọc thành nhịp: PPG phẳng vẫn có đủ bốn đặc trưng ở phần
+  lớn các mức đã thử, nên lý do loại bị đếm sai và CI lúc đạt lúc hỏng với cùng một code. Sửa ở
+  `filter_window_zero_phase`; test `test_a_constant_channel_gives_no_beats_whatever_its_level` và
+  `test_a_small_signal_on_a_large_offset_is_not_taken_for_a_constant`.
+- **Kênh có mẫu trống (SAP mục 5, đoạn P1, P2; ghi rõ 27/12):** không lọc, không nội suy, coi như thiếu kênh đó
+  trong cả cửa sổ. Code đã làm như vậy từ trước (test `test_a_gap_in_one_signal_leaves_the_other`); SAP trước
+  đây chưa ghi.
+- **Config phân tích:** đối chiếu từng giá trị của
+  [paper1_analysis_v1.json](../../configs/analysis/paper1_analysis_v1.json) với SAP. Test
+  `tests/test_paper1_analysis_config.py` đặt mỗi giá trị cạnh đúng câu của SAP và so với hằng số trong code.
+
+**Linh xác nhận SAP:** 2026-12-27, chốt cùng Huy (Huy ghi lại). Xác nhận này có trước khi sửa hướng ECG ở mục
+5.5. Hai đoạn về kênh không đổi và kênh có mẫu trống ở trên: đồng ý 2026-12-28 (Huy ghi lại).
+
+**Linh đối chiếu config:** 2026-12-28 (Huy ghi lại).
+
+### 5.5. Hướng ECG (P4) sửa sau khi chốt nội dung, 27/12
+
+Huy quyết định sửa trước khi khóa và để Linh xem lại. SAP về trạng thái "chưa khóa" từ tối 27/12 tới khi Linh
+xác nhận ngày 28/12 (cuối mục này). Ngoài các chỗ dưới đây, nội dung SAP không đổi.
+
+| Chỗ trong SAP mục 5 | Trước | Sau |
+| --- | --- | --- |
+| "Hướng ECG theo bản ghi", P4 | Sóng nhỏ cao hơn 60 % sóng lớn, hay hai sóng bằng nhau: "không rõ hướng", không có PAT | Hướng theo sóng đến trước, khi ít nhất 80 % số nhịp có cùng thứ tự (`q_pol` 0,8); không đủ 80 % thì vẫn "không rõ hướng". Sóng nhỏ từ 60 % trở xuống: không đổi, theo sóng lớn |
+| "Đánh dấu" | Chưa ghi đánh sóng nào khi QRS không có dạng thường gặp | So đỉnh cao nhất phía trên đường nền với đáy sâu nhất phía dưới: đánh sóng lớn hơn, lên hay xuống đều được; hai sóng gần bằng nhau thì sóng đến trước; cả bản ghi đánh cùng một sóng. Câu này cũng hiện trên trang đánh dấu. Mục 1 dẫn tới quy ước này |
+| Tiêu chí, điểm 4 và phần báo số | Báo số bản ghi "không rõ hướng" | Báo thêm số bản ghi có hướng xuống, số bản ghi có hướng theo thứ tự sóng, và trong mẫu đánh dấu bao nhiêu bản ghi của mỗi loại đúng hướng |
+| "Hướng ECG theo bản ghi" và điểm 4 (chỉ ghi rõ, code không đổi) | "Lấy nhịp trung vị rồi trừ mức nền"; "đúng hướng ở cả hai lần khám" | Trừ mức nền của từng nhịp rồi mới lấy trung vị; ít hơn 10 nhịp có đủ đoạn nền thì không có mốc R; "ít nhất một bản ghi đúng hướng ở mỗi lần khám" |
+
+**Vì sao sửa.** QRS dạng RS có R và S cao gần bằng nhau. Quy tắc cũ bỏ mọi bản ghi như vậy. Tiêu chí 1 cần ít
+nhất 95 % bản ghi đúng hướng; với 14 người giữ lại, chỉ một người bị ở cả hai lần khám là trượt, và RQ-A của
+Aurora-BP chỉ còn được báo mô tả. Tỷ lệ bản ghi đúng hướng theo quy tắc mới không thể thấp hơn theo quy tắc cũ, vì
+các bản ghi nó thêm vào trước đây đều tính là không đúng hướng. Phần sai số R ≤ 4 ms của tiêu chí thì chưa biết trước
+được, vì các bản ghi thêm vào cũng được tính sai số.
+
+**Đã thử trên gì** (không dùng Aurora-BP, không đọc huyết áp):
+
+| Dữ liệu | Kết quả |
+| --- | --- |
+| ECG của VitalDB trong PulseDB, đạo trình II, nối tối đa 6 đoạn 10 s của mỗi người | 12/116 người có tỷ số > 0,6; 11 người nay có hướng, đều là hướng lên. Không ai đang có hướng mà bị đổi hướng. Tách đôi dữ liệu của 73 người đủ nhịp: hai nửa có hướng và giống nhau ở 65 người theo quy tắc cũ, 72 theo quy tắc mới; không ai khác hướng giữa hai nửa |
+| Nhiễu mô phỏng không có QRS, 1.500 cửa sổ 60 s | 930 cửa sổ có tỷ số > 0,6; không cửa sổ nào được gán hướng theo thứ tự. Nếu bỏ điều kiện 80 % thì cả 930 được gán |
+| Bản ghi thử của nhóm, đạo trình I, cửa sổ 60 s | `2026-12-08_body_trial` (R và S đều khoảng 0,6 mV): cả 4 cửa sổ trước đây "không rõ hướng", nay hướng lên, 100 % số nhịp có R trước, mốc ở đúng sóng dương |
+
+**Còn chưa biết hay chưa giải quyết:**
+
+- tỷ lệ QRS dạng RS với điện cực của Aurora-BP; chỉ biết khi mở tín hiệu nhóm phát triển ở Tuần 15–16;
+- Q sâu trước R cho cùng thứ tự với RS lật ngược, nên mốc ở bản ghi đó là Q;
+- S sâu ở lần khám này và Q sâu ở lần kia đều là "hướng xuống", nên cặp đó không bị bỏ dù hai mốc khác sóng;
+- mốc ở S hay Q thì khoảng từ sóng đó tới R phải không đổi giữa hai lần khám; khoảng này đổi 20 ms thì ΔPAT lệch
+  20 ms mà tiêu chí 1 vẫn đạt. Có thể xảy ra ở mọi bản ghi hướng xuống, cả theo quy tắc cũ;
+- hai người đánh dấu theo cùng quy ước với code, nên tiêu chí 1 cho biết code có tìm đúng sóng mốc hay không,
+  không cho biết sóng đó là R theo điện tâm đồ.
+
+Code: `detect_ecg_polarity_and_r_peaks` (`paper1-aurora-features-v5`); config: `ecg_polarity_order_min_share`;
+test: `test_like_waves_take_the_direction_of_the_first`, `test_the_order_counts_when_four_beats_in_five_have_it`,
+`test_noise_gets_no_direction_from_the_order`, `test_delta_pat_keeps_one_wave_when_the_larger_one_changes`.
+
+**Huy duyệt điều kiện 80 % số nhịp và cách đánh dấu R:** 2026-12-28.
+
+**Linh xem lại P4 và cách đánh dấu R:** đồng ý 2026-12-28 (Huy ghi lại).

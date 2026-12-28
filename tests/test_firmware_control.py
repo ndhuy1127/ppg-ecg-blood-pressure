@@ -11,6 +11,7 @@ checked first. MARK_EVENT (amendment 2026-10-29) takes one byte, only codes 2 an
 only. Without a host C compiler the test is skipped.
 """
 
+import json
 import os
 import struct
 import subprocess
@@ -18,7 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from software.data_io.packet_receiver import decode_afe_config, decode_command_ack
+from software.data_io.packet_receiver import (
+    LED_REGISTERS, decode_afe_config, decode_command_ack,
+)
 from software.data_io.packet_wire import Packet
 from tests.test_firmware_c_encoder import _compiler
 
@@ -200,6 +203,23 @@ def test_afe_config_data_passes_the_receiver_check(run):
     assert run("A 2 65535 0 4") == "1 2 65535 0 4"
     ack, problem = decode_command_ack(packet(run("A 2 65535 0 4"), 0xD3))
     assert problem is None and ack["generation"] == 4
+
+
+def test_latency_setup_has_the_registers_the_driver_writes(run):
+    # configs/data/device_session_v2.json "latency_setup" (decided 2026-12-23): the
+    # values of the research and the sync-test build, without the LED currents. Both
+    # builds keep the FIFO anchor, which turns INT2B off (firmware/app/main.c).
+    setup = json.loads((ROOT / "configs/data/device_session_v2.json").read_text("utf-8"))
+    expected = setup["latency_setup"]["registers"]
+    for afe, name in ((1, "MAX30001"), (2, "MAX30101")):
+        config, _ = decode_afe_config(packet(run(f"W {afe} 1 1 3")))
+        written = {k: v for k, v in config["registers"].items()
+                   if not (afe == 2 and k in LED_REGISTERS.values())}
+        if afe == 1:
+            written["0x03"] = "0x000000"
+        assert expected[name] == written
+    main = (ROOT / "firmware/app/main.c").read_text("utf-8")
+    assert "if (BOARD_ECG_FIFO_MODE) {" in main and "s_ecg_regs.en_int2 = 0u;" in main
 
 
 def led(session, g=0x12, r=0x24, i=0x24):

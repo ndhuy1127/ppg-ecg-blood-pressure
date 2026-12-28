@@ -106,10 +106,13 @@ def studentized_draws(values, counts):
                 * np.abs(values).max(axis=1, keepdims=True))
     side = np.where(np.abs(shift) > rounding, np.sign(shift), 0.0)
     t_draw = np.where(degenerate, side * extreme, t_draw)
-    # No t* other than 0 to stand for such a draw (two subjects: every draw not
-    # of one value sits at the mean): the bootstrap-t distribution is not
-    # defined, nor the CI, which is NaN and reads as inconclusive (2026-12-10).
+    # No t* other than 0 to stand for such a draw: the bootstrap-t distribution is
+    # not defined, nor the CI, which is NaN and reads as inconclusive (2026-12-10).
     undefined = (extreme[:, 0] == 0) & (degenerate & (side != 0)).any(axis=1)
+    if subjects == 2:
+        # Every draw not of one value sits at the mean. Said outright, because the
+        # rounding of two close values can hide it (2026-12-24).
+        undefined = values.min(axis=1) < values.max(axis=1)
     return t_draw, undefined
 
 

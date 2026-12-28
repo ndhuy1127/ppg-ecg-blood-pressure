@@ -1,5 +1,6 @@
 """Line-ending independent SHA-256 for tracked text files (code, JSON configs),
-and strict JSON for the reports scripts write.
+strict JSON for the reports scripts write, and the check for files that must stay out
+of Git.
 
 Git stores these files with LF; a Windows checkout with ``core.autocrlf=true``
 has CRLF on disk. Hashing raw bytes would then give a value that no committed
@@ -24,6 +25,12 @@ def text_sha256(payload: bytes) -> str:
 
 def text_file_sha256(path) -> str:
     return text_sha256(Path(path).read_bytes())
+
+
+def inside_git_tree(path) -> bool:
+    """Whether ``path``, which need not exist yet, lies in a Git working tree."""
+    path = Path(path).resolve()
+    return any((folder / ".git").exists() for folder in (path, *path.parents))
 
 
 def strict_json(value):

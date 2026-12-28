@@ -1,90 +1,170 @@
-"""Week 15-16 blinded signal-tuning and dual-annotator workflow (SAP paper 1 section 5).
+"""Tuning of the signal processing on the development group (SAP paper 1 section 5).
 
-Pure signal/annotation tooling — NEVER reads BP labels or non-dev evaluation data:
-- Deterministic beat-window sampling ``t_start ~ Uniform[50, 95) s`` from
-  ``seed_tune = 20261213`` locked BEFORE running any detector.
-- Blind two-annotator schema (``paper1-annotator-labels-v1``) for independent
-  R-peak and systolic-rise annotation (or ``undetermined``), strictly hiding
-  detector outputs, PAT, BP, and the other annotator's labels.
-- Consensus computation (SAP section 5): R peaks paired one-to-one within 15 ms;
-  two systolic-rise intervals agree iff overlap >= 50% of the shorter interval,
-  with consensus interval = intersection; single-annotator or non-overlapping
-  beats are ``disagreed``; both-null beats are ``both_undetermined``.
-- Technical acceptance evaluation (Criteria 1-3 + Item 4 descriptive metrics)
-  using the exact steepest-point rule (point A of the detector's chosen systolic
-  rise inside the consensus rise interval), subject-equal hierarchical
-  aggregation, and cluster bootstrap 95% CIs (10,000 replicates, ``seed_tune``).
-- Ordered candidate selection ``C0..C5`` on the tuning split (first passing
-  config wins; P11 dataset PPG polarity decided once with C0), followed by a
-  SINGLE verification pass on the holdout split. Writes canonical UTF-8/LF JSON
-  logs (refusing overwrite) and selected signal-config file with raw-byte
-  SHA-256 for OSF / Gate C manifest.
+Nothing here reads a blood pressure value or a model error. Each part of the
+development group (tuning part, then holdout part) goes through the same steps:
+
+1. ``collect_marking_recordings`` takes the baseline and return recordings of each
+   person from the file structure, without those P10 or P12 drop, and
+   ``write_sample_file`` writes the list with the start times t0.
+2. Two people mark R and the systolic rise alone, on the page of
+   ``paper1_marking_page.build_marking_page``; each saves one label file.
+3. ``pair_r_marks`` pairs their R one to one. An R only one of them marked, and R
+   closer than 0.4 s, go to ``build_review_page``: both decide together, on the ECG.
+4. ``write_reference_file`` locks the reference R and the agreed rises before any
+   detector runs on that part.
+5. ``run_tuning_selection``: PPG sign (P11), C0 to C5 in order on the tuning part,
+   one check of the chosen configuration on the holdout part. The signal
+   configuration file is written whatever the result, then the log.
+
+Every file is strict JSON and names the files it was made from by SHA-256 of their
+bytes, so a list, a label or a decision changed later does not pass unnoticed.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-import json
+import hashlib
 import math
 import os
 from pathlib import Path
 
 import numpy as np
-from scipy.optimize import linear_sum_assignment
 
-from software._provenance import strict_json
-from software.data_io.paper1_guard import sha256_bytes_file, write_canonical_json
+from software._provenance import strict_json, text_file_sha256
+from software.data_io.aurora_bp import (
+    PROTOCOLS,
+    MeasurementRecord,
+    ParticipantRecord,
+    WaveformData,
+    primary_candidates,
+)
+from software.data_io.paper1_guard import (
+    DECISION_PROTOCOL,
+    REPO_ROOT,
+    load_external_json,
+    write_canonical_json,
+)
 from software.feature_extraction.paper1_aurora import (
+    ANNOTATION_BEATS,
+    ANNOTATION_START_RANGE_S,
     PAPER1_CONFIGS,
-    SIGNAL_CONFIG_SCHEMA,
+    R_MATCH_MAX_ERROR_S,
+    RECORDING_EXCLUSIONS,
+    SEED_TUNE,
     DatasetPpgPolarityDecision,
     Paper1SignalConfig,
-    check_timebase_p12,
+    check_recording,
     decide_dataset_ppg_polarity_p11,
-    detect_ecg_polarity_and_r_peaks,
-    detect_ppg_polarity_ppg_only_p11,
+    detect_window_beats,
     extract_aurora_window_features,
-    filter_window_zero_phase,
     match_r_peaks_one_to_one,
+    match_times_one_to_one,
     sample_annotation_start_s,
-)
-from software.signal_processing.fiducials import (
-    RUN_BRIDGE_DROP,
-    _rising_runs,
-    bridge_steps,
-    feet_after_r,
+    seconds_from_start,
+    signal_config_payload,
 )
 
-VERSION = "paper1-tuning-v1"
-SEED_TUNE = 20261213
-ANNOTATION_MANIFEST_SCHEMA = "paper1-annotation-manifest-v1"
-ANNOTATOR_LABELS_SCHEMA = "paper1-annotator-labels-v1"
-TUNING_LOG_SCHEMA = "paper1-tuning-log-v1"
+VERSION = "paper1-tuning-v2"
+SAMPLE_SCHEMA = "paper1-marking-sample-v1"
+LABELS_SCHEMA = "paper1-annotator-labels-v2"
+REVIEW_SCHEMA = "paper1-r-review-v1"
+REFERENCE_SCHEMA = "paper1-reference-r-v1"
+TUNING_LOG_SCHEMA = "paper1-tuning-log-v2"
+HOLDOUT_TRACE_SCHEMA = "paper1-holdout-check-v1"
+SPLITS = ("tuning", "holdout")
 
-# SAP paper 1 section 5 acceptance thresholds (point estimates).
-R_MATCH_TOL_S = 0.015
+# Technical acceptance (SAP section 5): judged on the point estimates.
 POLARITY_RATE_MIN = 0.95
 R_MEDIAN_ABS_ERR_MAX_MS = 4.0
 RISE_CORRECT_RATE_MIN = 0.95
 COVERAGE_RATE_MIN = 0.80
+# Criteria 2 and 3 also need this many people with this many agreed rises each.
+MIN_SUBJECTS = 10
+MIN_AGREED_BEATS_PER_SUBJECT = 5
+BOOTSTRAP_DRAWS = 10_000
+
+# Two consecutive R closer than the P3 refractory time are looked at again.
+REVIEW_R_GAP_S = PAPER1_CONFIGS[0].r_refractory_s
 OVERLAP_FRACTION_MIN = 0.50
-DEFAULT_BOOTSTRAP_REPS = 10_000
+WINDOW_END_S = PAPER1_CONFIGS[0].window_end_s
+
+REVIEW_DECISIONS = ("r", "not_r", "undecidable")
+RISE_CATEGORIES = ("agreed", "disagreed", "undetermined")
+# What became of every R of the two label files: paired and accepted as it is;
+# reviewed and kept; merged into another R of the same beat; not an R; undecidable.
+R_CONCLUSIONS = ("paired", "reviewed_r", "merged", "not_r", "undecidable")
+
+# What became of the PAT of a recording (P8, P9): the words of ``jump_status``, and one
+# for a recording without a usable ECG or PPG.
+PAT_STATUSES = (
+    "ok",
+    "pat_jump",
+    "between_n_min_and_2k",
+    "below_n_min",
+    "no_usable_ecg_or_ppg",
+)
+# ECG direction of a recording and what gave it (P4): the larger wave, or the order of
+# two waves about as tall. "none" is a recording without a direction.
+ECG_DIRECTIONS = ("up", "down", "up_by_order", "down_by_order", "none")
+
+# Absorbs float rounding in times (s), rates and ms; no threshold depends on it.
+_TOL = 1e-9
+_CODE_FILES = (
+    "scripts/paper1_tuning_tool.py",
+    "software/data_io/aurora_bp.py",
+    "software/evaluation/paper1_tuning.py",
+    "software/feature_extraction/paper1_aurora.py",
+    "software/signal_processing/fiducials.py",
+    "software/signal_processing/pat_validity.py",
+)
+
+
+class MarkingFileError(ValueError):
+    """A sample, label, review or reference file breaks a rule of SAP section 5."""
+
+
+def _refuse(condition: bool, message: str) -> None:
+    if condition:
+        raise MarkingFileError(message)
+
+
+def _number(value: object, label: str) -> float:
+    _refuse(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value),
+        f"{label} must be a finite number",
+    )
+    return float(value)
+
+
+def _keys(value: object, expected: set[str], label: str) -> Mapping:
+    _refuse(
+        not isinstance(value, Mapping) or set(value) != expected,
+        f"{label} must be an object with exactly the keys {sorted(expected)}",
+    )
+    return value
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 # ---------------------------------------------------------------------------
-# Data structures
+# 1. Sample: which recordings, and where marking starts
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class TuningRecording:
-    """One blinded waveform recording (tuning or holdout dev split, zero BP)."""
+    """Signals of one recording of the development group, without any cuff value."""
 
+    protocol: str
     pid: str
-    recording_key: str
-    phase: str  # "initial" or "return"
+    phase: str  # "initial" (baseline) or "return" (scored row)
     measurement: str
     t: np.ndarray
     ekg: np.ndarray
@@ -93,1388 +173,1280 @@ class TuningRecording:
     accel_y: np.ndarray
     accel_z: np.ndarray
 
+    @property
+    def recording_key(self) -> str:
+        return f"{self.pid}.{self.phase}.{self.measurement}"
+
+
+def collect_marking_recordings(
+    participants: Iterable[ParticipantRecord],
+    read_waveform: Callable[[MeasurementRecord], WaveformData],
+) -> tuple[tuple[TuningRecording, ...], dict[str, dict[str, object]]]:
+    """``(recordings to mark, what the checks of the files found by protocol)``.
+
+    Baseline and return rows come from the file structure alone, in the order of
+    SAP section 3.2; no detector runs here. Only P12, a file shorter than the
+    window and P10 drop a recording, as in the analysis; a dropped baseline is
+    replaced by the next candidate. Somebody seen at one visit only stays. A file
+    that cannot be read stops the run: that is no reason to drop a recording.
+
+    The findings are those P10 asks for: the files read, those dropped by reason,
+    those kept without enough acceleration, and how long the files with a sound time
+    column are.
+    """
+    kept: list[TuningRecording] = []
+    dropped = {
+        protocol: dict.fromkeys(RECORDING_EXCLUSIONS, 0) for protocol in PROTOCOLS
+    }
+    accel_missing = dict.fromkeys(PROTOCOLS, 0)
+    read = dict.fromkeys(PROTOCOLS, 0)
+    durations: dict[str, list[float]] = {protocol: [] for protocol in PROTOCOLS}
+
+    def keep(record: MeasurementRecord) -> bool:
+        wave = read_waveform(record)
+        # P10 and P12 are the same in C0 to C5.
+        check = check_recording(
+            wave.t, wave.accel_x, wave.accel_y, wave.accel_z, PAPER1_CONFIGS[0]
+        )
+        read[record.protocol] += 1
+        if check.timebase.ok:
+            durations[record.protocol].append(float(seconds_from_start(wave.t)[-1]))
+        if check.exclusion is not None:
+            dropped[record.protocol][check.exclusion] += 1
+            return False
+        accel_missing[record.protocol] += check.posture.accel_missing
+        kept.append(
+            TuningRecording(
+                record.protocol,
+                record.pid,
+                record.phase,
+                record.measurement,
+                wave.t,
+                wave.ekg,
+                wave.optical,
+                wave.accel_x,
+                wave.accel_y,
+                wave.accel_z,
+            )
+        )
+        return True
+
+    for person in participants:
+        candidates, returns = primary_candidates(person)
+        baseline = next((record for record in candidates if keep(record)), None)
+        for record in returns:
+            if baseline is None or record.date_time > baseline.date_time:
+                keep(record)
+    return tuple(kept), {
+        protocol: {
+            "read": read[protocol],
+            "dropped": dropped[protocol],
+            "accel_missing": accel_missing[protocol],
+            "duration_s": _quantiles(durations[protocol]),
+        }
+        for protocol in PROTOCOLS
+    }
+
+
+def _quantiles(values: Sequence[float]) -> dict[str, float] | None:
+    if not values:
+        return None
+    found = np.percentile(values, [0, 25, 50, 75, 100])
+    return dict(zip(("min", "p25", "median", "p75", "max"), found.round(3).tolist()))
+
 
 @dataclass(frozen=True)
-class SampledWindowEntry:
-    """Locked pre-detector annotation window for one recording."""
+class SampleEntry:
+    """One recording of the locked list and its start time t0."""
 
+    protocol: str
     pid: str
-    recording_key: str
     phase: str
     measurement: str
     t_start_s: float
-    window_end_s: float = 110.0
-    target_beats: int = 10
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "measurement": self.measurement,
-            "phase": self.phase,
-            "pid": self.pid,
-            "recording_key": self.recording_key,
-            "t_start_s": self.t_start_s,
-            "target_beats": self.target_beats,
-            "window_end_s": self.window_end_s,
-        }
-
-
-@dataclass(frozen=True)
-class AnnotatedBeat:
-    """One beat marked by a single blind annotator."""
-
-    r_time_s: float
-    rise_start_s: float | None  # None when marked "undetermined"
-    rise_end_s: float | None
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.r_time_s):
-            raise ValueError("r_time_s must be finite")
-        if (self.rise_start_s is None) != (self.rise_end_s is None):
-            raise ValueError(
-                "rise_start_s and rise_end_s must either both be None or both finite"
-            )
-        if self.rise_start_s is not None and self.rise_end_s is not None:
-            if not (
-                math.isfinite(self.rise_start_s) and math.isfinite(self.rise_end_s)
-            ):
-                raise ValueError("rise_start_s and rise_end_s must be finite")
-            if not (self.rise_start_s < self.rise_end_s):
-                raise ValueError(
-                    f"rise_start_s ({self.rise_start_s}) must be < rise_end_s ({self.rise_end_s})"
-                )
 
     @property
-    def is_undetermined(self) -> bool:
-        return self.rise_start_s is None
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "r_time_s": self.r_time_s,
-            "rise_end_s": self.rise_end_s,
-            "rise_start_s": self.rise_start_s,
-        }
+    def recording_key(self) -> str:
+        return f"{self.pid}.{self.phase}.{self.measurement}"
 
 
 @dataclass(frozen=True)
-class RecordingAnnotation:
-    """One annotator's blind markings for one recording."""
+class MarkingSample:
+    """The list of recordings of one split, as written before anybody marks."""
 
-    annotator_id: str
-    pid: str
-    recording_key: str
-    t_start_s: float
-    beats: tuple[AnnotatedBeat, ...]
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "annotator_id": self.annotator_id,
-            "beats": [b.to_dict() for b in self.beats],
-            "pid": self.pid,
-            "recording_key": self.recording_key,
-            "t_start_s": self.t_start_s,
-        }
+    split: str
+    entries: tuple[SampleEntry, ...]  # by recording key
+    file_checks: Mapping[str, Mapping[str, object]]
+    sha256: str
 
 
-@dataclass(frozen=True)
-class ConsensusBeat:
-    """Reconciled beat across two independent blind annotators."""
-
-    r_time_s: float
-    category: str  # "consensus", "disagreed", "both_undetermined"
-    consensus_interval_s: tuple[float, float] | None
-    annotator_a_r_s: float | None
-    annotator_b_r_s: float | None
-
-
-@dataclass(frozen=True)
-class RecordingConsensus:
-    """Two-annotator consensus for one recording."""
-
-    pid: str
-    recording_key: str
-    annotator_a_id: str
-    annotator_b_id: str
-    beats: tuple[ConsensusBeat, ...]
-    n_consensus: int
-    n_disagreed: int
-    n_both_undetermined: int
-
-    @property
-    def consensus_r_times(self) -> np.ndarray:
-        """Manual R times for criterion 1: all paired beats (or single-annotator
-        R beats so missed beats remain in the sample)."""
-        return np.asarray(sorted(b.r_time_s for b in self.beats), dtype=np.float64)
-
-
-@dataclass(frozen=True)
-class MetricSummary:
-    """Subject-equal point estimate + cluster bootstrap 95% CI."""
-
-    point_estimate: float | None
-    ci_low_95: float | None
-    ci_high_95: float | None
-    n_subjects_used: int
-    n_recordings_used: int
-    n_recordings_zero_denom: int
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "ci_high_95": self.ci_high_95,
-            "ci_low_95": self.ci_low_95,
-            "n_recordings_used": self.n_recordings_used,
-            "n_recordings_zero_denom": self.n_recordings_zero_denom,
-            "n_subjects_used": self.n_subjects_used,
-            "point_estimate": self.point_estimate,
-        }
-
-
-@dataclass(frozen=True)
-class ConfigEvaluationResult:
-    """Full SAP section 5 technical acceptance evaluation for one candidate config."""
-
-    config_id: str
-    split_name: str
-    ppg_polarity_used: int | None
-    passed_all_criteria: bool
-    criterion_1_polarity_pass: bool
-    criterion_1_error_pass: bool
-    criterion_2_rise_pass: bool
-    criterion_3_coverage_pass: bool
-    # Criterion 1: R peaks and ECG polarity
-    polarity_rate_subject_mean: MetricSummary
-    polarity_rate_recording_mean: float | None
-    r_median_abs_error_ms: float | None
-    r_error_ci_low_95_ms: float | None
-    r_error_ci_high_95_ms: float | None
-    n_recordings_m_zero: int
-    recordings_by_m: dict[int, int]
-    # Criterion 2 & 3: systolic rise selection & coverage
-    rise_correct_rate: MetricSummary
-    coverage_rate: MetricSummary
-    # Item 4: descriptive reporting (never used for selection)
-    consensus_beat_rate: MetricSummary
-    ok_rate_on_disagreed: MetricSummary
-    ok_rate_on_both_undetermined: MetricSummary
-    worst_case_rise_correct_rate: MetricSummary
-    n_subjects_total: int
-    n_subjects_both_visits_present: int
-    n_subjects_both_visits_ge_n_min: int
-    fraction_subjects_both_visits_ge_n_min: float | None
-
-    def to_dict(self) -> dict[str, object]:
-        return strict_json(
-            {
-                "config_id": self.config_id,
-                "consensus_beat_rate": self.consensus_beat_rate.to_dict(),
-                "coverage_rate": self.coverage_rate.to_dict(),
-                "criterion_1_error_pass": self.criterion_1_error_pass,
-                "criterion_1_polarity_pass": self.criterion_1_polarity_pass,
-                "criterion_2_rise_pass": self.criterion_2_rise_pass,
-                "criterion_3_coverage_pass": self.criterion_3_coverage_pass,
-                "fraction_subjects_both_visits_ge_n_min": self.fraction_subjects_both_visits_ge_n_min,
-                "n_recordings_m_zero": self.n_recordings_m_zero,
-                "n_subjects_both_visits_ge_n_min": self.n_subjects_both_visits_ge_n_min,
-                "n_subjects_both_visits_present": self.n_subjects_both_visits_present,
-                "n_subjects_total": self.n_subjects_total,
-                "ok_rate_on_both_undetermined": self.ok_rate_on_both_undetermined.to_dict(),
-                "ok_rate_on_disagreed": self.ok_rate_on_disagreed.to_dict(),
-                "passed_all_criteria": self.passed_all_criteria,
-                "polarity_rate_recording_mean": self.polarity_rate_recording_mean,
-                "polarity_rate_subject_mean": self.polarity_rate_subject_mean.to_dict(),
-                "ppg_polarity_used": self.ppg_polarity_used,
-                "r_error_ci_high_95_ms": self.r_error_ci_high_95_ms,
-                "r_error_ci_low_95_ms": self.r_error_ci_low_95_ms,
-                "r_median_abs_error_ms": self.r_median_abs_error_ms,
-                "recordings_by_m": {
-                    str(k): v for k, v in sorted(self.recordings_by_m.items())
-                },
-                "rise_correct_rate": self.rise_correct_rate.to_dict(),
-                "split_name": self.split_name,
-                "worst_case_rise_correct_rate": self.worst_case_rise_correct_rate.to_dict(),
-            }
-        )
-
-
-@dataclass(frozen=True)
-class TuningSelectionResult:
-    """Outcome of the complete SAP section 5 tuning + single holdout pass."""
-
-    status: str  # "selected" or "descriptive_only"
-    reason: str | None
-    seed_tune: int
-    ppg_polarity_decision: DatasetPpgPolarityDecision
-    selected_config_id: str | None
-    tuning_trials: tuple[ConfigEvaluationResult, ...]
-    holdout_evaluation: ConfigEvaluationResult | None
-    selected_config_path: str | None = None
-    selected_config_sha256: str | None = None
-    tuning_log_path: str | None = None
-    tuning_log_sha256: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# 1. Pre-detector beat sampling (locked before running detector)
-# ---------------------------------------------------------------------------
-
-
-def build_annotation_manifest(
-    recordings: Sequence[TuningRecording],
-    *,
-    seed_tune: int = SEED_TUNE,
-    split_name: str = "tuning",
-    output_path: str | os.PathLike[str] | None = None,
-) -> tuple[tuple[SampledWindowEntry, ...], str | None]:
-    """Deterministically sample ``t_start ~ Uniform[50, 95) s`` for every recording.
-
-    Sorted by ``recording_key`` (Unicode code-point order). Refuses duplicate keys
-    or overwriting an existing ``output_path``.
-    """
-    seen: set[str] = set()
-    entries: list[SampledWindowEntry] = []
-    for rec in sorted(recordings, key=lambda r: r.recording_key):
-        if rec.recording_key in seen:
-            raise ValueError(f"Duplicate recording_key: {rec.recording_key!r}")
-        seen.add(rec.recording_key)
-        t_start = sample_annotation_start_s(seed_tune, rec.recording_key)
-        entries.append(
-            SampledWindowEntry(
-                pid=rec.pid,
-                recording_key=rec.recording_key,
-                phase=rec.phase,
-                measurement=rec.measurement,
-                t_start_s=t_start,
-            )
-        )
-
-    sha: str | None = None
-    if output_path is not None:
-        payload = {
-            "entries": [e.to_dict() for e in entries],
-            "schema_version": ANNOTATION_MANIFEST_SCHEMA,
-            "seed_tune": int(seed_tune),
-            "split_name": split_name,
-            "version": VERSION,
-        }
-        sha = write_canonical_json(output_path, payload)
-    return tuple(entries), sha
-
-
-# ---------------------------------------------------------------------------
-# 2. Blind two-annotator JSON I/O and consensus reconciliation
-# ---------------------------------------------------------------------------
-
-
-def save_annotator_file(
+def write_sample_file(
     path: str | os.PathLike[str],
+    recordings: Sequence[TuningRecording],
+    file_checks: Mapping[str, Mapping[str, object]],
+    *,
+    split: str,
+) -> MarkingSample:
+    """Draw t0 of every recording and write the list. Refuses to overwrite."""
+    write_canonical_json(
+        path,
+        {
+            "schema_version": SAMPLE_SCHEMA,
+            "split": split,
+            "seed_tune": SEED_TUNE,
+            "start_range_s": list(ANNOTATION_START_RANGE_S),
+            "file_checks": file_checks,
+            "recordings": [
+                {
+                    "protocol": rec.protocol,
+                    "pid": rec.pid,
+                    "phase": rec.phase,
+                    "measurement": rec.measurement,
+                    "t_start_s": sample_annotation_start_s(
+                        SEED_TUNE, rec.recording_key
+                    ),
+                }
+                for rec in sorted(recordings, key=lambda rec: rec.recording_key)
+            ],
+        },
+    )
+    return load_sample_file(path)
+
+
+def load_sample_file(path: str | os.PathLike[str]) -> MarkingSample:
+    """Read a list back; every t0 must be the one the seed gives."""
+    data, sha256 = load_external_json(Path(path), "marking sample")
+    _keys(
+        data,
+        {
+            "schema_version",
+            "split",
+            "seed_tune",
+            "start_range_s",
+            "file_checks",
+            "recordings",
+        },
+        "Marking sample",
+    )
+    _refuse(
+        data["schema_version"] != SAMPLE_SCHEMA, f"schema must be {SAMPLE_SCHEMA!r}"
+    )
+    _refuse(data["split"] not in SPLITS, f"split must be one of {list(SPLITS)}")
+    _refuse(
+        data["seed_tune"] != SEED_TUNE
+        or data["start_range_s"] != list(ANNOTATION_START_RANGE_S),
+        "The sample was drawn with another seed or range",
+    )
+    _refuse(not isinstance(data["recordings"], list), "'recordings' must be a list")
+    fields = {"protocol", "pid", "phase", "measurement", "t_start_s"}
+    entries = tuple(
+        SampleEntry(**_keys(item, fields, "Sample recording"))
+        for item in data["recordings"]
+    )
+    keys = [entry.recording_key for entry in entries]
+    _refuse(
+        keys != sorted(set(keys)), "Recordings must be unique and sorted by their key"
+    )
+    for entry in entries:
+        _refuse(
+            entry.protocol not in PROTOCOLS
+            or entry.t_start_s
+            != sample_annotation_start_s(SEED_TUNE, entry.recording_key),
+            f"{entry.recording_key}: unknown protocol, or t0 is not the drawn one",
+        )
+    return MarkingSample(data["split"], entries, data["file_checks"], sha256)
+
+
+# ---------------------------------------------------------------------------
+# 2. Label files of the two people
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BeatMark:
+    """One R marked by one person, and the systolic rise after it (None: "không xác
+    định"). Times are seconds from the first sample of the file."""
+
+    r_time_s: float
+    rise_s: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
+class RecordingMarks:
+    """Marks of one person on one recording. ``ppg_flipped`` tells whether the page
+    drew the PPG upside down; the marks are times, so it changes no value."""
+
+    beats: tuple[BeatMark, ...]
+    ppg_flipped: bool = False
+
+
+@dataclass(frozen=True)
+class LabelFile:
+    annotator_id: str
+    recordings: Mapping[str, RecordingMarks]
+    sha256: str
+
+
+def _check_marks(marks: RecordingMarks, entry: SampleEntry) -> None:
+    label = entry.recording_key
+    times = [beat.r_time_s for beat in marks.beats]
+    _refuse(len(times) > ANNOTATION_BEATS, f"{label}: more than {ANNOTATION_BEATS} R")
+    _refuse(
+        any(later <= earlier for earlier, later in zip(times, times[1:])),
+        f"{label}: R must be in increasing order, without repeats",
+    )
+    for beat in marks.beats:
+        _refuse(
+            not entry.t_start_s <= beat.r_time_s < WINDOW_END_S,
+            f"{label}: an R lies outside [t0; {WINDOW_END_S:g}) s",
+        )
+        if beat.rise_s is not None:
+            start, end = beat.rise_s
+            _refuse(
+                not beat.r_time_s <= start < end <= WINDOW_END_S,
+                f"{label}: a rise must start after its R, end after its start and by "
+                f"{WINDOW_END_S:g} s",
+            )
+
+
+def write_label_file(
+    path: str | os.PathLike[str],
+    sample: MarkingSample,
     *,
     annotator_id: str,
-    split_name: str,
-    seed_tune: int,
-    recordings: Sequence[RecordingAnnotation],
-) -> str:
-    """Write one blind annotator's labels as canonical UTF-8/LF JSON (no overwrite)."""
-    if not isinstance(annotator_id, str) or not annotator_id.strip():
-        raise ValueError("annotator_id must be a non-empty string")
-    for rec in recordings:
-        if rec.annotator_id != annotator_id:
-            raise ValueError(
-                f"Recording {rec.recording_key!r} annotator_id {rec.annotator_id!r} "
-                f"does not match file annotator_id {annotator_id!r}"
-            )
-    payload = {
-        "annotator_id": annotator_id,
-        "created_utc": datetime.now(timezone.utc).isoformat(),
-        "recordings": [
-            rec.to_dict() for rec in sorted(recordings, key=lambda r: r.recording_key)
-        ],
-        "schema_version": ANNOTATOR_LABELS_SCHEMA,
-        "seed_tune": int(seed_tune),
-        "split_name": split_name,
-        "version": VERSION,
-    }
-    return write_canonical_json(path, payload)
+    recordings: Mapping[str, RecordingMarks],
+) -> LabelFile:
+    """What the marking page saves, written from Python (demo and tests)."""
+    write_canonical_json(
+        path,
+        {
+            "schema_version": LABELS_SCHEMA,
+            "annotator_id": annotator_id,
+            "split": sample.split,
+            "sample_sha256": sample.sha256,
+            "created_utc": _utc_now(),
+            "recordings": [
+                {
+                    "recording_key": key,
+                    "ppg_flipped": marks.ppg_flipped,
+                    "beats": [
+                        {
+                            "r_time_s": beat.r_time_s,
+                            "rise": "undetermined" if beat.rise_s is None else "marked",
+                            "rise_start_s": beat.rise_s and beat.rise_s[0],
+                            "rise_end_s": beat.rise_s and beat.rise_s[1],
+                        }
+                        for beat in marks.beats
+                    ],
+                }
+                for key, marks in recordings.items()
+            ],
+        },
+    )
+    return load_label_file(path, sample)
 
 
-def load_annotator_file(
+def _load_beat(item: object, label: str) -> BeatMark:
+    _keys(item, {"r_time_s", "rise", "rise_start_s", "rise_end_s"}, f"{label}: beat")
+    r_time = _number(item["r_time_s"], f"{label}: r_time_s")
+    if item["rise"] == "marked":
+        return BeatMark(
+            r_time,
+            (
+                _number(item["rise_start_s"], f"{label}: rise_start_s"),
+                _number(item["rise_end_s"], f"{label}: rise_end_s"),
+            ),
+        )
+    # A beat nobody looked at must never count as "undetermined" (2026-12-22).
+    _refuse(
+        item["rise"] != "undetermined"
+        or item["rise_start_s"] is not None
+        or item["rise_end_s"] is not None,
+        f"{label}: a rise is 'marked' with two times, or 'undetermined' with none",
+    )
+    return BeatMark(r_time)
+
+
+def load_label_file(path: str | os.PathLike[str], sample: MarkingSample) -> LabelFile:
+    """Read the labels of one person: every recording of the sample, nothing else."""
+    data, sha256 = load_external_json(Path(path), "label file")
+    _keys(
+        data,
+        {
+            "schema_version",
+            "annotator_id",
+            "split",
+            "sample_sha256",
+            "created_utc",
+            "recordings",
+        },
+        "Label file",
+    )
+    _refuse(
+        data["schema_version"] != LABELS_SCHEMA, f"schema must be {LABELS_SCHEMA!r}"
+    )
+    _refuse(
+        data["split"] != sample.split or data["sample_sha256"] != sample.sha256,
+        "The labels were made from another sample list",
+    )
+    annotator_id = data["annotator_id"]
+    _refuse(
+        not isinstance(annotator_id, str) or not annotator_id.strip(),
+        "annotator_id must be a non-empty string",
+    )
+    _refuse(not isinstance(data["recordings"], list), "'recordings' must be a list")
+    recordings: dict[str, RecordingMarks] = {}
+    for item in data["recordings"]:
+        _keys(item, {"recording_key", "ppg_flipped", "beats"}, "Label recording")
+        key = item["recording_key"]
+        _refuse(key in recordings, f"{key}: recording listed twice")
+        _refuse(
+            not isinstance(item["ppg_flipped"], bool)
+            or not isinstance(item["beats"], list),
+            f"{key}: 'ppg_flipped' must be true or false and 'beats' a list",
+        )
+        recordings[key] = RecordingMarks(
+            tuple(_load_beat(beat, key) for beat in item["beats"]), item["ppg_flipped"]
+        )
+    expected = {entry.recording_key for entry in sample.entries}
+    _refuse(
+        set(recordings) != expected,
+        f"Labels and sample differ: missing {sorted(expected - set(recordings))}, "
+        f"unknown {sorted(set(recordings) - expected)}",
+    )
+    for entry in sample.entries:
+        _check_marks(recordings[entry.recording_key], entry)
+    return LabelFile(annotator_id, recordings, sha256)
+
+
+# ---------------------------------------------------------------------------
+# 3. Pairing the R of the two people, and the joint review
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PairedR:
+    """A pair of marks at its midpoint, or a mark only one person made. ``review``
+    tells why both people look at it again: "one_person", "too_close" or None."""
+
+    r_time_s: float
+    mark_a: BeatMark | None
+    mark_b: BeatMark | None
+    review: str | None
+
+
+def _gap_ns(a_s: float, b_s: float) -> int:
+    """Distance of two times in whole ns, free of float rounding at a threshold."""
+    return round(abs(a_s - b_s) * 1e9)
+
+
+def _closer_than_review_gap(a_s: float, b_s: float) -> bool:
+    return _gap_ns(a_s, b_s) < round(REVIEW_R_GAP_S * 1e9)
+
+
+def pair_r_marks(
+    marks_a: RecordingMarks, marks_b: RecordingMarks
+) -> tuple[PairedR, ...]:
+    """Every R of the two people in time order, paired one to one within 15 ms (most
+    pairs, then smallest total deviation, then earliest), with what to review."""
+    a, b = marks_a.beats, marks_b.beats
+    pairs = match_times_one_to_one(
+        [beat.r_time_s for beat in a], [beat.r_time_s for beat in b]
+    )
+    found = [((a[i].r_time_s + b[j].r_time_s) / 2, a[i], b[j]) for i, j in pairs]
+    paired_a, paired_b = {i for i, _ in pairs}, {j for _, j in pairs}
+    found += [(m.r_time_s, m, None) for i, m in enumerate(a) if i not in paired_a]
+    found += [(m.r_time_s, None, m) for j, m in enumerate(b) if j not in paired_b]
+    found.sort(key=lambda item: item[0])
+    out = []
+    for k, (time, mark_a, mark_b) in enumerate(found):
+        neighbours = [
+            item[0] for item in (*found[max(k - 1, 0) : k], *found[k + 1 : k + 2])
+        ]
+        if mark_a is None or mark_b is None:
+            review = "one_person"
+        elif any(_closer_than_review_gap(time, other) for other in neighbours):
+            review = "too_close"
+        else:
+            review = None
+        out.append(PairedR(time, mark_a, mark_b, review))
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class ReviewDecision:
+    """Joint decision on one R of ``pair_r_marks``. Several R given the same
+    ``agreed_time_s`` are marks of one beat and become one reference R."""
+
+    r_time_s: float
+    decision: str  # one of REVIEW_DECISIONS
+    agreed_time_s: float | None = None  # for "r" only
+
+
+@dataclass(frozen=True)
+class ReviewFile:
+    decisions: Mapping[str, tuple[ReviewDecision, ...]]
+    labels_sha256: Mapping[str, str]  # by person, the two files reviewed
+    sha256: str
+
+
+def flagged_for_review(
+    sample: MarkingSample, labels_a: LabelFile, labels_b: LabelFile
+) -> dict[str, tuple[PairedR, ...]]:
+    """The R both people have to review, by recording; recordings without any are
+    left out."""
+    _labels_sha256(labels_a, labels_b)  # refuses one person twice
+    flagged = {}
+    for entry in sample.entries:
+        key = entry.recording_key
+        paired = pair_r_marks(labels_a.recordings[key], labels_b.recordings[key])
+        again = tuple(item for item in paired if item.review is not None)
+        if again:
+            flagged[key] = again
+    return flagged
+
+
+def _labels_sha256(labels_a: LabelFile, labels_b: LabelFile) -> dict[str, str]:
+    """SHA-256 of the label file of each person; there must be two of them."""
+    _refuse(
+        labels_a.annotator_id == labels_b.annotator_id
+        or labels_a.sha256 == labels_b.sha256,
+        "The two label files must come from two people",
+    )
+    return {labels.annotator_id: labels.sha256 for labels in (labels_a, labels_b)}
+
+
+def write_review_file(
     path: str | os.PathLike[str],
-) -> tuple[str, dict[str, RecordingAnnotation], str]:
-    """Load and validate one blind annotator JSON file; returns
-    ``(annotator_id, {recording_key: RecordingAnnotation}, raw_sha256)``."""
-    target = Path(path)
-    raw_sha = sha256_bytes_file(target)
-    data = json.loads(target.read_text(encoding="utf-8"))
-    if (
-        not isinstance(data, dict)
-        or data.get("schema_version") != ANNOTATOR_LABELS_SCHEMA
-    ):
-        raise ValueError(
-            f"Annotator file schema_version must be {ANNOTATOR_LABELS_SCHEMA!r}"
-        )
-    annotator_id = data.get("annotator_id")
-    if not isinstance(annotator_id, str) or not annotator_id.strip():
-        raise ValueError("Annotator file missing valid annotator_id")
-    raw_recs = data.get("recordings")
-    if not isinstance(raw_recs, list):
-        raise ValueError("Annotator file missing 'recordings' list")
+    sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+    decisions: Mapping[str, Sequence[ReviewDecision]],
+) -> ReviewFile:
+    """What the review page saves, written from Python (demo and tests)."""
+    write_canonical_json(
+        path,
+        {
+            "schema_version": REVIEW_SCHEMA,
+            "split": sample.split,
+            "sample_sha256": sample.sha256,
+            "labels_sha256": _labels_sha256(labels_a, labels_b),
+            "created_utc": _utc_now(),
+            "recordings": [
+                {"recording_key": key, "decisions": [asdict(item) for item in items]}
+                for key, items in decisions.items()
+            ],
+        },
+    )
+    return load_review_file(path, sample, labels_a, labels_b)
 
-    by_key: dict[str, RecordingAnnotation] = {}
-    for item in raw_recs:
-        key = str(item["recording_key"])
-        if key in by_key:
-            raise ValueError(f"Duplicate recording_key {key!r} in annotator file")
-        beats = tuple(
-            AnnotatedBeat(
-                r_time_s=float(b["r_time_s"]),
-                rise_start_s=(
-                    None if b["rise_start_s"] is None else float(b["rise_start_s"])
-                ),
-                rise_end_s=(
-                    None if b["rise_end_s"] is None else float(b["rise_end_s"])
-                ),
+
+def load_review_file(
+    path: str | os.PathLike[str],
+    sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+) -> ReviewFile:
+    """Read the joint review: one decision for each flagged R, and no other."""
+    data, sha256 = load_external_json(Path(path), "review file")
+    _keys(
+        data,
+        {
+            "schema_version",
+            "split",
+            "sample_sha256",
+            "labels_sha256",
+            "created_utc",
+            "recordings",
+        },
+        "Review file",
+    )
+    _refuse(
+        data["schema_version"] != REVIEW_SCHEMA, f"schema must be {REVIEW_SCHEMA!r}"
+    )
+    _refuse(
+        data["split"] != sample.split
+        or data["sample_sha256"] != sample.sha256
+        or data["labels_sha256"] != _labels_sha256(labels_a, labels_b),
+        "The review was made from another sample list or other label files",
+    )
+    _refuse(not isinstance(data["recordings"], list), "'recordings' must be a list")
+    decisions: dict[str, tuple[ReviewDecision, ...]] = {}
+    for item in data["recordings"]:
+        _keys(item, {"recording_key", "decisions"}, "Review recording")
+        key = item["recording_key"]
+        _refuse(key in decisions, f"{key}: recording listed twice")
+        _refuse(not isinstance(item["decisions"], list), f"{key}: no list of decisions")
+        read = []
+        for entry in item["decisions"]:
+            _keys(entry, {"r_time_s", "decision", "agreed_time_s"}, f"{key}: decision")
+            _refuse(
+                entry["decision"] not in REVIEW_DECISIONS
+                or (entry["decision"] == "r") != (entry["agreed_time_s"] is not None),
+                f"{key}: a decision is one of {list(REVIEW_DECISIONS)}, with an agreed "
+                "time for 'r' only",
             )
-            for b in item["beats"]
-        )
-        by_key[key] = RecordingAnnotation(
-            annotator_id=annotator_id,
-            pid=str(item["pid"]),
-            recording_key=key,
-            t_start_s=float(item["t_start_s"]),
-            beats=beats,
-        )
-    return annotator_id, by_key, raw_sha
+            read.append(
+                ReviewDecision(
+                    _number(entry["r_time_s"], f"{key}: r_time_s"),
+                    entry["decision"],
+                    None
+                    if entry["agreed_time_s"] is None
+                    else _number(entry["agreed_time_s"], f"{key}: agreed_time_s"),
+                )
+            )
+        decisions[key] = tuple(read)
+    flagged = flagged_for_review(sample, labels_a, labels_b)
+    _refuse(
+        {key: [item.r_time_s for item in items] for key, items in decisions.items()}
+        != {key: [item.r_time_s for item in items] for key, items in flagged.items()},
+        "The review must decide every flagged R, in time order, and nothing else",
+    )
+    return ReviewFile(decisions, data["labels_sha256"], sha256)
 
 
-def intervals_consensus(
-    a_start: float,
-    a_end: float,
-    b_start: float,
-    b_end: float,
-    *,
-    min_overlap_fraction: float = OVERLAP_FRACTION_MIN,
+# ---------------------------------------------------------------------------
+# 4. Reference R and agreed rises, locked before the detector runs
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReferenceBeat:
+    r_time_s: float
+    rise: str  # one of RISE_CATEGORIES
+    rise_s: tuple[float, float] | None = None  # for "agreed" only
+
+
+@dataclass(frozen=True)
+class RecordingReference:
+    beats: tuple[ReferenceBeat, ...]  # at most ten, from t0
+    undecidable_s: tuple[float, ...]  # marks where no R could be settled
+    r_counts: Mapping[str, int]  # by R_CONCLUSIONS
+
+
+@dataclass(frozen=True)
+class ReferenceFile:
+    split: str
+    recordings: Mapping[str, RecordingReference]
+    inputs: Mapping[str, object]  # SHA-256 of the sample, label and review files
+    sha256: str
+
+
+def agreed_rise(
+    a: tuple[float, float], b: tuple[float, float]
 ) -> tuple[float, float] | None:
-    """SAP section 5 consensus rule: two intervals agree iff their overlap is at
-    least 50% of the shorter interval; consensus interval is the intersection."""
-    len_a = a_end - a_start
-    len_b = b_end - b_start
-    if len_a <= 0.0 or len_b <= 0.0:
+    """The common part of two marked rises when it covers at least half of the
+    shorter one, else None."""
+    start, end = max(a[0], b[0]), min(a[1], b[1])
+    shorter = min(a[1] - a[0], b[1] - b[0])
+    if end <= start or end - start < OVERLAP_FRACTION_MIN * shorter - _TOL:
         return None
-    inter_lo = max(a_start, b_start)
-    inter_hi = min(a_end, b_end)
-    overlap = inter_hi - inter_lo
-    shorter = min(len_a, len_b)
-    if overlap >= min_overlap_fraction * shorter - 1e-12 and inter_hi > inter_lo:
-        return (float(inter_lo), float(inter_hi))
-    return None
+    return (start, end)
 
 
-def compute_recording_consensus(
-    ann_a: RecordingAnnotation,
-    ann_b: RecordingAnnotation,
-    *,
-    r_match_tol_s: float = R_MATCH_TOL_S,
-) -> RecordingConsensus:
-    """Reconcile two independent annotators' markings on one recording."""
-    if ann_a.annotator_id == ann_b.annotator_id:
-        raise ValueError(
-            "Two independent annotators must have distinct annotator_id values"
+def _reference_beat(r_time_s: float, items: Sequence[PairedR]) -> ReferenceBeat:
+    """The rise after one reference R. A person with several marks merged into it
+    counts with the mark nearest to the agreed time, the earlier one on a tie."""
+    rises = []
+    for person in ("mark_a", "mark_b"):
+        marks = [mark for item in items if (mark := getattr(item, person)) is not None]
+        if not marks:
+            return ReferenceBeat(r_time_s, "disagreed")
+        nearest = min(
+            marks,
+            key=lambda mark: (_gap_ns(mark.r_time_s, r_time_s), mark.r_time_s),
         )
-    if ann_a.recording_key != ann_b.recording_key or ann_a.pid != ann_b.pid:
-        raise ValueError("Cannot reconcile annotations from different recordings")
+        rises.append(nearest.rise_s)
+    if rises == [None, None]:
+        return ReferenceBeat(r_time_s, "undetermined")
+    common = None if None in rises else agreed_rise(*rises)
+    if common is None:
+        return ReferenceBeat(r_time_s, "disagreed")
+    return ReferenceBeat(r_time_s, "agreed", common)
 
-    beats_a = sorted(ann_a.beats, key=lambda b: b.r_time_s)
-    beats_b = sorted(ann_b.beats, key=lambda b: b.r_time_s)
-    na, nb = len(beats_a), len(beats_b)
 
-    matched_a: set[int] = set()
-    matched_b: set[int] = set()
-    reconciled: list[ConsensusBeat] = []
-
-    if na > 0 and nb > 0:
-        ra = np.asarray([b.r_time_s for b in beats_a], dtype=np.float64)
-        rb = np.asarray([b.r_time_s for b in beats_b], dtype=np.float64)
-        diff = np.abs(ra[:, None] - rb[None, :])
-        feasible = diff <= r_match_tol_s + 1e-12
-        cost = np.where(feasible, diff, 1e6)
-        row_ind, col_ind = linear_sum_assignment(cost)
-        for i, j in zip(row_ind, col_ind):
-            if not feasible[i, j]:
-                continue
-            matched_a.add(int(i))
-            matched_b.add(int(j))
-            ba, bb = beats_a[i], beats_b[j]
-            r_mid = 0.5 * (ba.r_time_s + bb.r_time_s)
-            if ba.is_undetermined and bb.is_undetermined:
-                reconciled.append(
-                    ConsensusBeat(
-                        r_time_s=r_mid,
-                        category="both_undetermined",
-                        consensus_interval_s=None,
-                        annotator_a_r_s=ba.r_time_s,
-                        annotator_b_r_s=bb.r_time_s,
-                    )
-                )
-            elif ba.is_undetermined or bb.is_undetermined:
-                reconciled.append(
-                    ConsensusBeat(
-                        r_time_s=r_mid,
-                        category="disagreed",
-                        consensus_interval_s=None,
-                        annotator_a_r_s=ba.r_time_s,
-                        annotator_b_r_s=bb.r_time_s,
-                    )
-                )
-            else:
-                assert (
-                    ba.rise_start_s is not None
-                    and ba.rise_end_s is not None
-                    and bb.rise_start_s is not None
-                    and bb.rise_end_s is not None
-                )
-                inter = intervals_consensus(
-                    ba.rise_start_s, ba.rise_end_s, bb.rise_start_s, bb.rise_end_s
-                )
-                if inter is not None:
-                    reconciled.append(
-                        ConsensusBeat(
-                            r_time_s=r_mid,
-                            category="consensus",
-                            consensus_interval_s=inter,
-                            annotator_a_r_s=ba.r_time_s,
-                            annotator_b_r_s=bb.r_time_s,
-                        )
-                    )
-                else:
-                    reconciled.append(
-                        ConsensusBeat(
-                            r_time_s=r_mid,
-                            category="disagreed",
-                            consensus_interval_s=None,
-                            annotator_a_r_s=ba.r_time_s,
-                            annotator_b_r_s=bb.r_time_s,
-                        )
-                    )
-
-    # Unmatched R beats (marked by only one annotator) count as "disagreed".
-    for i, ba in enumerate(beats_a):
-        if i not in matched_a:
-            reconciled.append(
-                ConsensusBeat(
-                    r_time_s=ba.r_time_s,
-                    category="disagreed",
-                    consensus_interval_s=None,
-                    annotator_a_r_s=ba.r_time_s,
-                    annotator_b_r_s=None,
-                )
+def build_recording_reference(
+    entry: SampleEntry,
+    marks_a: RecordingMarks,
+    marks_b: RecordingMarks,
+    decisions: Sequence[ReviewDecision],
+) -> RecordingReference:
+    """Reference R of one recording, from the pairs and the joint review."""
+    label = entry.recording_key
+    paired = pair_r_marks(marks_a, marks_b)
+    decided = {item.r_time_s: item for item in decisions}
+    counts = dict.fromkeys(R_CONCLUSIONS, 0)
+    undecidable: list[float] = []
+    beats = {item.r_time_s: [item] for item in paired if item.review is None}
+    accepted = frozenset(beats)
+    counts["paired"] = len(accepted)
+    for item in paired:
+        if item.review is None:
+            continue
+        verdict = decided[item.r_time_s]
+        marks = [mark for mark in (item.mark_a, item.mark_b) if mark is not None]
+        if verdict.decision == "r":
+            time = verdict.agreed_time_s
+            _refuse(
+                not entry.t_start_s <= time < WINDOW_END_S
+                or time in accepted
+                or not _closer_than_review_gap(time, item.r_time_s),
+                f"{label}: agreed time {time} lies outside the marked segment, on an R "
+                f"that was not under review, or {REVIEW_R_GAP_S:g} s or more from the "
+                f"mark at {item.r_time_s} s, which is another beat",
             )
-    for j, bb in enumerate(beats_b):
-        if j not in matched_b:
-            reconciled.append(
-                ConsensusBeat(
-                    r_time_s=bb.r_time_s,
-                    category="disagreed",
-                    consensus_interval_s=None,
-                    annotator_a_r_s=None,
-                    annotator_b_r_s=bb.r_time_s,
-                )
+            # The review page hides the rises, so this shows only here.
+            _refuse(
+                any(mark.rise_s and mark.rise_s[0] < time for mark in marks),
+                f"{label}: agreed time {time} comes after the start of the rise marked "
+                f"for the R at {item.r_time_s} s",
             )
-
-    reconciled.sort(key=lambda b: b.r_time_s)
-    return RecordingConsensus(
-        pid=ann_a.pid,
-        recording_key=ann_a.recording_key,
-        annotator_a_id=ann_a.annotator_id,
-        annotator_b_id=ann_b.annotator_id,
-        beats=tuple(reconciled),
-        n_consensus=sum(1 for b in reconciled if b.category == "consensus"),
-        n_disagreed=sum(1 for b in reconciled if b.category == "disagreed"),
-        n_both_undetermined=sum(
-            1 for b in reconciled if b.category == "both_undetermined"
-        ),
+            counts["merged" if time in beats else "reviewed_r"] += 1
+            beats.setdefault(time, []).append(item)
+        else:
+            counts[verdict.decision] += 1
+            if verdict.decision == "undecidable":
+                undecidable += [mark.r_time_s for mark in marks]
+    times = sorted(beats)
+    for earlier, later in zip(times, times[1:]):
+        # Two real beats this close are possible, but only if both were looked at.
+        _refuse(
+            _closer_than_review_gap(earlier, later)
+            and bool({earlier, later} & accepted),
+            f"{label}: the agreed time next to {earlier} s puts an R that was not "
+            f"under review within {REVIEW_R_GAP_S:g} s of another",
+        )
+        # One beat, one reference R: marks of one beat take one agreed time.
+        _refuse(
+            _gap_ns(earlier, later) <= round(R_MATCH_MAX_ERROR_S * 1e9),
+            f"{label}: two agreed R at {earlier} and {later} s are the same beat; "
+            "merge them into one agreed time",
+        )
+    return RecordingReference(
+        beats=tuple(_reference_beat(t, beats[t]) for t in times[:ANNOTATION_BEATS]),
+        undecidable_s=tuple(sorted(undecidable)),
+        r_counts=counts,
     )
 
 
+def _references(
+    sample: MarkingSample, labels_a: LabelFile, labels_b: LabelFile, review: ReviewFile
+) -> tuple[dict[str, RecordingReference], dict[str, object]]:
+    """``(reference of every recording, content of the file but its date)``."""
+    labels_sha256 = _labels_sha256(labels_a, labels_b)
+    _refuse(
+        review.labels_sha256 != labels_sha256,
+        "The review was made from other label files",
+    )
+    references = {
+        entry.recording_key: build_recording_reference(
+            entry,
+            labels_a.recordings[entry.recording_key],
+            labels_b.recordings[entry.recording_key],
+            review.decisions.get(entry.recording_key, ()),
+        )
+        for entry in sample.entries
+    }
+    return references, {
+        "schema_version": REFERENCE_SCHEMA,
+        "split": sample.split,
+        "inputs": {
+            "sample_sha256": sample.sha256,
+            "labels_sha256": labels_sha256,
+            "review_sha256": review.sha256,
+        },
+        "recordings": {key: asdict(item) for key, item in references.items()},
+    }
+
+
+def write_reference_file(
+    path: str | os.PathLike[str],
+    sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+    review: ReviewFile,
+) -> ReferenceFile:
+    """Lock the reference R and the agreed rises of one split. Refuses to
+    overwrite."""
+    _, content = _references(sample, labels_a, labels_b, review)
+    write_canonical_json(path, {**content, "created_utc": _utc_now()})
+    return load_reference_file(path, sample, labels_a, labels_b, review)
+
+
+def load_reference_file(
+    path: str | os.PathLike[str],
+    sample: MarkingSample,
+    labels_a: LabelFile,
+    labels_b: LabelFile,
+    review: ReviewFile,
+    *,
+    expected_sha256: str | None = None,
+) -> ReferenceFile:
+    """Read a locked reference. It must hold what the files it was made from give, so
+    an edited one is refused whatever hash is typed; ``expected_sha256`` is the value
+    noted when it was written."""
+    data, sha256 = load_external_json(Path(path), "reference file")
+    _refuse(
+        expected_sha256 is not None and sha256 != expected_sha256,
+        "The reference file is not the locked one (SHA-256 differs)",
+    )
+    recordings, content = _references(sample, labels_a, labels_b, review)
+    _refuse(
+        set(data) != {*content, "created_utc"}
+        or any(data[key] != strict_json(content[key]) for key in content),
+        "The reference file is not what its sample, label and review files give",
+    )
+    return ReferenceFile(sample.split, recordings, content["inputs"], sha256)
+
+
 # ---------------------------------------------------------------------------
-# 3. Detector steepest-point helper matching fiducials.feet_after_r exactly
+# 5. Technical acceptance of one configuration
 # ---------------------------------------------------------------------------
 
 
-def _detect_r_statuses_and_steepest(
+@dataclass(frozen=True)
+class RecordingScore:
+    """Counts of one recording under one configuration."""
+
+    protocol: str
+    pid: str
+    phase: str
+    reference_r: int
+    correct_polarity: bool
+    ecg_direction: str  # one of ECG_DIRECTIONS
+    median_abs_error_ms: float | None
+    rises: Mapping[str, int]  # by RISE_CATEGORIES
+    ok: Mapping[str, int]  # of those, beats the detector gives "ok"
+    ok_inside: int  # "ok" on an agreed rise, with point A inside it
+    extra_auto_r: int
+    enough_beats: bool  # P9 for PAT and for each of the four PPG features
+    pat_status: str  # one of PAT_STATUSES
+    beats_changed_by_wider_range: int  # P6: other status with [100; 450] ms
+
+
+def score_recording(
     recording: TuningRecording,
+    reference: RecordingReference,
     config: Paper1SignalConfig,
     *,
     fixed_ppg_polarity: int | None,
-) -> tuple[np.ndarray, list[str], list[float | None], bool]:
-    """Run P1-P5 on one recording and return ``(auto_r_times, statuses,
-    steepest_t_per_r, has_ge_n_min_pat)``.
-
-    ``steepest_t_per_r[i]`` is the timestamp (in seconds relative to ``t[0]``) of
-    point A (the steepest forward step of the chosen rising run in
-    ``fiducials.feet_after_r``) for ``auto_r_times[i]``, or ``None`` if no rise
-    qualified.
-    """
-    tb = check_timebase_p12(recording.t, config)
-    if not tb.ok or tb.fs_hz is None:
-        return np.array([], dtype=float), [], [], False
-
-    ppg_win = filter_window_zero_phase(
-        recording.t,
-        recording.optical,
-        band_hz=config.ppg_band_hz,
-        order=config.filter_order,
-        fs_hz=tb.fs_hz,
-        window_start_s=config.window_start_s,
-        window_end_s=config.window_end_s,
-        prepad_s=config.filter_prepad_s,
-    )
-    ecg_win = filter_window_zero_phase(
-        recording.t,
-        recording.ekg,
-        band_hz=config.ecg_band_hz,
-        order=config.filter_order,
-        fs_hz=tb.fs_hz,
-        window_start_s=config.window_start_s,
-        window_end_s=config.window_end_s,
-        prepad_s=config.filter_prepad_s,
-    )
-    if ppg_win is None or ecg_win is None:
-        return np.array([], dtype=float), [], [], False
-
-    t_win, ppg_filt = ppg_win
-    ecg_res = detect_ecg_polarity_and_r_peaks(ecg_win[0], ecg_win[1], tb.fs_hz, config)
-    if ecg_res.status != "ok" or ecg_res.r_times.size == 0:
-        return np.array([], dtype=float), [], [], False
-
-    if fixed_ppg_polarity in (-1, 1):
-        ppg_pol = int(fixed_ppg_polarity)
-    else:
-        ppg_pol = detect_ppg_polarity_ppg_only_p11(ppg_filt, tb.fs_hz, config).polarity
-    if ppg_pol not in (-1, 1):
-        return (
-            ecg_res.r_times,
-            ["no_rise"] * int(ecg_res.r_times.size),
-            [None] * int(ecg_res.r_times.size),
-            False,
-        )
-
-    ppg_oriented = ppg_pol * ppg_filt
-    sig_cfg = config.to_signal_config(
-        ecg_polarity=ecg_res.polarity, ppg_polarity=ppg_pol
-    )
-    _, statuses, _ = feet_after_r(
-        ppg_oriented,
-        t_win,
-        ecg_res.r_times,
-        sig_cfg,
-        rise_min_fraction=config.foot_rise_min_fraction,
-        ambiguous_fraction=config.foot_ambiguous_fraction,
-        search_s=config.foot_search_s,
-    )
-
-    # Reconstruct point A (steepest sample time of the exact chosen run).
-    r_times = ecg_res.r_times
-    n = len(r_times)
-    ends = [
-        min(r + config.foot_search_s, r_times[i + 1] if i + 1 < n else np.inf)
-        for i, r in enumerate(r_times)
-    ]
-    local = []
-    for r, end in zip(r_times, ends):
-        inside = ppg_oriented[(t_win >= r) & (t_win < end)]
-        if len(inside) > 1:
-            local.append(float(np.ptp(inside)))
-    scale = float(np.median(local)) if local else 0.0
-    runs, _ = _rising_runs(
-        ppg_oriented,
-        t_win,
-        bridge_steps(t_win),
-        RUN_BRIDGE_DROP * scale,
-    )
-
-    steepest_per_r: list[float | None] = []
-    for r, end in zip(r_times, ends):
-        chosen_steep: float | None = None
-        for start, stop, steep in runs:
-            if not (r <= t_win[start] < end):
-                continue
-            rise = ppg_oriented[stop] - ppg_oriented[start]
-            if scale > 0.0 and rise >= config.foot_rise_min_fraction * scale:
-                chosen_steep = float(t_win[steep])
-                break
-        steepest_per_r.append(chosen_steep)
-
-    # Also compute full window feature result to check N_min usable beats for item 4.
-    win_feat = extract_aurora_window_features(
+) -> RecordingScore:
+    """Detector against reference on one recording (SAP section 5, criteria 1-3)."""
+    signals = (
         recording.t,
         recording.ekg,
         recording.optical,
         recording.accel_x,
         recording.accel_y,
         recording.accel_z,
-        config=config,
-        fixed_ppg_polarity=fixed_ppg_polarity,
     )
-    has_ge_n_min = (
-        win_feat.window_status == "ok"
-        and win_feat.pat is not None
-        and win_feat.pat.n_valid_after_mad >= config.n_min
-        and win_feat.ppg is not None
-        and win_feat.ppg.has_core_four
+    found = detect_window_beats(*signals, config, fixed_ppg_polarity=fixed_ppg_polarity)
+    _refuse(
+        found.window_status in RECORDING_EXCLUSIONS,
+        f"{recording.recording_key}: P10 or P12 drops this recording "
+        f"({found.window_status}), so it cannot be in the marking sample",
     )
-    return r_times, statuses, steepest_per_r, has_ge_n_min
+    ecg = found.ecg_polarity
+    auto = ecg.r_times if ecg is not None and ecg.status == "ok" else np.empty(0)
+    times = [beat.r_time_s for beat in reference.beats]
+    match = match_r_peaks_one_to_one(times, auto)
+    auto_of = {i: j for i, j, _ in match.matched_pairs}
+
+    rises: Counter[str] = Counter()
+    ok: Counter[str] = Counter()
+    ok_inside = 0
+    for i, beat in enumerate(reference.beats):
+        rises[beat.rise] += 1
+        j = auto_of.get(i)
+        # No matched R, or no usable ECG or PPG sign: no status, so not "ok".
+        if j is None or not found.foot_status or found.foot_status[j] != "ok":
+            continue
+        ok[beat.rise] += 1
+        if beat.rise == "agreed":
+            start, end = beat.rise_s
+            ok_inside += start - _TOL <= found.steepest_per_r[j] <= end + _TOL
+
+    matched = set(auto_of.values())
+    extra = sum(
+        1
+        for j, time in enumerate(auto)
+        if j not in matched
+        and times
+        and times[0] <= time <= times[-1]
+        and not any(
+            abs(time - other) <= R_MATCH_MAX_ERROR_S + _TOL
+            for other in reference.undecidable_s
+        )
+    )
+    window = extract_aurora_window_features(
+        *signals, config, fixed_ppg_polarity=fixed_ppg_polarity
+    )
+    return RecordingScore(
+        protocol=recording.protocol,
+        pid=recording.pid,
+        phase=recording.phase,
+        reference_r=match.m_manual,
+        correct_polarity=match.correct_polarity,
+        ecg_direction=(
+            "none"
+            if ecg is None or ecg.status != "ok"
+            else ("up" if ecg.polarity > 0 else "down")
+            + ("_by_order" if ecg.by_wave_order else "")
+        ),
+        median_abs_error_ms=match.median_abs_error_ms,
+        rises=rises,
+        ok=ok,
+        ok_inside=ok_inside,
+        extra_auto_r=extra,
+        enough_beats=(
+            window.pat is not None
+            and window.pat.n_valid_after_mad >= config.n_min
+            and window.ppg is not None
+            and window.ppg.has_core_four
+        ),
+        pat_status=(
+            "no_usable_ecg_or_ppg" if window.pat is None else window.pat.jump_status
+        ),
+        beats_changed_by_wider_range=(
+            0 if window.pat is None else window.pat.n_sensitivity_status_changed
+        ),
+    )
 
 
-# ---------------------------------------------------------------------------
-# 4. Hierarchical subject-equal aggregation + cluster bootstrap 95% CI
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class MetricSummary:
+    """One metric with its bootstrap 95 % interval (people resampled; reported
+    only). Recordings and people without a value are left out and counted."""
+
+    value: float | None
+    ci_low: float | None
+    ci_high: float | None
+    recordings: int
+    subjects: int
+    recordings_without_value: int
+    subjects_without_value: int
 
 
-def _aggregate_subject_metric(
-    per_subject_rec_values: Mapping[str, list[float]],
+def _summarize(
+    by_person: Mapping[str, Sequence[float | None]],
     *,
-    n_zero_denom: int,
     n_boot: int,
-    seed_tune: int,
-    salt: str,
+    median_over_recordings: bool = False,
 ) -> MetricSummary:
-    """Average equally over recordings within each subject, then equally over
-    subjects; compute cluster bootstrap 95% CI resampling subjects with
-    replacement (SAP paper 1 section 5)."""
-    valid_pids = sorted(pid for pid, vals in per_subject_rec_values.items() if vals)
-    n_subj = len(valid_pids)
-    n_recs = sum(len(per_subject_rec_values[pid]) for pid in valid_pids)
-    if n_subj == 0:
-        return MetricSummary(None, None, None, 0, 0, n_zero_denom)
+    """Mean over the recordings of a person, then over people; or, for the R error,
+    the median over recordings, each counting once. ``by_person`` holds one value per
+    recording, None when it has none."""
+    found = {
+        pid: [value for value in values if value is not None]
+        for pid, values in sorted(by_person.items())
+    }
+    people = [values for values in found.values() if values]
+    used = sum(map(len, people))
+    counts = {
+        "recordings": used,
+        "subjects": len(people),
+        "recordings_without_value": sum(map(len, by_person.values())) - used,
+        "subjects_without_value": len(by_person) - len(people),
+    }
+    if not people:
+        return MetricSummary(None, None, None, **counts)
 
-    subj_means = np.asarray(
-        [float(np.mean(per_subject_rec_values[pid])) for pid in valid_pids],
-        dtype=np.float64,
-    )
-    point = float(np.mean(subj_means))
-    if n_boot <= 0 or n_subj < 2:
-        return MetricSummary(point, point, point, n_subj, n_recs, n_zero_denom)
-
-    rng = np.random.Generator(
-        np.random.PCG64([int(seed_tune), sum(ord(c) for c in salt)])
-    )
-    idx = rng.integers(0, n_subj, size=(int(n_boot), n_subj))
-    boot_means = subj_means[idx].mean(axis=1)
-    lo, hi = np.percentile(boot_means, [2.5, 97.5])
-    return MetricSummary(point, float(lo), float(hi), n_subj, n_recs, n_zero_denom)
-
-
-def _cluster_bootstrap_recording_median(
-    per_subject_rec_values: Mapping[str, list[float]],
-    *,
-    n_boot: int,
-    seed_tune: int,
-) -> tuple[float | None, float | None, float | None]:
-    """Median across recordings (equal weight per recording) with subject-cluster
-    bootstrap 95% CI (SAP section 5 Criterion 1 error)."""
-    valid_pids = sorted(pid for pid, vals in per_subject_rec_values.items() if vals)
-    all_vals = [v for pid in valid_pids for v in per_subject_rec_values[pid]]
-    if not all_vals:
-        return None, None, None
-    point = float(np.median(all_vals))
-    n_subj = len(valid_pids)
-    if n_boot <= 0 or n_subj < 2:
-        return point, point, point
-
-    rng = np.random.Generator(np.random.PCG64([int(seed_tune), 101]))
-    boot_meds = np.empty(int(n_boot), dtype=np.float64)
-    subj_arrays = [per_subject_rec_values[pid] for pid in valid_pids]
-    for b in range(int(n_boot)):
-        draw = rng.integers(0, n_subj, size=n_subj)
-        pooled: list[float] = []
-        for idx in draw:
-            pooled.extend(subj_arrays[int(idx)])
-        boot_meds[b] = float(np.median(pooled))
-    lo, hi = np.percentile(boot_meds, [2.5, 97.5])
-    return point, float(lo), float(hi)
+    # Same people, same draws: one fresh generator for each metric.
+    rng = np.random.Generator(np.random.PCG64(SEED_TUNE))
+    draws = rng.integers(0, len(people), size=(n_boot, len(people)))
+    if median_over_recordings:
+        values = np.full((len(people), max(map(len, people))), np.nan)
+        for row, person in zip(values, people):
+            row[: len(person)] = person
+        point = float(np.nanmedian(values))
+        boot = np.nanmedian(values[draws].reshape(n_boot, -1), axis=1)
+    else:
+        means = np.array([float(np.mean(person)) for person in people])
+        point = float(means.mean())
+        boot = means[draws].mean(axis=1)
+    low, high = np.percentile(boot, [2.5, 97.5])
+    return MetricSummary(point, float(low), float(high), **counts)
 
 
-# ---------------------------------------------------------------------------
-# 5. Evaluate one candidate config & run ordered C0..C5 selection + holdout
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class SplitEvaluation:
+    """Technical acceptance of one configuration on one split of one protocol."""
+
+    config_id: str
+    split: str
+    protocol: str
+    passed: bool
+    criteria: Mapping[str, bool]
+    metrics: Mapping[str, MetricSummary]
+    counts: Mapping[str, object]
 
 
-def evaluate_config_on_split(
+def _share(part: int, whole: int) -> float | None:
+    return part / whole if whole else None
+
+
+def evaluate_config(
     recordings: Sequence[TuningRecording],
-    consensus_by_key: Mapping[str, RecordingConsensus],
+    reference: ReferenceFile,
     config: Paper1SignalConfig,
     *,
+    protocol: str,
     fixed_ppg_polarity: int | None,
-    split_name: str = "tuning",
-    seed_tune: int = SEED_TUNE,
-    n_boot: int = DEFAULT_BOOTSTRAP_REPS,
-) -> ConfigEvaluationResult:
-    """Evaluate one ``Paper1SignalConfig`` against two-annotator consensus
-    according to SAP paper 1 section 5 (Criteria 1-3 + Item 4)."""
-    pol_by_subj: dict[str, list[float]] = {}
-    pol_rec_values: list[float] = []
-    r_err_by_subj: dict[str, list[float]] = {}
-    rise_by_subj: dict[str, list[float]] = {}
-    cov_by_subj: dict[str, list[float]] = {}
-    cons_rate_by_subj: dict[str, list[float]] = {}
-    ok_dis_by_subj: dict[str, list[float]] = {}
-    ok_und_by_subj: dict[str, list[float]] = {}
-    worst_rise_by_subj: dict[str, list[float]] = {}
-
-    zero_rise = 0
-    zero_cov = 0
-    zero_cons = 0
-    zero_dis = 0
-    zero_und = 0
-    zero_worst = 0
-    n_m_zero = 0
-    recs_by_m: dict[int, int] = {}
-
-    subject_phases_present: dict[str, set[str]] = {}
-    subject_phases_usable: dict[str, set[str]] = {}
-
-    for rec in sorted(recordings, key=lambda r: r.recording_key):
-        if rec.recording_key not in consensus_by_key:
-            raise KeyError(
-                f"Missing consensus annotation for recording_key {rec.recording_key!r}"
-            )
-        cons = consensus_by_key[rec.recording_key]
-        subject_phases_present.setdefault(rec.pid, set()).add(rec.phase)
-
-        auto_r, statuses, steepest_per_r, has_ge_n_min = (
-            _detect_r_statuses_and_steepest(
-                rec, config, fixed_ppg_polarity=fixed_ppg_polarity
-            )
+    n_boot: int = BOOTSTRAP_DRAWS,
+) -> SplitEvaluation:
+    """Criteria 1 to 3 and the reported quantities on the recordings of one
+    protocol. A criterion without a value is not met."""
+    chosen = [rec for rec in recordings if rec.protocol == protocol]
+    scores = [
+        score_recording(
+            rec,
+            reference.recordings[rec.recording_key],
+            config,
+            fixed_ppg_polarity=fixed_ppg_polarity,
         )
-        if has_ge_n_min:
-            subject_phases_usable.setdefault(rec.pid, set()).add(rec.phase)
+        for rec in sorted(chosen, key=lambda rec: rec.recording_key)
+    ]
 
-        # Criterion 1: one-to-one R matching (15 ms), m == 0 counts as False.
-        manual_r = cons.consensus_r_times
-        match_res = match_r_peaks_one_to_one(
-            manual_r, auto_r, max_error_s=R_MATCH_TOL_S, target_beats=10
-        )
-        recs_by_m[match_res.m_manual] = recs_by_m.get(match_res.m_manual, 0) + 1
-        if match_res.m_manual == 0:
-            n_m_zero += 1
-        pol_flag = 1.0 if match_res.correct_polarity else 0.0
-        pol_by_subj.setdefault(rec.pid, []).append(pol_flag)
-        pol_rec_values.append(pol_flag)
-        if match_res.median_abs_error_ms is not None:
-            r_err_by_subj.setdefault(rec.pid, []).append(match_res.median_abs_error_ms)
+    def by_person(
+        value_of: Callable[[RecordingScore], float | None],
+    ) -> dict[str, list[float | None]]:
+        values: dict[str, list[float | None]] = {}
+        for score in scores:
+            values.setdefault(score.pid, []).append(value_of(score))
+        return values
 
-        # Map each manual beat (up to first 10) to matched auto R index (if any).
-        beats_used = cons.beats[:10]
-        manual_to_auto = {m_i: a_i for m_i, a_i, _ in match_res.matched_pairs}
-
-        n_beats_total = len(beats_used)
-        n_cons = 0
-        n_cons_ok = 0
-        n_cons_ok_correct = 0
-        n_dis = 0
-        n_dis_ok = 0
-        n_und = 0
-        n_und_ok = 0
-
-        for idx_m, beat in enumerate(beats_used):
-            a_i = manual_to_auto.get(idx_m)
-            is_ok = a_i is not None and statuses[a_i] == "ok"
-            if beat.category == "consensus":
-                n_cons += 1
-                if is_ok:
-                    n_cons_ok += 1
-                    assert a_i is not None and beat.consensus_interval_s is not None
-                    st_t = steepest_per_r[a_i]
-                    lo, hi = beat.consensus_interval_s
-                    if st_t is not None and (lo - 1e-9 <= st_t <= hi + 1e-9):
-                        n_cons_ok_correct += 1
-            elif beat.category == "disagreed":
-                n_dis += 1
-                if is_ok:
-                    n_dis_ok += 1
-            elif beat.category == "both_undetermined":
-                n_und += 1
-                if is_ok:
-                    n_und_ok += 1
-
-        if n_cons_ok > 0:
-            rise_by_subj.setdefault(rec.pid, []).append(n_cons_ok_correct / n_cons_ok)
-        else:
-            zero_rise += 1
-
-        if n_cons > 0:
-            cov_by_subj.setdefault(rec.pid, []).append(n_cons_ok / n_cons)
-        else:
-            zero_cov += 1
-
-        if n_beats_total > 0:
-            cons_rate_by_subj.setdefault(rec.pid, []).append(n_cons / n_beats_total)
-        else:
-            zero_cons += 1
-
-        if n_dis > 0:
-            ok_dis_by_subj.setdefault(rec.pid, []).append(n_dis_ok / n_dis)
-        else:
-            zero_dis += 1
-
-        if n_und > 0:
-            ok_und_by_subj.setdefault(rec.pid, []).append(n_und_ok / n_und)
-        else:
-            zero_und += 1
-
-        worst_den = n_cons_ok + n_dis_ok + n_und_ok
-        if worst_den > 0:
-            worst_rise_by_subj.setdefault(rec.pid, []).append(
-                n_cons_ok_correct / worst_den
-            )
-        else:
-            zero_worst += 1
-
-    pol_summary = _aggregate_subject_metric(
-        pol_by_subj, n_zero_denom=0, n_boot=n_boot, seed_tune=seed_tune, salt="pol"
-    )
-    pol_rec_mean = float(np.mean(pol_rec_values)) if pol_rec_values else None
-    r_err_med, r_err_lo, r_err_hi = _cluster_bootstrap_recording_median(
-        r_err_by_subj, n_boot=n_boot, seed_tune=seed_tune
-    )
-    rise_summary = _aggregate_subject_metric(
-        rise_by_subj,
-        n_zero_denom=zero_rise,
+    rates: dict[str, Callable[[RecordingScore], float | None]] = {
+        "polarity_rate": lambda s: float(s.correct_polarity),
+        "rise_correct_rate": lambda s: _share(s.ok_inside, s.ok["agreed"]),
+        "coverage_rate": lambda s: _share(s.ok["agreed"], s.rises["agreed"]),
+        "agreed_beat_rate": lambda s: _share(s.rises["agreed"], s.reference_r),
+        "ok_rate_disagreed": lambda s: _share(s.ok["disagreed"], s.rises["disagreed"]),
+        "ok_rate_undetermined": lambda s: _share(
+            s.ok["undetermined"], s.rises["undetermined"]
+        ),
+        # Every "ok" where the two people did not agree on a rise counts as wrong.
+        "rise_correct_rate_worst_case": lambda s: _share(s.ok_inside, s.ok.total()),
+    }
+    metrics = {
+        name: _summarize(by_person(value_of), n_boot=n_boot)
+        for name, value_of in rates.items()
+    }
+    metrics["r_median_abs_error_ms"] = _summarize(
+        by_person(lambda s: s.median_abs_error_ms),
         n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="rise",
-    )
-    cov_summary = _aggregate_subject_metric(
-        cov_by_subj,
-        n_zero_denom=zero_cov,
-        n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="cov",
-    )
-    cons_summary = _aggregate_subject_metric(
-        cons_rate_by_subj,
-        n_zero_denom=zero_cons,
-        n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="cons",
-    )
-    ok_dis_summary = _aggregate_subject_metric(
-        ok_dis_by_subj,
-        n_zero_denom=zero_dis,
-        n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="dis",
-    )
-    ok_und_summary = _aggregate_subject_metric(
-        ok_und_by_subj,
-        n_zero_denom=zero_und,
-        n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="und",
-    )
-    worst_summary = _aggregate_subject_metric(
-        worst_rise_by_subj,
-        n_zero_denom=zero_worst,
-        n_boot=n_boot,
-        seed_tune=seed_tune,
-        salt="worst",
+        median_over_recordings=True,
     )
 
-    n_subj_total = len(subject_phases_present)
-    n_both_present = sum(
-        1
-        for phases in subject_phases_present.values()
-        if "initial" in phases and "return" in phases
+    # Shares of people: one value each, a visit counting through any recording of it.
+    visits: dict[str, set[str]] = {}
+    enough_beats: dict[str, set[str]] = {}
+    correct_polarity: dict[str, set[str]] = {}
+    for score in scores:
+        for phases, holds in (
+            (visits, True),
+            (enough_beats, score.enough_beats),
+            (correct_polarity, score.correct_polarity),
+        ):
+            phases.setdefault(score.pid, set()).update({score.phase} if holds else ())
+    both = {"initial", "return"}
+    metrics["both_visits_enough_beats_rate"] = _summarize(
+        {pid: [float(phases >= both)] for pid, phases in enough_beats.items()},
+        n_boot=n_boot,
     )
-    n_both_usable = sum(
-        1
-        for phases in subject_phases_usable.values()
-        if "initial" in phases and "return" in phases
+    metrics["both_visits_correct_polarity_rate"] = _summarize(
+        {
+            pid: [float(phases >= both) if visits[pid] >= both else None]
+            for pid, phases in correct_polarity.items()
+        },
+        n_boot=n_boot,
     )
-    frac_both_usable = n_both_usable / n_both_present if n_both_present > 0 else None
+    with_agreed = sum(
+        sum(values) >= MIN_AGREED_BEATS_PER_SUBJECT
+        for values in by_person(lambda s: s.rises["agreed"]).values()
+    )
 
-    # Criteria 1-3 point-estimate gates (SAP section 5).
-    c1_pol = (
-        pol_summary.point_estimate is not None
-        and pol_summary.point_estimate >= POLARITY_RATE_MIN - 1e-12
-    )
-    c1_err = r_err_med is not None and r_err_med <= R_MEDIAN_ABS_ERR_MAX_MS + 1e-12
-    c2_rise = (
-        rise_summary.point_estimate is not None
-        and rise_summary.point_estimate >= RISE_CORRECT_RATE_MIN - 1e-12
-    )
-    c3_cov = (
-        cov_summary.point_estimate is not None
-        and cov_summary.point_estimate >= COVERAGE_RATE_MIN - 1e-12
-    )
-    passed_all = c1_pol and c1_err and c2_rise and c3_cov
+    def reaches(name: str, minimum: float) -> bool:
+        value = metrics[name].value
+        return value is not None and value >= minimum - _TOL
 
-    return ConfigEvaluationResult(
+    error = metrics["r_median_abs_error_ms"].value
+    enough = with_agreed >= MIN_SUBJECTS
+    criteria = {
+        "1_polarity_rate": reaches("polarity_rate", POLARITY_RATE_MIN),
+        "1_r_error": error is not None and error <= R_MEDIAN_ABS_ERR_MAX_MS + _TOL,
+        "2_rise_correct_rate": enough
+        and reaches("rise_correct_rate", RISE_CORRECT_RATE_MIN),
+        "3_coverage_rate": enough and reaches("coverage_rate", COVERAGE_RATE_MIN),
+    }
+    conclusions: Counter[str] = Counter()
+    for rec in chosen:
+        conclusions.update(reference.recordings[rec.recording_key].r_counts)
+    by_reference_r = Counter(score.reference_r for score in scores)
+    by_pat_status = Counter(score.pat_status for score in scores)
+    return SplitEvaluation(
         config_id=config.config_id,
-        split_name=split_name,
-        ppg_polarity_used=fixed_ppg_polarity,
-        passed_all_criteria=passed_all,
-        criterion_1_polarity_pass=c1_pol,
-        criterion_1_error_pass=c1_err,
-        criterion_2_rise_pass=c2_rise,
-        criterion_3_coverage_pass=c3_cov,
-        polarity_rate_subject_mean=pol_summary,
-        polarity_rate_recording_mean=pol_rec_mean,
-        r_median_abs_error_ms=r_err_med,
-        r_error_ci_low_95_ms=r_err_lo,
-        r_error_ci_high_95_ms=r_err_hi,
-        n_recordings_m_zero=n_m_zero,
-        recordings_by_m=recs_by_m,
-        rise_correct_rate=rise_summary,
-        coverage_rate=cov_summary,
-        consensus_beat_rate=cons_summary,
-        ok_rate_on_disagreed=ok_dis_summary,
-        ok_rate_on_both_undetermined=ok_und_summary,
-        worst_case_rise_correct_rate=worst_summary,
-        n_subjects_total=n_subj_total,
-        n_subjects_both_visits_present=n_both_present,
-        n_subjects_both_visits_ge_n_min=n_both_usable,
-        fraction_subjects_both_visits_ge_n_min=frac_both_usable,
+        split=reference.split,
+        protocol=protocol,
+        passed=all(criteria.values()),
+        criteria=criteria,
+        metrics=metrics,
+        counts={
+            "recordings": len(scores),
+            "subjects": len(visits),
+            "subjects_with_both_visits": sum(v >= both for v in visits.values()),
+            "subjects_with_enough_agreed_rises": with_agreed,
+            "recordings_by_number_of_reference_r": {
+                str(m): by_reference_r[m] for m in sorted(by_reference_r)
+            },
+            "rises": {
+                name: sum(score.rises[name] for score in scores)
+                for name in RISE_CATEGORIES
+            },
+            "r_by_conclusion": {name: conclusions[name] for name in R_CONCLUSIONS},
+            "extra_automatic_r": sum(score.extra_auto_r for score in scores),
+            "recordings_by_ecg_direction": {
+                name: {
+                    "recordings": sum(s.ecg_direction == name for s in scores),
+                    "correct": sum(
+                        s.ecg_direction == name and s.correct_polarity for s in scores
+                    ),
+                }
+                for name in ECG_DIRECTIONS
+            },
+            "recordings_by_pat_status": {
+                name: by_pat_status[name] for name in PAT_STATUSES
+            },
+            "beats_changed_by_wider_pat_range": sum(
+                score.beats_changed_by_wider_range for score in scores
+            ),
+        },
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Choice of the configuration, one check on the holdout part
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SplitData:
+    """One part of the development group, ready to score."""
+
+    sample: MarkingSample
+    recordings: tuple[TuningRecording, ...]
+    reference: ReferenceFile
+
+
+@dataclass(frozen=True)
+class SelectionResult:
+    config_id: str  # what runs from now on, also when the acceptance failed
+    technical_acceptance: str
+    fixed_ppg_polarity: int | None
+    ppg_polarity_decision: DatasetPpgPolarityDecision
+    tuning_trials: tuple[SplitEvaluation, ...]
+    holdout_check: SplitEvaluation | None
+    reported_only: tuple[SplitEvaluation, ...]  # the protocol that decides nothing
+    signal_config_sha256: str
+    log_sha256: str
+
+
+def _check_split(data: SplitData, split: str) -> None:
+    keys = [rec.recording_key for rec in data.recordings]
+    listed = [entry.recording_key for entry in data.sample.entries]
+    _refuse(
+        data.sample.split != split or data.reference.split != split,
+        f"This is not the {split} part",
+    )
+    _refuse(
+        data.reference.inputs["sample_sha256"] != data.sample.sha256,
+        f"{split}: the reference was made from another sample list",
+    )
+    _refuse(
+        sorted(keys) != listed,
+        f"{split}: recordings and sample list differ: "
+        f"{sorted(set(keys) ^ set(listed)) or 'a recording is given twice'}",
+    )
+
+
+def _signals_sha256(recordings: Sequence[TuningRecording]) -> str:
+    """One hash over every value that is scored, by recording key."""
+    digest = hashlib.sha256()
+    for rec in sorted(recordings, key=lambda rec: rec.recording_key):
+        digest.update(f"{rec.recording_key}\t{len(rec.t)}\n".encode())
+        for values in (
+            *(rec.t, rec.ekg, rec.optical),
+            *(rec.accel_x, rec.accel_y, rec.accel_z),
+        ):
+            digest.update(np.asarray(values, dtype="<f8").tobytes())
+    return digest.hexdigest()
+
+
+def _leave_holdout_trace(path: Path, claim: Mapping[str, object]) -> None:
+    """Before the holdout part is scored, write what is being checked. The same check
+    may run again, as after a crash: it gives the same result. Another configuration
+    or PPG sign, other signals, marks or code may not."""
+    if path.exists():
+        earlier, _ = load_external_json(path, "trace of the holdout check")
+        _refuse(
+            earlier.get("claim") != claim,
+            f"The holdout part is checked once, and {path.name} tells it was: with "
+            "another configuration, other files or other code",
+        )
+        return
+    write_canonical_json(
+        path,
+        {
+            "schema_version": HOLDOUT_TRACE_SCHEMA,
+            "created_utc": _utc_now(),
+            "claim": claim,
+        },
+    )
+
+
+def _polarity_cases(
+    decision: DatasetPpgPolarityDecision, recordings: Sequence[TuningRecording]
+) -> dict[str, dict[str, int]]:
+    """Recordings and people by sign of the rule that uses the R (P11)."""
+    cases = {}
+    for name, sign in (("positive", 1), ("negative", -1), ("unclear", 0)):
+        people = [r.pid for r, s in zip(recordings, decision.signs) if s == sign]
+        cases[name] = {"recordings": len(people), "subjects": len(set(people))}
+    return cases
 
 
 def run_tuning_selection(
-    tuning_recordings: Sequence[TuningRecording],
-    tuning_consensus: Mapping[str, RecordingConsensus],
-    holdout_recordings: Sequence[TuningRecording],
-    holdout_consensus: Mapping[str, RecordingConsensus],
+    tuning: SplitData,
+    holdout: SplitData,
     *,
-    configs: Sequence[Paper1SignalConfig] = PAPER1_CONFIGS,
-    seed_tune: int = SEED_TUNE,
-    n_boot: int = DEFAULT_BOOTSTRAP_REPS,
-    tuning_log_output_path: str | os.PathLike[str] | None = None,
-    selected_config_output_path: str | os.PathLike[str] | None = None,
-) -> TuningSelectionResult:
-    """Run the full SAP paper 1 section 5 tuning & single-holdout procedure:
+    signal_config_path: str | os.PathLike[str],
+    log_path: str | os.PathLike[str],
+    holdout_trace_path: str | os.PathLike[str],
+    n_boot: int = BOOTSTRAP_DRAWS,
+) -> SelectionResult:
+    """Steps 3 to 5 of the tuning procedure of Aurora-BP (SAP section 5).
 
-    1. Decide dataset PPG polarity ONCE on ``tuning_recordings`` using C0 (P11).
-    2. Evaluate candidate configs in exact priority order (C0..C5); stop at the
-       FIRST config passing Criteria 1-3 on tuning (log every tried config).
-    3. Verify that single selected config ONCE on ``holdout_recordings``.
-       If holdout fails, stop immediately as ``descriptive_only`` (never try a
-       second config on holdout).
-    4. Optionally write canonical UTF-8/LF JSON tuning log and selected signal
-       config file (refusing overwrite), returning raw-byte SHA-256 digests.
+    The PPG sign is decided once with C0, on the tuning recordings of both
+    protocols. The configuration is chosen and checked on the oscillometric sample
+    only; the auscultatory one is reported with the configuration that results. The
+    first configuration of C0 to C5 that meets every criterion is checked once on
+    the holdout part; a failure there tries no other one. When none passes, C0 is
+    reported. Both output files must be new. ``holdout_trace_path`` is one place for
+    the dataset, not one for each run: what stands there makes a second, different
+    check fail.
     """
-    if not configs or configs[0].config_id != "C0":
-        raise ValueError("Candidate configs must start with C0 (SAP section 5)")
+    for path in (signal_config_path, log_path):
+        if Path(path).exists():
+            raise FileExistsError(f"Refusing to overwrite existing file: {path}")
+    _check_split(tuning, "tuning")
+    _check_split(holdout, "holdout")
+    shared = {r.pid for r in tuning.recordings} & {r.pid for r in holdout.recordings}
+    _refuse(bool(shared), f"People in both parts: {sorted(shared)}")
 
-    # Ensure tuning and holdout subjects are strictly disjoint.
-    tune_pids = {r.pid for r in tuning_recordings}
-    hold_pids = {r.pid for r in holdout_recordings}
-    overlap_pids = tune_pids & hold_pids
-    if overlap_pids:
-        raise ValueError(
-            f"Tuning and holdout splits must be disjoint by subject; overlap: {sorted(overlap_pids)}"
-        )
-
-    # Step 1: P11 dataset PPG polarity decided ONCE with C0 on tuning split.
-    pol_decision = decide_dataset_ppg_polarity_p11(
-        [(r.t, r.ekg, r.optical) for r in tuning_recordings],
-        config_c0=configs[0],
+    code_sha256 = {path: text_file_sha256(REPO_ROOT / path) for path in _CODE_FILES}
+    inputs = {
+        data.sample.split: {
+            **data.reference.inputs,
+            "reference_sha256": data.reference.sha256,
+            "signals_sha256": _signals_sha256(data.recordings),
+            "file_checks": data.sample.file_checks,
+        }
+        for data in (tuning, holdout)
+    }
+    in_order = sorted(tuning.recordings, key=lambda rec: rec.recording_key)
+    decision = decide_dataset_ppg_polarity_p11(
+        [(rec.t, rec.ekg, rec.optical) for rec in in_order]
     )
-    fixed_pol = pol_decision.locked_polarity
 
-    # Step 2: Evaluate in exact priority order; select the FIRST passing config.
-    trials: list[ConfigEvaluationResult] = []
-    chosen_cfg: Paper1SignalConfig | None = None
-    for cfg in configs:
-        res = evaluate_config_on_split(
-            tuning_recordings,
-            tuning_consensus,
-            cfg,
-            fixed_ppg_polarity=fixed_pol,
-            split_name="tuning",
-            seed_tune=seed_tune,
+    def evaluate(
+        data: SplitData, config: Paper1SignalConfig, protocol: str
+    ) -> SplitEvaluation:
+        return evaluate_config(
+            data.recordings,
+            data.reference,
+            config,
+            protocol=protocol,
+            fixed_ppg_polarity=decision.locked_polarity,
             n_boot=n_boot,
         )
-        trials.append(res)
-        if res.passed_all_criteria:
-            chosen_cfg = cfg
+
+    deciding = DECISION_PROTOCOL["aurora_bp"]
+    trials: list[SplitEvaluation] = []
+    config = PAPER1_CONFIGS[0]
+    acceptance = "no_tuning_candidate_passed"
+    holdout_check: SplitEvaluation | None = None
+    for candidate in PAPER1_CONFIGS:
+        trials.append(evaluate(tuning, candidate, deciding))
+        if trials[-1].passed:
+            config = candidate
+            _leave_holdout_trace(
+                Path(holdout_trace_path),
+                {
+                    "config_id": candidate.config_id,
+                    "ppg_polarity": decision.locked_polarity,
+                    "inputs": inputs,
+                    "code_sha256": code_sha256,
+                },
+            )
+            holdout_check = evaluate(holdout, candidate, deciding)
+            acceptance = "passed" if holdout_check.passed else "holdout_check_failed"
             break
-
-    holdout_eval: ConfigEvaluationResult | None = None
-    if chosen_cfg is None:
-        status = "descriptive_only"
-        reason: str | None = "no_tuning_candidate_passed"
-        selected_id: str | None = None
-    else:
-        # Step 3: SINGLE check on holdout split — never retry on failure!
-        holdout_eval = evaluate_config_on_split(
-            holdout_recordings,
-            holdout_consensus,
-            chosen_cfg,
-            fixed_ppg_polarity=fixed_pol,
-            split_name="holdout",
-            seed_tune=seed_tune,
-            n_boot=n_boot,
-        )
-        if holdout_eval.passed_all_criteria:
-            status = "selected"
-            reason = None
-            selected_id = chosen_cfg.config_id
-        else:
-            status = "descriptive_only"
-            reason = "holdout_check_failed"
-            selected_id = None
-
-    sel_cfg_path_str: str | None = None
-    sel_cfg_sha: str | None = None
-    if (
-        status == "selected"
-        and chosen_cfg is not None
-        and selected_config_output_path is not None
-    ):
-        cfg_payload = {
-            "config_id": chosen_cfg.config_id,
-            "ecg_band_hz": list(chosen_cfg.ecg_band_hz),
-            "edge_s": chosen_cfg.edge_s,
-            "filter_order": chosen_cfg.filter_order,
-            "foot_ambiguous_fraction": chosen_cfg.foot_ambiguous_fraction,
-            "foot_rise_min_fraction": chosen_cfg.foot_rise_min_fraction,
-            "foot_search_s": chosen_cfg.foot_search_s,
-            "locked_ppg_polarity": fixed_pol,
-            "ppg_band_hz": list(chosen_cfg.ppg_band_hz),
-            "r_energy_window_s": chosen_cfg.r_energy_window_s,
-            "r_prominence_fraction": chosen_cfg.r_prominence_fraction,
-            "r_refractory_s": chosen_cfg.r_refractory_s,
-            "schema_version": SIGNAL_CONFIG_SCHEMA,
-            "seed_tune": int(seed_tune),
-            "version": VERSION,
-        }
-        sel_cfg_sha = write_canonical_json(selected_config_output_path, cfg_payload)
-        sel_cfg_path_str = str(selected_config_output_path)
-
-    log_path_str: str | None = None
-    log_sha: str | None = None
-    if tuning_log_output_path is not None:
-        log_payload = {
-            "created_utc": datetime.now(timezone.utc).isoformat(),
-            "holdout_evaluation": (
-                None if holdout_eval is None else holdout_eval.to_dict()
-            ),
-            "ppg_polarity_decision": {
-                "locked_polarity": pol_decision.locked_polarity,
-                "n_clear_r_aligned": pol_decision.n_clear_r_aligned,
-                "n_disagree_r_vs_ppg_only": pol_decision.n_disagree_r_vs_ppg_only,
-                "n_negative": pol_decision.n_negative,
-                "n_positive": pol_decision.n_positive,
-                "n_total_recordings": pol_decision.n_total_recordings,
-            },
-            "reason": reason,
-            "schema_version": TUNING_LOG_SCHEMA,
-            "seed_tune": int(seed_tune),
-            "selected_config_id": selected_id,
-            "selected_config_sha256": sel_cfg_sha,
-            "status": status,
-            "tuning_trials": [t.to_dict() for t in trials],
-            "version": VERSION,
-        }
-        log_sha = write_canonical_json(tuning_log_output_path, log_payload)
-        log_path_str = str(tuning_log_output_path)
-
-    return TuningSelectionResult(
-        status=status,
-        reason=reason,
-        seed_tune=int(seed_tune),
-        ppg_polarity_decision=pol_decision,
-        selected_config_id=selected_id,
-        tuning_trials=tuple(trials),
-        holdout_evaluation=holdout_eval,
-        selected_config_path=sel_cfg_path_str,
-        selected_config_sha256=sel_cfg_sha,
-        tuning_log_path=log_path_str,
-        tuning_log_sha256=log_sha,
+    reported_only = tuple(
+        evaluate(data, config, protocol)
+        for protocol in PROTOCOLS
+        if protocol != deciding
+        for data in (tuning, holdout)
+        if any(rec.protocol == protocol for rec in data.recordings)
     )
 
-
-# ---------------------------------------------------------------------------
-# 6. Offline blind dual-annotator HTML generator (zero algorithm outputs!)
-# ---------------------------------------------------------------------------
-
-
-def build_blind_annotator_html(
-    recordings: Sequence[TuningRecording],
-    manifest_entries: Sequence[SampledWindowEntry],
-    *,
-    annotator_id: str,
-    split_name: str = "tuning",
-    seed_tune: int = SEED_TUNE,
-    config_for_filtering: Paper1SignalConfig = PAPER1_CONFIGS[0],
-    fixed_ppg_polarity: int | None = None,
-    output_path: str | os.PathLike[str] | None = None,
-) -> str:
-    """Build a self-contained offline HTML interface for ONE blind annotator.
-
-    Displays ONLY P1-filtered ECG and P2-filtered PPG in ``[t_start, 110) s``
-    (zero detector outputs, zero R guesses, zero PAT, zero BP, zero other
-    annotator labels). Exports ``paper1-annotator-labels-v1`` JSON locally.
-    """
-    if not isinstance(annotator_id, str) or not annotator_id.strip():
-        raise ValueError("annotator_id must be a non-empty string")
-    rec_map = {r.recording_key: r for r in recordings}
-    items_payload: list[dict[str, object]] = []
-    for entry in sorted(manifest_entries, key=lambda e: e.recording_key):
-        rec = rec_map[entry.recording_key]
-        tb = check_timebase_p12(rec.t, config_for_filtering)
-        if not tb.ok or tb.fs_hz is None:
-            continue
-        ecg_win = filter_window_zero_phase(
-            rec.t,
-            rec.ekg,
-            band_hz=config_for_filtering.ecg_band_hz,
-            order=config_for_filtering.filter_order,
-            fs_hz=tb.fs_hz,
-            window_start_s=config_for_filtering.window_start_s,
-            window_end_s=config_for_filtering.window_end_s,
-            prepad_s=config_for_filtering.filter_prepad_s,
-        )
-        ppg_win = filter_window_zero_phase(
-            rec.t,
-            rec.optical,
-            band_hz=config_for_filtering.ppg_band_hz,
-            order=config_for_filtering.filter_order,
-            fs_hz=tb.fs_hz,
-            window_start_s=config_for_filtering.window_start_s,
-            window_end_s=config_for_filtering.window_end_s,
-            prepad_s=config_for_filtering.filter_prepad_s,
-        )
-        if ecg_win is None or ppg_win is None:
-            continue
-        t_win, ecg_f = ecg_win
-        _, ppg_f = ppg_win
-        if fixed_ppg_polarity in (-1, 1):
-            ppg_f = fixed_ppg_polarity * ppg_f
-        lo_s = max(config_for_filtering.window_start_s, entry.t_start_s - 0.5)
-        hi_s = min(config_for_filtering.window_end_s, entry.t_start_s + 15.0)
-        mask = (t_win >= lo_s) & (t_win <= hi_s)
-        # Downsample 2x (250 Hz) strictly for lightweight browser rendering.
-        t_seg = np.round(t_win[mask][::2], 4).tolist()
-        ecg_seg = np.round(ecg_f[mask][::2], 5).tolist()
-        ppg_seg = np.round(ppg_f[mask][::2], 5).tolist()
-        items_payload.append(
-            {
-                "ecg": ecg_seg,
-                "pid": entry.pid,
-                "ppg": ppg_seg,
-                "recording_key": entry.recording_key,
-                "t": t_seg,
-                "t_start_s": entry.t_start_s,
-            }
-        )
-
-    embedded = json.dumps(
+    config_sha256 = write_canonical_json(
+        signal_config_path,
+        signal_config_payload(
+            config,
+            dataset="aurora_bp",
+            fixed_ppg_polarity=decision.locked_polarity,
+            technical_acceptance=acceptance,
+        ),
+    )
+    log_sha256 = write_canonical_json(
+        log_path,
         {
-            "annotator_id": annotator_id,
-            "recordings": items_payload,
-            "schema_version": ANNOTATOR_LABELS_SCHEMA,
-            "seed_tune": int(seed_tune),
-            "split_name": split_name,
+            "schema_version": TUNING_LOG_SCHEMA,
             "version": VERSION,
+            "created_utc": _utc_now(),
+            "code_sha256": code_sha256,
+            "seed_tune": SEED_TUNE,
+            "bootstrap_draws": n_boot,
+            "inputs": inputs,
+            "ppg_polarity_decision": {
+                "locked_polarity": decision.locked_polarity,
+                "cases": _polarity_cases(decision, in_order),
+                "recordings_where_ppg_alone_disagrees": (
+                    decision.n_disagree_r_vs_ppg_only
+                ),
+            },
+            "tuning_trials": [asdict(trial) for trial in trials],
+            "holdout_check": None if holdout_check is None else asdict(holdout_check),
+            "reported_only": [asdict(item) for item in reported_only],
+            "config_id": config.config_id,
+            "technical_acceptance": acceptance,
+            "signal_config_sha256": config_sha256,
         },
-        allow_nan=False,
     )
-    html = f"""<!DOCTYPE html>
-<html lang="vi">
-<head>
-<meta charset="utf-8" />
-<title>Paper 1 Blind Annotator — {annotator_id}</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 16px; background: #fafafa; color: #222; }}
-  .bar {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }}
-  button {{ padding: 6px 12px; cursor: pointer; }}
-  canvas {{ display: block; width: 100%; max-width: 1100px; height: 220px; border: 1px solid #ccc; background: #fff; margin-bottom: 8px; cursor: crosshair; }}
-  .info {{ font-size: 13px; color: #444; margin-bottom: 8px; }}
-  table {{ border-collapse: collapse; font-size: 13px; margin-top: 8px; }}
-  th, td {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
-</style>
-</head>
-<body>
-<h2>Đánh dấu độc lập R &amp; sườn lên tâm thu PPG (SAP bài 1 mục 5)</h2>
-<div class="info">
-  Người đánh dấu: <strong id="annotator"></strong> |
-  Tập: <strong id="split"></strong> |
-  Chế độ che: <em>chỉ hiển thị ECG lọc P1 và PPG lọc P2 (không có kết quả bộ tìm, PAT, hay huyết áp)</em>.
-</div>
-<div class="bar">
-  <button id="prevBtn">&larr; Bản ghi trước</button>
-  <span id="recLabel"></span>
-  <button id="nextBtn">Bản ghi sau &rarr;</button>
-  <button id="modeR">1. Chọn đỉnh R (click trên ECG)</button>
-  <button id="modeRise">2. Chọn khoảng sườn lên (click đầu &amp; cuối trên PPG)</button>
-  <button id="markUndet">Gắn "không xác định" cho R đang chọn</button>
-  <button id="undoBtn">Xóa nhịp cuối</button>
-  <button id="exportBtn">Tải JSON nhãn</button>
-</div>
-<canvas id="ecgCanvas" width="1100" height="220"></canvas>
-<canvas id="ppgCanvas" width="1100" height="220"></canvas>
-<table id="beatTable">
-  <thead><tr><th>#</th><th>R (s)</th><th>Sườn bắt đầu (s)</th><th>Sườn kết thúc (s)</th><th>Trạng thái</th></tr></thead>
-  <tbody></tbody>
-</table>
-<script>
-const PAYLOAD = {embedded};
-let idx = 0;
-let mode = "R";
-let pendingRiseStart = null;
-const labels = {{}};
-for (const r of PAYLOAD.recordings) labels[r.recording_key] = [];
-
-document.getElementById("annotator").textContent = PAYLOAD.annotator_id;
-document.getElementById("split").textContent = PAYLOAD.split_name;
-
-function drawSignal(canvas, t, y, color, tStart, markers) {{
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width, H = canvas.height, pad = 36;
-  ctx.clearRect(0, 0, W, H);
-  if (!t.length) return;
-  const tMin = t[0], tMax = t[t.length - 1];
-  let yMin = Infinity, yMax = -Infinity;
-  for (const v of y) {{ if (v < yMin) yMin = v; if (v > yMax) yMax = v; }}
-  if (yMax <= yMin) {{ yMin -= 1; yMax += 1; }}
-  const xOf = tv => pad + (tv - tMin) / (tMax - tMin) * (W - 2 * pad);
-  const yOf = yv => H - pad - (yv - yMin) / (yMax - yMin) * (H - 2 * pad);
-  // t_start guide
-  ctx.strokeStyle = "#888"; ctx.setLineDash([4, 4]);
-  ctx.beginPath(); ctx.moveTo(xOf(tStart), 8); ctx.lineTo(xOf(tStart), H - pad); ctx.stroke();
-  ctx.setLineDash([]);
-  // signal
-  ctx.strokeStyle = color; ctx.lineWidth = 1.4; ctx.beginPath();
-  for (let i = 0; i < t.length; i++) {{
-    const x = xOf(t[i]), yy = yOf(y[i]);
-    if (i === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
-  }}
-  ctx.stroke();
-  // markers
-  for (const m of markers) {{
-    if (m.type === "r") {{
-      ctx.strokeStyle = "#d93025"; ctx.beginPath();
-      ctx.moveTo(xOf(m.t), 8); ctx.lineTo(xOf(m.t), H - pad); ctx.stroke();
-    }} else if (m.type === "rise") {{
-      ctx.fillStyle = "rgba(24, 128, 56, 0.22)";
-      const x1 = xOf(m.start), x2 = xOf(m.end);
-      ctx.fillRect(x1, 8, Math.max(2, x2 - x1), H - pad - 8);
-    }}
-  }}
-}}
-
-function render() {{
-  const rec = PAYLOAD.recordings[idx];
-  if (!rec) return;
-  document.getElementById("recLabel").textContent =
-    `${{idx + 1}}/${{PAYLOAD.recordings.length}} — ${{rec.recording_key}} (t_start=${{rec.t_start_s.toFixed(3)}}s, chế độ=${{mode}})`;
-  const beats = labels[rec.recording_key];
-  const ecgMarkers = beats.map(b => ({{ type: "r", t: b.r_time_s }}));
-  const ppgMarkers = [];
-  for (const b of beats) {{
-    ppgMarkers.push({{ type: "r", t: b.r_time_s }});
-    if (b.rise_start_s !== null && b.rise_end_s !== null) {{
-      ppgMarkers.push({{ type: "rise", start: b.rise_start_s, end: b.rise_end_s }});
-    }}
-  }}
-  drawSignal(document.getElementById("ecgCanvas"), rec.t, rec.ecg, "#1a73e8", rec.t_start_s, ecgMarkers);
-  drawSignal(document.getElementById("ppgCanvas"), rec.t, rec.ppg, "#188038", rec.t_start_s, ppgMarkers);
-  const tbody = document.querySelector("#beatTable tbody");
-  tbody.innerHTML = "";
-  beats.forEach((b, i) => {{
-    const tr = document.createElement("tr");
-    const st = b.rise_start_s === null ? "không xác định" : "đã đánh sườn";
-    tr.innerHTML = `<td>${{i + 1}}</td><td>${{b.r_time_s.toFixed(4)}}</td><td>${{b.rise_start_s === null ? "—" : b.rise_start_s.toFixed(4)}}</td><td>${{b.rise_end_s === null ? "—" : b.rise_end_s.toFixed(4)}}</td><td>${{st}}</td>`;
-    tbody.appendChild(tr);
-  }});
-}}
-
-function clickTime(canvas, evt, t) {{
-  const rect = canvas.getBoundingClientRect();
-  const x = (evt.clientX - rect.left) * (canvas.width / rect.width);
-  const pad = 36;
-  const frac = Math.min(1, Math.max(0, (x - pad) / (canvas.width - 2 * pad)));
-  return t[0] + frac * (t[t.length - 1] - t[0]);
-}}
-
-document.getElementById("ecgCanvas").addEventListener("click", evt => {{
-  const rec = PAYLOAD.recordings[idx]; if (!rec) return;
-  if (mode !== "R") return;
-  const tv = clickTime(evt.target, evt, rec.t);
-  labels[rec.recording_key].push({{ r_time_s: Number(tv.toFixed(4)), rise_start_s: null, rise_end_s: null }});
-  labels[rec.recording_key].sort((a, b) => a.r_time_s - b.r_time_s);
-  render();
-}});
-
-document.getElementById("ppgCanvas").addEventListener("click", evt => {{
-  const rec = PAYLOAD.recordings[idx]; if (!rec) return;
-  if (mode !== "RISE") return;
-  const beats = labels[rec.recording_key];
-  if (!beats.length) return;
-  const tv = clickTime(evt.target, evt, rec.t);
-  if (pendingRiseStart === null) {{
-    pendingRiseStart = tv;
-  }} else {{
-    const lo = Math.min(pendingRiseStart, tv), hi = Math.max(pendingRiseStart, tv);
-    pendingRiseStart = null;
-    if (hi > lo) {{
-      const target = beats.find(b => b.rise_start_s === null) || beats[beats.length - 1];
-      target.rise_start_s = Number(lo.toFixed(4));
-      target.rise_end_s = Number(hi.toFixed(4));
-      render();
-    }}
-  }}
-}});
-
-document.getElementById("prevBtn").onclick = () => {{ if (idx > 0) {{ idx--; pendingRiseStart = null; render(); }} }};
-document.getElementById("nextBtn").onclick = () => {{ if (idx + 1 < PAYLOAD.recordings.length) {{ idx++; pendingRiseStart = null; render(); }} }};
-document.getElementById("modeR").onclick = () => {{ mode = "R"; pendingRiseStart = null; render(); }};
-document.getElementById("modeRise").onclick = () => {{ mode = "RISE"; pendingRiseStart = null; render(); }};
-document.getElementById("markUndet").onclick = () => {{
-  const rec = PAYLOAD.recordings[idx]; if (!rec) return;
-  const beats = labels[rec.recording_key];
-  if (beats.length) {{ beats[beats.length - 1].rise_start_s = null; beats[beats.length - 1].rise_end_s = null; render(); }}
-}};
-document.getElementById("undoBtn").onclick = () => {{
-  const rec = PAYLOAD.recordings[idx]; if (!rec) return;
-  labels[rec.recording_key].pop(); pendingRiseStart = null; render();
-}};
-document.getElementById("exportBtn").onclick = () => {{
-  const out = {{
-    annotator_id: PAYLOAD.annotator_id,
-    created_utc: new Date().toISOString(),
-    recordings: PAYLOAD.recordings.map(r => ({{
-      annotator_id: PAYLOAD.annotator_id,
-      beats: labels[r.recording_key],
-      pid: r.pid,
-      recording_key: r.recording_key,
-      t_start_s: r.t_start_s,
-    }})),
-    schema_version: PAYLOAD.schema_version,
-    seed_tune: PAYLOAD.seed_tune,
-    split_name: PAYLOAD.split_name,
-    version: PAYLOAD.version,
-  }};
-  const blob = new Blob([JSON.stringify(out, null, 2) + "\\n"], {{ type: "application/json" }});
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `paper1_annotations_${{PAYLOAD.split_name}}_${{PAYLOAD.annotator_id}}.json`;
-  a.click();
-}};
-render();
-</script>
-</body>
-</html>
-"""
-    if output_path is not None:
-        target = Path(output_path)
-        if target.exists():
-            raise FileExistsError(f"Refusing to overwrite existing file: {target}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(html, encoding="utf-8", newline="\n")
-    return html
+    return SelectionResult(
+        config_id=config.config_id,
+        technical_acceptance=acceptance,
+        fixed_ppg_polarity=decision.locked_polarity,
+        ppg_polarity_decision=decision,
+        tuning_trials=tuple(trials),
+        holdout_check=holdout_check,
+        reported_only=reported_only,
+        signal_config_sha256=config_sha256,
+        log_sha256=log_sha256,
+    )
 
 
 # ---------------------------------------------------------------------------
-# 7. Synthetic tuning & holdout generator (for Week 14 dry-run & testing only)
+# 7. Synthetic recordings (demo and tests only)
 # ---------------------------------------------------------------------------
 
 
@@ -1482,6 +1454,7 @@ def make_synthetic_tuning_recording(
     *,
     pid: str,
     phase: str,
+    protocol: str = "oscillometric",
     measurement: str = "Sitting arm lap",
     fs_hz: float = 500.0,
     duration_s: float = 115.0,
@@ -1492,46 +1465,37 @@ def make_synthetic_tuning_recording(
     ppg_polarity: int = 1,
     pre_bump_fraction: float = 0.0,
 ) -> tuple[TuningRecording, np.ndarray, list[tuple[float, float]]]:
-    """Generate a synthetic 500 Hz ECG+PPG recording with known R peaks and
-    systolic-rise intervals (strictly synthetic, zero real data)."""
+    """A synthetic ECG and PPG with its R times and systolic rises."""
     n = int(round(duration_s * fs_hz))
     t = np.arange(n, dtype=np.float64) / fs_hz
     rr_s = 60.0 / hr_bpm
     r_peaks = np.arange(0.8, duration_s - 0.8, rr_s, dtype=np.float64)
-
     ecg = np.zeros(n, dtype=np.float64)
     ppg = np.zeros(n, dtype=np.float64)
-    rise_intervals: list[tuple[float, float]] = []
+    rises: list[tuple[float, float]] = []
+
+    def add_bump(signal: np.ndarray, height: float, center: float, sd_s: float) -> None:
+        near = slice(*np.searchsorted(t, [center - 8 * sd_s, center + 8 * sd_s]))
+        signal[near] += height * np.exp(-0.5 * ((t[near] - center) / sd_s) ** 2)
 
     for r_t in r_peaks:
-        ecg += ecg_polarity * 1.2 * np.exp(-0.5 * ((t - r_t) / 0.010) ** 2)
-        ecg -= ecg_polarity * 0.25 * np.exp(-0.5 * ((t - (r_t + 0.025)) / 0.012) ** 2)
-        # Smooth asymmetric systolic upstroke (cosine rise) + slower diastolic decay.
+        add_bump(ecg, ecg_polarity * 1.2, r_t, 0.010)
+        add_bump(ecg, ecg_polarity * -0.25, r_t + 0.025, 0.012)
+        # Cosine rise, then a slower fall.
         foot_t = r_t + pat_s
         peak_t = foot_t + rise_duration_s
-        rise_intervals.append((float(foot_t), float(peak_t)))
+        end_t = min(duration_s, peak_t + 0.45 * rr_s)
+        rises.append((float(foot_t), float(peak_t)))
+        add_bump(ppg, ppg_polarity * pre_bump_fraction, foot_t - 0.070, 0.015)
+        foot, peak, end = np.searchsorted(t, [foot_t, peak_t, end_t])
+        up = (t[foot:peak] - foot_t) / rise_duration_s
+        down = (t[peak:end] - peak_t) / (end_t - peak_t)
+        ppg[foot:peak] += ppg_polarity * 0.5 * (1.0 - np.cos(np.pi * up))
+        ppg[peak:end] += ppg_polarity * 0.5 * (1.0 + np.cos(np.pi * down))
 
-        if pre_bump_fraction > 0.0:
-            bump_center = foot_t - 0.070
-            ppg += (
-                ppg_polarity
-                * pre_bump_fraction
-                * np.exp(-0.5 * ((t - bump_center) / 0.015) ** 2)
-            )
-
-        up_mask = (t >= foot_t) & (t < peak_t)
-        phase_up = (t[up_mask] - foot_t) / rise_duration_s
-        ppg[up_mask] += ppg_polarity * 0.5 * (1.0 - np.cos(np.pi * phase_up))
-
-        decay_end = min(duration_s, peak_t + 0.45 * rr_s)
-        dn_mask = (t >= peak_t) & (t < decay_end)
-        phase_dn = (t[dn_mask] - peak_t) / (decay_end - peak_t)
-        ppg[dn_mask] += ppg_polarity * 0.5 * (1.0 + np.cos(np.pi * phase_dn))
-
-    recording_key = f"{pid}.{phase}.{measurement}"
-    rec = TuningRecording(
+    recording = TuningRecording(
+        protocol=protocol,
         pid=pid,
-        recording_key=recording_key,
         phase=phase,
         measurement=measurement,
         t=t,
@@ -1541,4 +1505,4 @@ def make_synthetic_tuning_recording(
         accel_y=np.zeros(n, dtype=np.float64),
         accel_z=np.ones(n, dtype=np.float64),
     )
-    return rec, r_peaks, rise_intervals
+    return recording, r_peaks, rises
