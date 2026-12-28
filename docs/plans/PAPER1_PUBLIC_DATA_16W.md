@@ -125,6 +125,16 @@ Thời điểm nộp hồ sơ đạo đức cho bài 2 không thuộc kế hoạ
 | D: kết quả đóng băng | 21/02/2027 trên đường chính; các trường hợp khác khoảng 1 tuần sau khi mở nhãn (mục 5.1). Bản 16 tuần: 28/02 | Snapshot bất biến; bảng sai lệch so với SAP | Không viết Results trên kết quả chưa đóng băng |
 | E: nộp | Tuần 25 (08/03–14/03) trên đường chính; muộn nhất 09/04/2027 | Thầy đồng ý; gói nộp đủ | Nộp muộn nhất cuối tháng 4; báo thầy |
 
+**Khóa Cổng B của Aurora-BP (2026-12-28).** Cổng B **chưa đạt**: còn thiếu bản đăng ký OSF công khai. Phần đã có:
+
+| Mục | Giá trị |
+| --- | --- |
+| Commit khóa trên `develop` (PR #35) | `1590d2390ac0b6f09f1fc8329b1031267cc06091` |
+| SHA-256 của [SAP bài 1](../protocol/sap_paper1_v0.md) | `334923445fb3cac55285a3d8eead6bc80eec227b76357085459d54e81a7e9b9d` |
+| SHA-256 của [config phân tích](../../configs/analysis/paper1_analysis_v1.json) | `f07a6dd1de2c4e3414eca7ec90b0d521ce307df64d35af3c693f7d8d5b7ac3ae` |
+| SHA-256 của bản kê Cổng B (ngoài Git, cùng chỗ dữ liệu) | `c77a976a9cd67b8740e454cc7743f42b7e004be01b650150fd95d98f4efeed05` |
+| Đường dẫn đăng ký OSF | Chưa có |
+
 ### 5.1. CAS-BP về muộn (chốt 2026-12-13)
 
 Từ lúc nhận dữ liệu CAS-BP tới lúc mở nhãn cần khoảng 2–3 tuần, kể cả khi bộ đọc đã viết sẵn: kiểm
@@ -194,8 +204,8 @@ với bảng và hình trống, phụ lục.
 
 ### 7.3. Còn mở
 
-- SAP bài 1 ([`sap_paper1_v0.md`](../protocol/sap_paper1_v0.md)): nội dung chốt để khóa 2026-12-28. Còn
-  thiếu commit khóa trên `develop`, bản kê Cổng B và đăng ký OSF; có rồi thì ghi vào mục 5. Các
+- SAP bài 1 ([`sap_paper1_v0.md`](../protocol/sap_paper1_v0.md)): khóa 2026-12-28, có commit khóa và bản
+  kê Cổng B (mục 5). Còn thiếu đăng ký OSF công khai; có rồi thì ghi đường dẫn vào mục 5. Các
   mục "điền trước Cổng B" (mục 13 của SAP) của Aurora-BP đã chốt, foot v1 cho bài 1 duyệt 2026-12-24;
   của CAS-BP chốt qua phụ lục có ngày khi nhận dữ liệu (mục 2 của SAP).
 - Đơn CAS-BP **đã gửi 2026-12-07** (thầy đứng PI, ký, gửi từ email cơ quan tới
